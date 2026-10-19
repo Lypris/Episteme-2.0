@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,9 +39,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +60,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -80,6 +86,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
@@ -186,6 +193,11 @@ fun UnifiedLibraryScreen(
     var filter by rememberSaveable { mutableStateOf(UnifiedLibraryFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
     var showLibraryControls by rememberSaveable { mutableStateOf(false) }
+    // shiroikuma-custom: advanced collection filters (decade, publisher, writer, penciller).
+    var decadeFilter by rememberSaveable { mutableStateOf<Int?>(null) }
+    var publisherFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var writerFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var pencillerFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var showAdvancedFilters by rememberSaveable { mutableStateOf(false) }
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
     var showSignOutConfirmation by rememberSaveable { mutableStateOf(false) }
@@ -323,21 +335,39 @@ fun UnifiedLibraryScreen(
             )
         }
     }
-    val visibleBooks = remember(uiState.rawLibraryFiles, uiState.libraryFilters, filter, query, uiState.sortOrder) {
+    val visibleBooks = remember(uiState.rawLibraryFiles, uiState.libraryFilters, filter, query, uiState.sortOrder, decadeFilter, publisherFilter, writerFilter, pencillerFilter) {
         sortFiles(
             filterUnifiedLibraryBooks(
                 applyLibraryFilters(uiState.rawLibraryFiles, uiState.libraryFilters),
                 filter,
                 query
-            ),
+            ).filter { item ->
+                (decadeFilter == null || publicationYearOf(item.publicationDate)?.toIntOrNull()?.let { it - it % 10 } == decadeFilter) &&
+                    (publisherFilter == null || item.publisher?.trim()?.equals(publisherFilter, ignoreCase = true) == true) &&
+                    (writerFilter == null || item.writer?.trim()?.equals(writerFilter, ignoreCase = true) == true) &&
+                    (pencillerFilter == null || item.penciller?.trim()?.equals(pencillerFilter, ignoreCase = true) == true)
+            },
             uiState.sortOrder
         )
+    }
+    val availableDecades = remember(uiState.rawLibraryFiles) {
+        uiState.rawLibraryFiles.mapNotNull { publicationYearOf(it.publicationDate)?.toIntOrNull()?.let { year -> year - year % 10 } }.distinct().sorted()
+    }
+    val availablePublishers = remember(uiState.rawLibraryFiles) {
+        uiState.rawLibraryFiles.mapNotNull { it.publisher?.trim()?.takeIf { value -> value.isNotBlank() } }.distinct().sortedBy { it.lowercase() }
+    }
+    val availableWriters = remember(uiState.rawLibraryFiles) {
+        uiState.rawLibraryFiles.mapNotNull { it.writer?.trim()?.takeIf { value -> value.isNotBlank() } }.distinct().sortedBy { it.lowercase() }
+    }
+    val availablePencillers = remember(uiState.rawLibraryFiles) {
+        uiState.rawLibraryFiles.mapNotNull { it.penciller?.trim()?.takeIf { value -> value.isNotBlank() } }.distinct().sortedBy { it.lowercase() }
     }
     val section = UnifiedLibrarySection.fromPersisted(uiState.unifiedLibrarySection)
     // Do not cache this: reader position writes replace the matching library item.
     // Use the unfiltered collection so an active library filter never hides resume.
     val continueReading = findContinueReadingBook(uiState.rawLibraryFiles)
-    val advancedFilterCount = uiState.libraryFilters.selectedFilterCount()
+    val advancedFilterCount = uiState.libraryFilters.selectedFilterCount() +
+        listOf(decadeFilter, publisherFilter, writerFilter, pencillerFilter).count { it != null }
     val selectedItems = uiState.contextualActionItems
 
     fun navigateShelfUp() {
@@ -518,6 +548,8 @@ fun UnifiedLibraryScreen(
                         onTagClick = { viewModel.openTagSelection(selectedItems.map { it.bookId }.toSet()) },
                         onAddToShelfClick = { viewModel.openAddSelectedToShelf(selectedItems.map { it.bookId }.toSet()) },
                         onPinClick = { viewModel.togglePinForContextualItems(isHome = false) },
+                        onMarkReadClick = viewModel::markSelectedAsRead,
+                        onMarkUnreadClick = viewModel::markSelectedAsUnread,
                         onSelectAllClick = viewModel::selectAllLibraryFiles,
                         onSaveClick = selectedItems.singleOrNull()
                             ?.takeIf { it.canExportOriginalFile() }
@@ -554,7 +586,8 @@ fun UnifiedLibraryScreen(
             },
             sectionContent = { displayedSection, padding ->
             when (displayedSection) {
-                UnifiedLibrarySection.HOME -> UnifiedLibraryHome(
+                UnifiedLibrarySection.HOME,
+                UnifiedLibrarySection.COLLECTION -> UnifiedLibraryHome(
                     modifier = Modifier.padding(padding),
                     books = visibleBooks,
                     continueReading = continueReading,
@@ -688,8 +721,20 @@ fun UnifiedLibraryScreen(
         UnifiedLibraryControlsSheet(
             currentFilter = filter,
             currentSortOrder = uiState.sortOrder,
+            availableDecades = availableDecades,
+            availablePublishers = availablePublishers,
+            availableWriters = availableWriters,
+            availablePencillers = availablePencillers,
+            decadeFilter = decadeFilter,
+            publisherFilter = publisherFilter,
+            writerFilter = writerFilter,
+            pencillerFilter = pencillerFilter,
             onFilterChanged = { filter = it },
             onSortChanged = viewModel::setSortOrder,
+            onDecadeFilterChanged = { decadeFilter = it },
+            onPublisherFilterChanged = { publisherFilter = it },
+            onWriterFilterChanged = { writerFilter = it },
+            onPencillerFilterChanged = { pencillerFilter = it },
             onAdvancedFiltersClick = {
                 showLibraryControls = false
                 showAdvancedFilters = true
@@ -942,6 +987,11 @@ private fun UnifiedLibraryDrawer(
                         currentSection == destination.section,
                         { Icon(painterResource(R.drawable.cloud), null) },
                     ) { onSectionSelected(destination.section) }
+                    MobileUnifiedLibraryDrawerDestination.COLLECTION -> UnifiedLibraryDestination(
+                        stringResource(R.string.unified_library_home), // Reuse home string for now
+                        currentSection == destination.section,
+                        { Icon(Icons.AutoMirrored.Filled.LibraryBooks, null) },
+                    ) { onSectionSelected(destination.section) }
                 }
             }
 
@@ -1018,6 +1068,7 @@ private fun UnifiedLibraryTopBar(
         UnifiedLibrarySection.SHELVES -> stringResource(R.string.tab_shelves)
         UnifiedLibrarySection.FOLDERS -> stringResource(R.string.tab_folders)
         UnifiedLibrarySection.CATALOGS -> stringResource(R.string.tab_catalogs)
+        UnifiedLibrarySection.COLLECTION -> null // Same as HOME
     }
     com.aryan.reader.shared.ui.SharedAndroidUnifiedTopBar(
         title = title,
@@ -1304,7 +1355,26 @@ private fun UnifiedFoldersSection(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UnifiedLibraryControlsSheet(currentFilter: UnifiedLibraryFilter, currentSortOrder: SortOrder, onFilterChanged: (UnifiedLibraryFilter) -> Unit, onSortChanged: (SortOrder) -> Unit, onAdvancedFiltersClick: () -> Unit, onDismiss: () -> Unit) {
+private fun UnifiedLibraryControlsSheet(
+    currentFilter: UnifiedLibraryFilter,
+    currentSortOrder: SortOrder,
+    availableDecades: List<Int>,
+    availablePublishers: List<String>,
+    availableWriters: List<String>,
+    availablePencillers: List<String>,
+    decadeFilter: Int?,
+    publisherFilter: String?,
+    writerFilter: String?,
+    pencillerFilter: String?,
+    onFilterChanged: (UnifiedLibraryFilter) -> Unit,
+    onSortChanged: (SortOrder) -> Unit,
+    onDecadeFilterChanged: (Int?) -> Unit,
+    onPublisherFilterChanged: (String?) -> Unit,
+    onWriterFilterChanged: (String?) -> Unit,
+    onPencillerFilterChanged: (String?) -> Unit,
+    onAdvancedFiltersClick: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     com.aryan.reader.shared.ui.SharedAndroidUnifiedLibraryControlsSheet(
         currentFilter = currentFilter,
         currentSortOrder = currentSortOrder,
@@ -1320,6 +1390,45 @@ private fun UnifiedLibraryControlsSheet(currentFilter: UnifiedLibraryFilter, cur
         onSortChanged = onSortChanged,
         onAdvancedFilters = onAdvancedFiltersClick,
         onDismiss = onDismiss,
+        collectionFilters = {
+            // shiroikuma-custom: collection filters — decade, publisher, writer, penciller.
+            if (availableDecades.isNotEmpty()) {
+                Text(stringResource(R.string.filter_decade), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = decadeFilter == null, onClick = { onDecadeFilterChanged(null) }, label = { Text(stringResource(R.string.filter_decade_all)) })
+                    availableDecades.forEach { decade ->
+                        FilterChip(selected = decadeFilter == decade, onClick = { onDecadeFilterChanged(decade) }, label = { Text(stringResource(R.string.filter_decade_value, decade)) })
+                    }
+                }
+            }
+            if (availablePublishers.isNotEmpty()) {
+                Text(stringResource(R.string.filter_publisher), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = publisherFilter == null, onClick = { onPublisherFilterChanged(null) }, label = { Text(stringResource(R.string.filter_publisher_all)) })
+                    availablePublishers.forEach { publisher ->
+                        FilterChip(selected = publisherFilter == publisher, onClick = { onPublisherFilterChanged(publisher) }, label = { Text(publisher, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    }
+                }
+            }
+            if (availableWriters.isNotEmpty()) {
+                Text(stringResource(R.string.filter_writer), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = writerFilter == null, onClick = { onWriterFilterChanged(null) }, label = { Text(stringResource(R.string.filter_writer_all)) })
+                    availableWriters.forEach { writer ->
+                        FilterChip(selected = writerFilter == writer, onClick = { onWriterFilterChanged(writer) }, label = { Text(writer, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    }
+                }
+            }
+            if (availablePencillers.isNotEmpty()) {
+                Text(stringResource(R.string.filter_penciller), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = pencillerFilter == null, onClick = { onPencillerFilterChanged(null) }, label = { Text(stringResource(R.string.filter_penciller_all)) })
+                    availablePencillers.forEach { penciller ->
+                        FilterChip(selected = pencillerFilter == penciller, onClick = { onPencillerFilterChanged(penciller) }, label = { Text(penciller, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    }
+                }
+            }
+        },
     )
 }
 

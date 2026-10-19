@@ -1,6 +1,6 @@
 package com.aryan.reader.shared.pdf
 
-private val pdfRichTextPrelude = Regex("<\\?[^>]*\\?>|<!--.*?-->|<!\\[CDATA\\[|\\]\\]>", RegexOption.DOT_MATCHES_ALL)
+private val pdfRichTextPrelude = Regex("<\\?[^>]*\\?>|<!--.*?-->|<!\\[CDATA\\[|\\]\\]>")
 private val pdfRichTextLineBreak = Regex("<br\\s*/?>|</(?:p|div|span|h[1-6]|li)\\s*>", RegexOption.IGNORE_CASE)
 private val pdfRichTextTag = Regex("<[^>]*>")
 private val pdfRichTextEntity = Regex("&(?:#x([0-9A-Fa-f]+)|#([0-9]+)|([A-Za-z][A-Za-z0-9]*));")
@@ -32,12 +32,13 @@ fun sharedPdfEmbeddedAnnotationRichText(markup: String): String {
         .replace(pdfRichTextLineBreak, "\n")
         .replace(pdfRichTextTag, "")
         .replace(pdfRichTextEntity) { match ->
-            val hex = match.groupValues[1]
-            val decimal = match.groupValues[2]
+            val groups = match.groups
+            val hex = groups[1]?.value ?: ""
+            val decimal = groups[2]?.value ?: ""
             when {
                 hex.isNotEmpty() -> hex.toIntOrNull(16)?.toChar()?.toString().orEmpty()
                 decimal.isNotEmpty() -> decimal.toIntOrNull()?.toChar()?.toString().orEmpty()
-                else -> pdfRichTextNamedEntities[match.groupValues[3].lowercase()].orEmpty()
+                else -> pdfRichTextNamedEntities[(groups[3]?.value ?: "").lowercase()].orEmpty()
             }
         }
     return text

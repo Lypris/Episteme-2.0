@@ -154,6 +154,7 @@ private fun MobileUnifiedLibraryDrawerLabel.readerString(): String = when (this)
     MobileUnifiedLibraryDrawerLabel.SHELVES -> readerString("tab_shelves", "Shelves")
     MobileUnifiedLibraryDrawerLabel.FOLDERS -> readerString("tab_folders", "Folders")
     MobileUnifiedLibraryDrawerLabel.CATALOGS -> readerString("tab_catalogs", "Catalogs")
+    MobileUnifiedLibraryDrawerLabel.COLLECTION -> readerString("tab_collection", "Collection")
     MobileUnifiedLibraryDrawerLabel.THEME -> readerString("app_theme_title", "App Theme")
     MobileUnifiedLibraryDrawerLabel.SETTINGS -> readerString("settings", "Settings")
     MobileUnifiedLibraryDrawerLabel.FONTS -> readerString("drawer_custom_fonts", "Custom fonts")
@@ -166,6 +167,7 @@ private fun MobileUnifiedLibraryDrawerDestination.icon(): ImageVector = when (th
     MobileUnifiedLibraryDrawerDestination.SHELVES -> Icons.AutoMirrored.Filled.LibraryBooks
     MobileUnifiedLibraryDrawerDestination.FOLDERS -> Icons.Default.Folder
     MobileUnifiedLibraryDrawerDestination.CATALOGS -> Icons.Default.Cloud
+    MobileUnifiedLibraryDrawerDestination.COLLECTION -> Icons.AutoMirrored.Filled.LibraryBooks
 }
 
 private fun MobileUnifiedLibraryDrawerAppearance.icon(): ImageVector = when (this) {
@@ -438,6 +440,7 @@ fun SharedMobileUnifiedLibraryScreen(
                             MobileUnifiedLibrarySection.FOLDERS -> readerString("tab_folders", "Folders")
                             MobileUnifiedLibrarySection.CATALOGS -> readerString("tab_catalogs", "Catalogs")
                             MobileUnifiedLibrarySection.AUDIOBOOKS -> readerString("listen_title", "Listen")
+                            MobileUnifiedLibrarySection.COLLECTION -> readerString("tab_collection", "Collection")
                         },
                     showingShelf = selectedShelfId != null,
                     drawerDescription = readerString("unified_library_drawer_title", "Your library"),
@@ -481,7 +484,8 @@ fun SharedMobileUnifiedLibraryScreen(
         },
         sectionContent = { displayedSection, padding ->
             when (displayedSection) {
-                MobileUnifiedLibrarySection.HOME -> {
+                MobileUnifiedLibrarySection.HOME,
+                MobileUnifiedLibrarySection.COLLECTION -> {
                     if (unifiedLibraryModel.showSearchResults) {
                         BoxWithConstraints(Modifier.padding(padding)) {
                             SharedAndroidUnifiedLibrarySearch(

@@ -12,6 +12,7 @@ enum class MobileUnifiedLibraryDrawerLabel {
     SHELVES,
     FOLDERS,
     CATALOGS,
+    COLLECTION,
     THEME,
     SETTINGS,
     FONTS,
@@ -27,6 +28,7 @@ enum class MobileUnifiedLibraryDrawerDestination(
     SHELVES(MobileUnifiedLibrarySection.SHELVES, MobileUnifiedLibraryDrawerLabel.SHELVES),
     FOLDERS(MobileUnifiedLibrarySection.FOLDERS, MobileUnifiedLibraryDrawerLabel.FOLDERS),
     CATALOGS(MobileUnifiedLibrarySection.CATALOGS, MobileUnifiedLibraryDrawerLabel.CATALOGS),
+    COLLECTION(MobileUnifiedLibrarySection.COLLECTION, MobileUnifiedLibraryDrawerLabel.COLLECTION),
 }
 
 enum class MobileUnifiedLibraryDrawerAppearance(
@@ -61,6 +63,7 @@ fun mobileUnifiedLibraryDrawerModel(
         add(MobileUnifiedLibraryDrawerDestination.SHELVES)
         add(MobileUnifiedLibraryDrawerDestination.FOLDERS)
         if (capabilities.catalogsAvailable) add(MobileUnifiedLibraryDrawerDestination.CATALOGS)
+        add(MobileUnifiedLibraryDrawerDestination.COLLECTION)
     },
     appearance = buildList {
         add(MobileUnifiedLibraryDrawerAppearance.THEME)

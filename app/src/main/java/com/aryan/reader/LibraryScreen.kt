@@ -476,6 +476,8 @@ fun LibraryScreen(
             onTagClick = { viewModel.openTagSelection(selectedItems.map { it.bookId }.toSet()) },
             onAddToShelfClick = { viewModel.openAddSelectedToShelf(selectedItems.map { it.bookId }.toSet()) },
             onPinClick = { viewModel.togglePinForContextualItems(isHome = false) },
+            onMarkReadClick = viewModel::markSelectedAsRead,
+            onMarkUnreadClick = viewModel::markSelectedAsUnread,
             onClearSelection = { viewModel.clearContextualAction() },
             onItemClick = { item ->
                 // 白い熊 UI: when "Add book for parallel reading" armed picking, the tapped
@@ -809,6 +811,8 @@ fun ShelfScreen(
                     onBookLongClick = viewModel::onRecentItemLongPress,
                     onClearSelection = viewModel::clearContextualAction,
                     onTagClick = { viewModel.openTagSelection(selectedItems.map { it.bookId }.toSet()) },
+                    onMarkReadClick = viewModel::markSelectedAsRead,
+                    onMarkUnreadClick = viewModel::markSelectedAsUnread,
                     onInfoClick = {
                         if (selectedItems.size == 1) {
                             itemForInfoDialog = selectedItems.first()
@@ -900,6 +904,8 @@ fun LibraryScreenContent(
     onTagClick: () -> Unit,
     onAddToShelfClick: () -> Unit,
     onPinClick: () -> Unit,
+    onMarkReadClick: () -> Unit,
+    onMarkUnreadClick: () -> Unit,
     onClearSelection: () -> Unit,
     onItemClick: (RecentFileItem) -> Unit,
     onItemLongClick: (RecentFileItem) -> Unit,
@@ -997,6 +1003,8 @@ fun LibraryScreenContent(
                 onTagClick = onTagClick,
                 onAddToShelfClick = onAddToShelfClick,
                 onPinClick = onPinClick,
+                onMarkReadClick = onMarkReadClick,
+                onMarkUnreadClick = onMarkUnreadClick,
                 onInfoClick = onInfoClick,
                 onSaveClick = onSaveClick,
                 onShareClick = onShareClick,
@@ -1159,7 +1167,10 @@ fun LibraryScreenContent(
         },
         pageContent = { page ->
             when (page) {
-                0 -> PullToRefreshBox(
+                0 -> Column(modifier = Modifier.fillMaxSize()) {
+                    // Episteme custom: cover/metadata regeneration progress banner.
+                    MetadataExtractionProgressBanner(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                    PullToRefreshBox(
                     // 白い熊: pulling down here forces the "find new books" rescan. The stock
                     // gesture on Home only re-read metadata sidecars, which can never surface
                     // a file that is not in the library yet.
@@ -1193,7 +1204,7 @@ fun LibraryScreenContent(
                         // dropping the first emission keeps the restored scroll position
                         // when the library is merely re-entered.
                         LaunchedEffect(wbGridState) {
-                            androidx.compose.runtime.snapshotFlow { wbAuthorFilter to wbTagFilterId }
+                            androidx.compose.runtime.snapshotFlow { Triple(wbAuthorFilter, wbTagFilterId, sortOrder) }
                                 .drop(1)
                                 .collect { wbGridState.scrollToItem(0) }
                         }
@@ -1235,7 +1246,7 @@ fun LibraryScreenContent(
                         // Same as the grid: a filter change re-shortens the list, so jump back
                         // to the top without disturbing a restored scroll position.
                         LaunchedEffect(wbListState) {
-                            androidx.compose.runtime.snapshotFlow { wbAuthorFilter to wbTagFilterId }
+                            androidx.compose.runtime.snapshotFlow { Triple(wbAuthorFilter, wbTagFilterId, sortOrder) }
                                 .drop(1)
                                 .collect { wbListState.scrollToItem(0) }
                         }
@@ -1262,6 +1273,7 @@ fun LibraryScreenContent(
                         }
                     }
                     }
+                }
                 }
                 1 -> ShelvesScreen(shelves, onShelfClick, onShelfLongClick, selectedShelves)
                 2 -> FolderSyncScreen(
@@ -1346,6 +1358,8 @@ private fun ShelfDetailScreen(
     onClearSelection: () -> Unit,
     onTagClick: () -> Unit,
     onInfoClick: () -> Unit,
+    onMarkReadClick: () -> Unit,
+    onMarkUnreadClick: () -> Unit,
     onSaveClick: (() -> Unit)?,
     onShareClick: (() -> Unit)?,
     onDeleteClick: () -> Unit,
@@ -1401,6 +1415,8 @@ private fun ShelfDetailScreen(
                 selectedItemCount = selectedItems.size,
                 onNavIconClick = onClearSelection,
                 onTagClick = onTagClick,
+                onMarkReadClick = onMarkReadClick,
+                onMarkUnreadClick = onMarkUnreadClick,
                 onInfoClick = onInfoClick,
                 onSaveClick = onSaveClick,
                 onShareClick = onShareClick,

@@ -619,7 +619,8 @@ enum class MobileUnifiedLibrarySection(val persistedValue: Int) {
     SHELVES(1),
     FOLDERS(2),
     CATALOGS(3),
-    AUDIOBOOKS(4);
+    AUDIOBOOKS(4),
+    COLLECTION(5);
 
     companion object {
         fun fromPersisted(value: Int): MobileUnifiedLibrarySection =

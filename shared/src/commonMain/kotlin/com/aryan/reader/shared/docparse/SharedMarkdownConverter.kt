@@ -59,11 +59,12 @@ internal object SharedMarkdownConverter {
 
     /** Returns (level, text) when [block] is a rendered heading element. */
     private fun headingOf(block: String): Pair<Int, String>? {
-        val match = Regex("""^<h([1-6])(?:\s[^>]*)?>(.*)</h[1-6]>${'$'}""", RegexOption.DOT_MATCHES_ALL).find(block.trimEnd())
+        val match = Regex("""^<h([1-6])(?:\s[^>]*)?>(.*)</h[1-6]>${'$'}""", RegexOption.MULTILINE).find(block.trimEnd())
             ?: return null
-        val innerText = HtmlTagRegex.replace(match.groupValues[2], "")
+        val groups = match.groups
+        val innerText = HtmlTagRegex.replace(groups[2]?.value ?: "", "")
             .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
-        return match.groupValues[1].toInt() to innerText.trim()
+        return (groups[1]?.value?.toIntOrNull() ?: 1) to innerText.trim()
     }
 
     private val HtmlTagRegex = Regex("<[^>]+>")
@@ -97,9 +98,11 @@ internal object SharedMarkdownConverter {
             // Fenced code block
             val fenceMatch = Regex("""^(`{3,}|~{3,})(.*)${'$'}""").find(trimmedStart)
             if (fenceMatch != null && indent < 4) {
-                val fenceChar = fenceMatch.groupValues[1][0]
-                val fenceLength = fenceMatch.groupValues[1].length
-                val info = fenceMatch.groupValues[2].trim()
+                val groups = fenceMatch.groups
+                val fenceStr = groups[1]?.value ?: ""
+                val fenceChar = fenceStr[0]
+                val fenceLength = fenceStr.length
+                val info = (groups[2]?.value ?: "").trim()
                 index++
                 val codeLines = mutableListOf<String>()
                 while (index < lines.size) {
@@ -125,8 +128,9 @@ internal object SharedMarkdownConverter {
             val atxMatch = Regex("""^(#{1,6})\s+(.*?)\s*#*\s*${'$'}""").find(trimmedStart)
             if (atxMatch != null && indent < 4) {
                 index++
-                val level = atxMatch.groupValues[1].length
-                return renderHeading(level, renderInlines(atxMatch.groupValues[2]))
+                val groups = atxMatch.groups
+                val level = (groups[1]?.value ?: "#").length
+                return renderHeading(level, renderInlines(groups[2]?.value ?: ""))
             }
 
             // Thematic break (checked before setext/list so "---" alone becomes an <hr>)
@@ -376,11 +380,13 @@ internal object SharedMarkdownConverter {
                 // Task list item
                 val taskMatch = Regex("""^\[( |x|X)\]\s+(.*)${'$'}""").find(contentFirst)
                 val taskCheckbox = taskMatch?.let {
-                    val checked = it.groupValues[1] == "x" || it.groupValues[1] == "X"
+                    val groups = it.groups
+                    val checkChar = groups[1]?.value ?: " "
+                    val checked = checkChar == "x" || checkChar == "X"
                     """<input type="checkbox" disabled=""${if (checked) " checked=\"\"" else ""} /> """
                 }
                 if (taskMatch != null) {
-                    contentFirst = taskMatch.groupValues[2]
+                    contentFirst = taskMatch.groups[2]?.value ?: ""
                 }
 
                 val nestedRenderer = BlockRenderer(rest.map { it })
@@ -467,7 +473,7 @@ internal object SharedMarkdownConverter {
                 char == '<' -> {
                     val autolink = Regex("""^<(https?://[^ >]+)>""").find(source.substring(cursor))
                     if (autolink != null) {
-                        val url = autolink.groupValues[1]
+                        val url = autolink.groups[1]?.value ?: ""
                         result += """<a href="${escapeAttribute(url)}">${escapeHtml(url)}</a>"""
                         cursor += autolink.value.length
                     } else {
@@ -631,8 +637,12 @@ internal object SharedMarkdownConverter {
 
     private fun splitDestinationAndTitle(inside: String): Pair<String, String?> {
         val titleMatch = Regex("""^(.*?)[ \t]+["']([^"']*)["']\s*${'$'}""").find(inside)
-        if (titleMatch != null && titleMatch.groupValues[1].isNotBlank()) {
-            return titleMatch.groupValues[1].trim().trim('<', '>') to titleMatch.groupValues[2]
+        if (titleMatch != null) {
+            val groups = titleMatch.groups
+            val dest = groups[1]?.value ?: ""
+            if (dest.isNotBlank()) {
+                return dest.trim().trim('<', '>') to (groups[2]?.value)
+            }
         }
         return inside.trim().trim('<', '>') to null
     }
