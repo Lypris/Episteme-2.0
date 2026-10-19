@@ -110,7 +110,8 @@ fun SearchScreen(mainViewModel: MainViewModel, model: DiscoveryViewModel) {
                     Text(stringResource(R.string.search_failed))
                     TextButton(onClick = model::retrySearch) { Text(stringResource(R.string.search_retry)) }
                 }
-                if (online && query.isNotBlank() && !remote.loading && !remote.failed && remote.albums.isEmpty()) {
+                if (remote.tooBroad) item { Text(stringResource(R.string.search_too_broad)) }
+                if (online && query.isNotBlank() && !remote.loading && !remote.failed && !remote.tooBroad && remote.albums.isEmpty()) {
                     item { Text(stringResource(R.string.search_no_results)) }
                 }
                 items(ownedAlbums, key = { it.album.bedethequeUrl }) { hit ->

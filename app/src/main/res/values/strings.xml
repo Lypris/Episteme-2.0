@@ -2740,6 +2740,7 @@
     <string name="search_offline">No Internet connection</string>
     <string name="search_retry">Retry</string>
     <string name="search_scan">Scan a barcode</string>
+    <string name="search_too_broad">Too many results. Please type a more precise title, series or author.</string>
     <string name="search_wishlist">Wishlist</string>
     <string name="wishlist_add">Add to wishlist</string>
     <string name="wishlist_empty">Your wishlist is empty</string>

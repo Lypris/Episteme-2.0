@@ -75,7 +75,8 @@ class ComicOwnershipMigrationTest {
             assertTrue(dao.getFileByBookId("novel")!!.folderTextMetadataParsed)
             assertEquals(listOf("comic"), dao.getFolderBooksNeedingTextMetadata(300).map { it.bookId })
             dao.updateExtractedMetadata("comic", null, null, null, "Embedded series", null,
-                null, null, null, null, null, 0, 0, true, true, seriesNumber = "32Pub")
+                seriesNumber = "32Pub", description = null, fileSize = 0, fileContentModifiedTimestamp = 0,
+                textMetadataParsed = true, coverMetadataParsed = true)
             val saved = dao.getFileByBookId("comic")!!
             assertEquals("Edited series", saved.seriesName)
             assertEquals("32Pub", saved.seriesNumber)

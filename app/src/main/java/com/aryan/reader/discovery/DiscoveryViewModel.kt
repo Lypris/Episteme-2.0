@@ -46,6 +46,7 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
     private val books = MutableStateFlow<List<RecentFileItem>>(emptyList())
     private val connectivity = application.getSystemService(ConnectivityManager::class.java)
     private val client = BedethequeClient(java.io.File(application.cacheDir, "bedetheque"))
+    private val openLibraryClient = OpenLibraryClient()
     private val wishlistDao = AppDatabase.getDatabase(application).wishlistDao()
     val wishlist = wishlistDao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val wishlistBusy = MutableStateFlow(false)
@@ -70,18 +71,23 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SeriesOwnership())
 
     val online = callbackFlow {
-        fun connected(): Boolean = connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.let {
-            it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        } == true
-        fun publish() { trySend(connected()) }
+        fun usable(caps: NetworkCapabilities?) = caps != null &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        // Callbacks carry the state to use: asking ConnectivityManager from inside one can still
+        // answer with the network just lost, so "offline" never showed and no search resumed.
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = publish()
-            override fun onLost(network: Network) = publish()
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = publish()
+            private var current: Network? = null
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                current = network
+                trySend(usable(caps))
+            }
+            override fun onLost(network: Network) {
+                if (network == current) { current = null; trySend(false) }
+            }
         }
+        trySend(usable(connectivity.getNetworkCapabilities(connectivity.activeNetwork)))
         connectivity.registerDefaultNetworkCallback(callback)
-        publish()
         awaitClose { connectivity.unregisterNetworkCallback(callback) }
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
@@ -90,19 +96,37 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
         .flatMapLatest { (text, connected) ->
             flow {
                 if (text.isBlank() || !connected) { emit(OnlineResults()); return@flow }
+                val isbn = isbnQuery(text)
+                // One or two letters always exceed the site's 3000-album cap, after seconds of waiting.
+                if (isbn == null && text.length < MIN_ONLINE_QUERY) { emit(OnlineResults(tooBroad = true)); return@flow }
                 emit(OnlineResults(loading = true))
+                val started = System.nanoTime()
+                var comics = BedethequeResults()
+                var comicsFailed = false
                 try {
-                    val albums = client.search(text)
-                    emit(OnlineResults(albums = albums))
-                    val isbn = isbnQuery(text)
-                    if (isbn != null && isbn != lastAutomaticIsbn && query.value.trim() == text) {
-                        onlineTab.value = true
-                        albums.firstOrNull()?.let { lastAutomaticIsbn = isbn; selectAlbum(it) }
+                    // Partial results (series before titles before author) show while the rest loads.
+                    client.search(text).collect { page ->
+                        comics = page
+                        if (page.albums.isNotEmpty()) emit(OnlineResults(albums = page.albums, loading = true))
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) {
                     timber.log.Timber.tag("BDtheque").w(error, "Search failed")
-                    emit(OnlineResults(failed = true))
+                    comicsFailed = true
+                }
+                // Open Library covers what bedetheque.com does not know (novels, other languages).
+                val albums = when {
+                    comics.albums.isNotEmpty() -> comics.albums
+                    comics.tooBroad -> emptyList()
+                    else -> books(text, isbn)
+                }.distinctBy { it.bedethequeUrl }
+                timber.log.Timber.tag("Discovery").d("Search \"%s\": %d results (bedetheque %d, failed %b, too broad %b) in %d ms",
+                    text, albums.size, comics.albums.size, comicsFailed, comics.tooBroad, (System.nanoTime() - started) / 1_000_000)
+                emit(OnlineResults(albums = albums, tooBroad = comics.tooBroad && albums.isEmpty(),
+                    failed = comicsFailed && albums.isEmpty()))
+                if (isbn != null && isbn != lastAutomaticIsbn && query.value.trim() == text) {
+                    onlineTab.value = true
+                    albums.firstOrNull()?.let { lastAutomaticIsbn = isbn; selectAlbum(it) }
                 }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineResults())
@@ -118,6 +142,16 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
     internal val ownedSearchAlbums = combine(ownership, remoteResults) { index, results ->
         results.albums.map { OwnedAlbum(it, index.matchingBook(it)) }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Best effort: an Open Library failure leaves the bedetheque.com outcome to speak. */
+    private suspend fun books(text: String, isbn: String?): List<ComicAlbum> = try {
+        if (isbn != null) listOfNotNull(openLibraryClient.searchByIsbn(isbn)?.toAlbum())
+        else openLibraryClient.search(text).map { it.toAlbum() }
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (error: Exception) {
+        timber.log.Timber.tag("OpenLibrary").w(error, "Search failed")
+        emptyList()
+    }
 
     fun updateBooks(value: List<RecentFileItem>) { books.value = value }
     fun toggleWishlist(album: ComicAlbum) {
@@ -161,14 +195,18 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
         selectedAlbum.value = hit
         seriesAlbums.value = emptyList()
         detailFailed.value = false
+        // An Open Library result already carries everything there is to show.
+        if (hit.bedethequeUrl.startsWith(OPEN_LIBRARY_SCHEME)) return
         detailJob = viewModelScope.launch {
             detailLoading.value = true
             try {
                 val album = client.album(hit.bedethequeUrl)
-                if (album == null) { detailFailed.value = true; return@launch }
                 selectedAlbum.value = album
                 if (album.seriesUrl.isNotBlank()) {
-                    val series = client.series(album.seriesUrl)
+                    // The series page only fills genre/summary; the album stands without it.
+                    val series = try { client.series(album.seriesUrl) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { null }
                     if (series != null) selectedAlbum.value = album.copy(
                         genre = album.genre.ifBlank { series.genre },
                         summary = album.summary.ifBlank { series.summary },
@@ -190,8 +228,7 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
             detailLoading.value = true
             detailFailed.value = false
             try {
-                val series = client.series(album.seriesUrl)
-                if (series != null) seriesAlbums.value = client.albums(series.albumsUrl)
+                seriesAlbums.value = client.albums(client.series(album.seriesUrl).albumsUrl)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { detailFailed.value = true }
             finally { detailLoading.value = false }
@@ -204,7 +241,15 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 }
 
-data class OnlineResults(val albums: List<ComicAlbum> = emptyList(), val loading: Boolean = false, val failed: Boolean = false)
+data class OnlineResults(
+    val albums: List<ComicAlbum> = emptyList(),
+    val loading: Boolean = false,
+    val failed: Boolean = false,
+    /** Too many matches to list ("Précisez votre recherche"): the user should type more. */
+    val tooBroad: Boolean = false,
+)
+
+private const val MIN_ONLINE_QUERY = 3
 
 internal fun normalized(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFD)
     .replace(Regex("\\p{M}+"), "").lowercase()
