@@ -57,6 +57,8 @@ fun <S, B> SharedAndroidUnifiedShelves(
     emptyShelfLabel: String = noShelvesLabel,
     /** File-manager breadcrumb rendered above the selected shelf content. */
     breadcrumbContent: @Composable () -> Unit = {},
+    /** Fork: platform content above the selected shelf's folders and books (series completion on Android). */
+    selectedHeader: (@Composable () -> Unit)? = null,
 ) {
     if (selectedShelf == null) {
         if (visibleShelves.isEmpty()) {
@@ -95,6 +97,9 @@ fun <S, B> SharedAndroidUnifiedShelves(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                if (selectedHeader != null) {
+                    item(key = "shelf_header", span = { GridItemSpan(maxLineSpan) }) { selectedHeader() }
+                }
                 if (childShelves.isNotEmpty()) {
                     if (foldersSectionLabel != null && selectedBooks.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {

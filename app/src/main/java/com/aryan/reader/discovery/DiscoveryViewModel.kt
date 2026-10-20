@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 import java.text.Normalizer
+import java.time.YearMonth
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class DiscoveryViewModel(application: Application) : AndroidViewModel(application) {
@@ -59,6 +60,8 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
     val seriesAlbums = MutableStateFlow<List<ComicAlbum>>(emptyList())
     private var detailJob: Job? = null
     private var lastAutomaticIsbn: String? = null
+    // Normalized series name → its bedetheque.com album list, fetched once per series and session.
+    private val catalogs = MutableStateFlow<Map<String, Catalog>>(emptyMap())
     private val ownership = books.map(ComicOwnershipIndex::build).flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ComicOwnershipIndex.Empty)
     internal val selectedLocalBook = combine(ownership, selectedAlbum) { index, album ->
@@ -70,10 +73,12 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
     internal val seriesOwnership = combine(ownership, seriesAlbums) { index, albums -> index.summary(albums) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SeriesOwnership())
 
+    private fun usable(caps: NetworkCapabilities?) = caps != null &&
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    private fun connectedNow() = usable(connectivity.getNetworkCapabilities(connectivity.activeNetwork))
+
     val online = callbackFlow {
-        fun usable(caps: NetworkCapabilities?) = caps != null &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         // Callbacks carry the state to use: asking ConnectivityManager from inside one can still
         // answer with the network just lost, so "offline" never showed and no search resumed.
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -86,10 +91,11 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
                 if (network == current) { current = null; trySend(false) }
             }
         }
-        trySend(usable(connectivity.getNetworkCapabilities(connectivity.activeNetwork)))
+        trySend(connectedNow())
         connectivity.registerDefaultNetworkCallback(callback)
         awaitClose { connectivity.unregisterNetworkCallback(callback) }
-    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    // Seeded with the present state, so no screen flashes "offline" before the first callback.
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), connectedNow())
 
     private val debouncedQuery = query.debounce(300).map(String::trim).distinctUntilChanged()
     val remoteResults = combine(debouncedQuery, online, retry) { text, connected, _ -> text to connected }
@@ -142,6 +148,48 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
     internal val ownedSearchAlbums = combine(ownership, remoteResults) { index, results ->
         results.albums.map { OwnedAlbum(it, index.matchingBook(it)) }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /**
+     * [series]' volumes missing from the library, live against it (a book added or removed
+     * updates the answer). Collecting starts the bedetheque.com check once connected.
+     */
+    internal fun seriesCompletion(series: String): Flow<SeriesCompletion> {
+        val key = normalizedSeries(series)
+        // The check starts once connected (at once, or when the network comes back). Collecting
+        // `online` here also keeps its network callback alive while the collection is shown.
+        val connected = online.onEach { if (it) checkSeries(series) }
+        return combine(catalogs.map { it[key] }.distinctUntilChanged(), ownership, connected) { catalog, index, isOnline ->
+            when (catalog) {
+                null -> if (isOnline) SeriesCompletion.Pending else SeriesCompletion.Offline
+                Catalog.Loading -> SeriesCompletion.Pending
+                Catalog.Failed -> SeriesCompletion.Failed
+                is Catalog.Loaded -> catalog.albums
+                    ?.let { seriesGaps(it, index.ownedSeries[key].orEmpty(), YearMonth.now(), omnibus = key in index.omnibusSeries) }
+                    ?.let { SeriesCompletion.Known(it) } ?: SeriesCompletion.Unknown
+            }
+        }.distinctUntilChanged()
+    }
+
+    /** Fetches [series]' album list unless it is known or on its way; [retry] also redoes a failure. */
+    internal fun checkSeries(series: String, retry: Boolean = false) {
+        val key = normalizedSeries(series).ifBlank { return }
+        var start = false
+        catalogs.update { map ->
+            val current = map[key]
+            start = current == null || (retry && current == Catalog.Failed)
+            if (start) map + (key to Catalog.Loading) else map
+        }
+        if (!start) return
+        viewModelScope.launch {
+            val result = try { Catalog.Loaded(client.seriesAlbums(series)) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) {
+                    timber.log.Timber.tag("BDtheque").w(error, "Series check failed: %s", series)
+                    Catalog.Failed
+                }
+            catalogs.update { it + (key to result) }
+        }
+    }
 
     /** Best effort: an Open Library failure leaves the bedetheque.com outcome to speak. */
     private suspend fun books(text: String, isbn: String?): List<ComicAlbum> = try {
@@ -250,6 +298,25 @@ data class OnlineResults(
 )
 
 private const val MIN_ONLINE_QUERY = 3
+
+private sealed interface Catalog {
+    data object Loading : Catalog
+    data object Failed : Catalog
+    /** [albums] is null when bedetheque.com has no series of that name. */
+    data class Loaded(val albums: List<ComicAlbum>?) : Catalog
+}
+
+/** A library series compared with its bedetheque.com album list. */
+internal sealed interface SeriesCompletion {
+    /** Being checked. */
+    data object Pending : SeriesCompletion
+    /** Not checked yet, for want of a connection: it starts when one comes. */
+    data object Offline : SeriesCompletion
+    data object Failed : SeriesCompletion
+    /** Not on bedetheque.com, or no numbered volume of it in the library to compare with. */
+    data object Unknown : SeriesCompletion
+    data class Known(val gaps: SeriesGaps) : SeriesCompletion
+}
 
 internal fun normalized(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFD)
     .replace(Regex("\\p{M}+"), "").lowercase()

@@ -2742,6 +2742,12 @@
     <string name="search_scan">Scan a barcode</string>
     <string name="search_too_broad">Too many results. Please type a more precise title, series or author.</string>
     <string name="search_wishlist">Wishlist</string>
+    <string name="series_complete">Series complete: %1$d/%2$d volumes</string>
+    <string name="series_gap_missing">Missing</string>
+    <string name="series_gap_new">New</string>
+    <string name="series_gap_upcoming">Coming soon</string>
+    <string name="series_gaps_failed">Could not check this series on BDthèque.</string>
+    <string name="series_gaps_title">Complete the series</string>
     <string name="wishlist_add">Add to wishlist</string>
     <string name="wishlist_empty">Your wishlist is empty</string>
     <string name="wishlist_failed">Could not update the wishlist. Please try again.</string>

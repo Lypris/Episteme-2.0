@@ -45,6 +45,7 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.jsoup.parser.Parser
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
@@ -117,15 +118,32 @@ class BedethequeClient(private val cacheDirectory: File) {
     /** The id of the one author the whole [query] names, or null (see [authorTerms], [bestAuthor]). */
     private suspend fun author(query: String): String? {
         for (term in authorTerms(query)) {
-            val candidates = fetch("${BedethequeParser.BASE}/ajax/auteurs?term=${URLEncoder.encode(term, "UTF-8")}") { body, _ ->
-                if (body.isBlank()) emptyList() else runCatching { json.decodeFromString<List<AuthorHit>>(body) }.getOrNull()
-            }
-            bestAuthor(candidates.map { it.id to it.label }, query)?.let { return it }
+            bestAuthor(lookup("auteurs", term).map { it.id to it.label }, query)?.let { return it }
         }
         return null
     }
 
-    @Serializable private data class AuthorHit(val id: String, val label: String)
+    /** An /ajax/ lookup answer: [{"id":"500","label":"Blacksad",…}]. */
+    @Serializable private data class LookupHit(val id: String, val label: String)
+
+    private suspend fun lookup(endpoint: String, term: String): List<LookupHit> =
+        fetch("${BedethequeParser.BASE}/ajax/$endpoint?term=${URLEncoder.encode(term, "UTF-8")}") { body, _ ->
+            if (body.isBlank()) emptyList() else runCatching { json.decodeFromString<List<LookupHit>>(body) }.getOrNull()
+        }.map { it.copy(label = Parser.unescapeEntities(it.label, false)) } // "Kaplan &amp; Masson"
+
+    /**
+     * The albums of the series the library calls [name] ("Alix Senator", "Les Nombrils"), dated,
+     * or null when bedetheque.com has no series of that name (see [matchSeries]).
+     */
+    suspend fun seriesAlbums(name: String): List<ComicAlbum>? {
+        val id = seriesLookupTerms(name).firstNotNullOfOrNull { term ->
+            val hits = lookup("series", term)
+            matchSeries(name, hits.map { it.label })?.let { label -> hits.first { it.label == label }.id }
+        } ?: return null
+        // Any slug redirects to the series' own address, which names its album list.
+        val series = series("${BedethequeParser.BASE}/serie-$id-BD-x.html")
+        return albums(series.albumsUrl)
+    }
 
     suspend fun album(url: String): ComicAlbum = fetch(url, BedethequeParser::album)
     suspend fun series(url: String): ComicSeries = fetch(url, BedethequeParser::series)
@@ -174,7 +192,13 @@ class BedethequeClient(private val cacheDirectory: File) {
         runCatching {
             cacheDirectory.mkdirs()
             cacheFile(url).writeText(text)
-            cacheDirectory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(64)?.forEach { it.delete() }
+            // Newest first, kept while under both caps: a series check stores four small pages,
+            // a broad search one page of several MB.
+            var kept = 0L
+            cacheDirectory.listFiles()?.sortedByDescending { it.lastModified() }?.forEachIndexed { index, file ->
+                kept += file.length()
+                if (index >= CACHE_FILES || kept > CACHE_BYTES) file.delete()
+            }
         }
     }
 
@@ -225,6 +249,8 @@ class BedethequeClient(private val cacheDirectory: File) {
         const val REQUEST_SPACING_MS = 400L
         const val MAX_REDIRECTS = 4
         const val CACHE_MS = 7 * 24 * 60 * 60 * 1000L
+        const val CACHE_FILES = 400
+        const val CACHE_BYTES = 48L * 1024 * 1024
         const val MEMORY_MAX_CHARS = 600_000
         const val REDIRECT = "<!--bdt-redirect:"
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"

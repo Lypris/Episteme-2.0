@@ -68,7 +68,7 @@ fun MainScreen(
 
     androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
         if (viewingShelfName != null) {
-            ShelfScreen(viewModel = viewModel)
+            ShelfScreen(viewModel = viewModel, discovery = discovery)
         } else {
             val selectedDestination = SharedMobileMainDestination.fromPageIndex(uiState.mainScreenStartPage)
 
@@ -112,7 +112,8 @@ fun MainScreen(
                         SharedMobileMainDestination.UNIFIED_LIBRARY -> UnifiedLibraryScreen(
                             viewModel = viewModel,
                             navController = navController,
-                            widthSizeClass = windowSizeClass.widthSizeClass
+                            widthSizeClass = windowSizeClass.widthSizeClass,
+                            discovery = discovery,
                         )
                     }
                 }

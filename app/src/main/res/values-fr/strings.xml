@@ -1940,8 +1940,16 @@
     <string name="search_scan">Scanner un code-barres</string>
     <string name="search_too_broad">Trop de résultats. Précisez le titre, la série ou l’auteur.</string>
     <string name="search_wishlist">Liste d’envies</string>
+    <string name="series_complete">Série complète : %1$d/%2$d tomes</string>
+    <string name="series_gap_missing">Manquant</string>
+    <string name="series_gap_new">Nouveau</string>
+    <string name="series_gap_upcoming">À paraître</string>
+    <string name="series_gaps_failed">Impossible de vérifier cette série sur BDthèque.</string>
+    <string name="series_gaps_title">Compléter la série</string>
     <string name="wishlist_add">Ajouter à la liste d’envies</string>
     <string name="wishlist_empty">Votre liste d’envies est vide</string>
     <string name="wishlist_failed">Impossible de mettre à jour la liste d’envies. Veuillez réessayer.</string>
     <string name="wishlist_remove">Retirer de la liste d’envies</string>
+    <string name="series_missing_volumes">Tomes manquants : %1$s</string>
+    <string name="unified_library_collection">Collection</string>
 </resources>

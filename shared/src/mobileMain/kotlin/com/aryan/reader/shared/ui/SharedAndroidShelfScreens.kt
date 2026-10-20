@@ -114,6 +114,8 @@ fun <ShelfItem, BookItem> SharedAndroidShelfDetailScreen(
     breadcrumbEntries: List<SharedShelfBreadcrumbEntry> = emptyList(),
     homeContentDescription: String = "",
     onBreadcrumbNavigate: (SharedShelfBreadcrumbEntry) -> Unit = {},
+    // Fork: platform content above the shelf's folders and books (series completion on Android).
+    header: (@Composable () -> Unit)? = null,
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -221,6 +223,7 @@ fun <ShelfItem, BookItem> SharedAndroidShelfDetailScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (header != null && query.isBlank()) item("shelf_header") { header() }
                 if (visibleShelves.isNotEmpty()) {
                     if (isFolderShelf) item("folders_section") { SharedShelfSectionLabel(strings.foldersSection) }
                     items(visibleShelves, key = childKey) { childRow(it) }

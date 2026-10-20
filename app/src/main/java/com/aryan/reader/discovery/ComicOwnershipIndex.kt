@@ -49,6 +49,8 @@ internal data class OwnedAlbum(val album: ComicAlbum, val localBook: RecentFileI
 internal class ComicOwnershipIndex private constructor(
     private val byKey: Map<ComicKey, List<RecentFileItem>>,
     private val titles: Map<String, String>,
+    /** Normalized series of which an omnibus ("Intégrale 2") is in the library. */
+    val omnibusSeries: Set<String> = emptySet(),
 ) {
     val ownedSeries: Map<String, Set<String>> = byKey.keys.groupBy { it.series }
         .mapValues { (_, keys) -> keys.mapTo(mutableSetOf()) { it.tome } }
@@ -102,11 +104,14 @@ internal class ComicOwnershipIndex private constructor(
         fun build(books: List<RecentFileItem>): ComicOwnershipIndex {
             val index = mutableMapOf<ComicKey, MutableList<RecentFileItem>>()
             val titles = mutableMapOf<String, String>()
+            val omnibus = mutableSetOf<String>()
             books.asSequence().filter { !it.isDeleted && it.isAvailable && !it.uriString.isNullOrBlank() }
                 .sortedWith(compareByDescending<RecentFileItem> { it.readingPositionModifiedTimestamp }.thenBy { it.bookId })
                 .forEach { book ->
                     val fallback = filename(book)
                     val series = book.seriesName?.takeIf(String::isNotBlank) ?: fallback?.series ?: return@forEach
+                    // "Lady S - T01 - Intégrale 1" holds tomes 1-4: it is not tome 1.
+                    if (isOmnibus(book, series)) { omnibus += normalizedSeries(series); return@forEach }
                     val number = book.seriesNumber?.takeIf(String::isNotBlank)
                         ?: fallback?.takeIf { normalizedSeries(it.series) == normalizedSeries(series) }?.tome
                         ?: book.seriesIndex?.takeIf { it.isFinite() && it >= 0 && it < 1000 && it % 1.0 == 0.0 }?.toInt()?.toString()
@@ -117,7 +122,18 @@ internal class ComicOwnershipIndex private constructor(
                         ?: fallback?.title.orEmpty()
                     titles[book.bookId] = normalizedSeries(title)
                 }
-            return ComicOwnershipIndex(index, titles)
+            return ComicOwnershipIndex(index, titles, omnibus)
         }
     }
+}
+
+/**
+ * An omnibus of [series] ("Intégrale 1", "INT T01"), whose number counts omnibuses, not tomes.
+ * A series that is itself an omnibus edition ("Buck Danny (L'intégrale)") numbers its own
+ * volumes, so its books are not.
+ */
+internal fun isOmnibus(book: RecentFileItem, series: String): Boolean {
+    val omnibus = Regex("\\bint[ée]grale?s?\\b|\\bINT\\s*T?\\d", RegexOption.IGNORE_CASE)
+    if (omnibus.containsMatchIn(series)) return false
+    return listOfNotNull(book.title, book.displayName).any { omnibus.containsMatchIn(it) }
 }

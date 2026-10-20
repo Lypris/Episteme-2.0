@@ -162,6 +162,7 @@ fun UnifiedLibraryScreen(
     viewModel: MainViewModel,
     navController: NavHostController,
     widthSizeClass: WindowWidthSizeClass,
+    discovery: com.aryan.reader.discovery.DiscoveryViewModel,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -665,7 +666,8 @@ fun UnifiedLibraryScreen(
                     onShelfSelected = { selectedShelfId = it.id },
                     onBreadcrumbNavigate = { shelfId -> selectedShelfId = shelfId },
                     onBookClick = viewModel::onRecentFileClicked,
-                    onBookLongClick = viewModel::onRecentItemLongPress
+                    onBookLongClick = viewModel::onRecentItemLongPress,
+                    discovery = discovery,
                 )
                 UnifiedLibrarySection.FOLDERS -> UnifiedFoldersSection(
                     modifier = Modifier.padding(padding),
@@ -910,6 +912,8 @@ fun UnifiedLibraryScreen(
         UnifiedCreateShelfDialog(viewModel::createShelf, viewModel::dismissCreateShelfDialog)
     }
     CustomTopBanner(bannerMessage = uiState.bannerMessage)
+    // A missing volume of a shelf's series section opens its bedetheque.com album sheet.
+    com.aryan.reader.discovery.AlbumDetailSheet(discovery, viewModel::onRecentFileClicked)
 }
 
 @Composable
@@ -988,7 +992,7 @@ private fun UnifiedLibraryDrawer(
                         { Icon(painterResource(R.drawable.cloud), null) },
                     ) { onSectionSelected(destination.section) }
                     MobileUnifiedLibraryDrawerDestination.COLLECTION -> UnifiedLibraryDestination(
-                        stringResource(R.string.unified_library_home), // Reuse home string for now
+                        stringResource(R.string.unified_library_collection),
                         currentSection == destination.section,
                         { Icon(Icons.AutoMirrored.Filled.LibraryBooks, null) },
                     ) { onSectionSelected(destination.section) }
@@ -1240,8 +1244,10 @@ private fun UnifiedShelvesSection(
     onBreadcrumbNavigate: (String?) -> Unit,
     onBookClick: (RecentFileItem) -> Unit,
     onBookLongClick: (RecentFileItem) -> Unit,
+    discovery: com.aryan.reader.discovery.DiscoveryViewModel,
 ) {
     val selectedShelf = shelves.find { it.id == selectedShelfId }
+    val selectedSeries = remember(selectedShelf) { selectedShelf?.let { com.aryan.reader.discovery.shelfSeries(it) }.orEmpty() }
     val visibleShelves = remember(shelves) { shelves.filter { it.type != ShelfType.TAG && it.parentShelfId == null } }
     val childShelves = remember(shelves, selectedShelf) {
         selectedShelf?.childShelfIds?.mapNotNull { childId -> shelves.find { it.id == childId } } ?: emptyList()
@@ -1286,6 +1292,8 @@ private fun UnifiedShelvesSection(
                 )
             }
         },
+        selectedHeader = selectedSeries.takeIf { it.isNotEmpty() }
+            ?.let { series -> { com.aryan.reader.discovery.ShelfSeriesSection(series, discovery) } },
         bookCard = { item ->
             RecentFileCard(
                 item = item,

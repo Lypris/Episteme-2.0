@@ -126,10 +126,14 @@ object BedethequeParser {
         return html
     }
 
-    /** The cover grid of an albums-<id>-BD-<name>.html page. */
+    /** The cover grid of an albums-<id>-BD-<name>.html page, dated from the page's album list. */
     fun albums(html: String, url: String): List<ComicAlbum> {
         val doc = Jsoup.parse(html, url)
         val series = doc.selectFirst("h1 a")?.text().orEmpty()
+        val dates = doc.select("ul.bdt-box-albums-liste > li > a[href]").mapNotNull { a ->
+            val id = albumId(a.absUrl("href").substringBefore('#')) ?: return@mapNotNull null
+            id to a.selectFirst(".bdt-box-albums-dl")?.text()?.trim().orEmpty()
+        }.toMap()
         return doc.select("ul.bdt-sh-couvs > li").mapNotNull { li ->
             val caption = li.selectFirst("a.bdt-sh-couvs-titre") ?: return@mapNotNull null
             val albumUrl = caption.absUrl("href").substringBefore('#')
@@ -139,7 +143,7 @@ object BedethequeParser {
             if (title.isBlank()) return@mapNotNull null
             ComicAlbum(
                 bedethequeUrl = albumUrl, title = title, series = series, tome = tome(caption.selectFirst("b")),
-                coverUrl = li.selectFirst("img")?.absUrl("src").orEmpty(),
+                date = dates[albumId(albumUrl)].orEmpty(), coverUrl = li.selectFirst("img")?.absUrl("src").orEmpty(),
             )
         }.distinctBy { albumId(it.bedethequeUrl) }
     }

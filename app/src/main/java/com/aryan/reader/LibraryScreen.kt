@@ -716,6 +716,7 @@ fun LibraryScreen(
 @Composable
 fun ShelfScreen(
     viewModel: MainViewModel,
+    discovery: com.aryan.reader.discovery.DiscoveryViewModel,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedItems = uiState.contextualActionItems
@@ -829,7 +830,10 @@ fun ShelfScreen(
                     onRenameShelf = { viewModel.showRenameShelfDialog(currentShelf.id) },
                     onDeleteShelf = { viewModel.showDeleteShelfDialog(currentShelf.id) },
                     downloadingBookIds = uiState.downloadingBookIds,
-                    usePdfFileNameAsDisplayName = uiState.usePdfFileNameAsDisplayName
+                    usePdfFileNameAsDisplayName = uiState.usePdfFileNameAsDisplayName,
+                    header = remember(currentShelf) { com.aryan.reader.discovery.shelfSeries(currentShelf) }
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { series -> { com.aryan.reader.discovery.ShelfSeriesSection(series, discovery) } },
                 )
             }
         }
@@ -874,6 +878,8 @@ fun ShelfScreen(
             onOpenTags = { bookId -> viewModel.openTagSelection(setOf(bookId)) }
         )
         CustomTopBanner(bannerMessage = uiState.bannerMessage)
+        // A missing volume of the series section opens its bedetheque.com album sheet.
+        com.aryan.reader.discovery.AlbumDetailSheet(discovery, viewModel::onRecentFileClicked)
     }
 }
 
@@ -1367,6 +1373,7 @@ private fun ShelfDetailScreen(
     onDeleteShelf: () -> Unit,
     downloadingBookIds: Set<String>,
     usePdfFileNameAsDisplayName: Boolean,
+    header: (@Composable () -> Unit)? = null,
 ) {
     val isFolderShelf = shelf.type == ShelfType.FOLDER
     val strings = sharedAndroidShelfScreenStrings()
@@ -1439,6 +1446,7 @@ private fun ShelfDetailScreen(
         breadcrumbEntries = breadcrumbEntries,
         homeContentDescription = stringResource(R.string.tab_shelves),
         onBreadcrumbNavigate = { entry -> onBreadcrumbNavigate(entry.id) },
+        header = header,
     )
 }
 
