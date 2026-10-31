@@ -168,13 +168,13 @@ fun SharedMobileAudiobookAddSheet(
             SharedMobileAudiobookAddChoice(
                 icon = Icons.Default.Folder,
                 title = readerString("audiobooks_add_multiple", "Choose multiple files"),
-                description = "Import several audiobook files at once",
+                description = readerString("fork_lib_audiobooks_add_multiple_desc", "Import several audiobook files at once"),
                 onClick = onChooseMultiple,
             )
             SharedMobileAudiobookAddChoice(
                 icon = Icons.Default.Folder,
                 title = readerString("audiobooks_add_folder", "Choose a folder"),
-                description = "Import supported audio files from a folder",
+                description = readerString("fork_lib_audiobooks_add_folder_desc", "Import supported audio files from a folder"),
                 onClick = onChooseFolder,
             )
             Spacer(Modifier.height(24.dp))
@@ -608,12 +608,26 @@ private fun TtsLibraryEmptyState(query: String) {
 private fun ttsChapterLabel(item: SharedTtsListenItem): String =
     item.progress?.let { readerString("listen_chapter_number", "Chapter %1\$d", it.chapterIndex + 1) }
         ?: if ((item.book.progressPercentage ?: 0f) > 0f) {
-            "Continue from your reading position"
+            readerString("fork_lib_listen_continue_from_reading_position", "Continue from your reading position")
         } else {
-            "Start listening"
+            readerString("fork_lib_listen_start_listening", "Start listening")
         }
 
-private const val TtsRemainingLabel = "Generated as you listen"
+@Composable
+private fun ttsRemainingLabel(): String =
+    readerString("fork_lib_listen_tts_generated_as_you_listen", "Generated as you listen")
+
+/** Translatable twin of [sharedAudiobookRemainingLabel] (same thresholds, same English text). */
+@Composable
+private fun audiobookRemainingLabel(durationMs: Long, positionMs: Long): String {
+    if (durationMs <= 0L) return readerString("fork_lib_audiobook_duration_unavailable", "Duration unavailable")
+    val minutes = (durationMs - positionMs).coerceAtLeast(0L) / 60_000L
+    return if (minutes >= 60L) {
+        readerString("audiobooks_hours_minutes", "%1\$d hr %2\$d min", minutes / 60, minutes % 60)
+    } else {
+        readerString("fork_lib_audiobook_minutes_short", "%1\$d min", minutes)
+    }
+}
 
 @Composable
 private fun SharedMobileTtsBookCover(book: BookItem, modifier: Modifier = Modifier) {
@@ -711,7 +725,7 @@ private fun SharedMobileTtsRow(
                     text = when {
                         item.progress?.completed == true || progressFraction >= 1f ->
                             readerString("audiobooks_completed", "Completed")
-                        progressFraction > 0f -> TtsRemainingLabel
+                        progressFraction > 0f -> ttsRemainingLabel()
                         else -> readerString("audiobooks_not_started", "Not started")
                     },
                     modifier = Modifier.padding(top = 5.dp),
@@ -786,9 +800,9 @@ private fun SharedMobileTtsContinueCard(
                     modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(6.dp).clip(CircleShape),
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 7.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${(((item.progress?.progressPercent ?: 0f) / 100f) * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Text(readerString("dashboard_progress", "%1\$d%%", (((item.progress?.progressPercent ?: 0f) / 100f) * 100).toInt()), style = MaterialTheme.typography.labelSmall)
                     Text(
-                        TtsRemainingLabel,
+                        ttsRemainingLabel(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -864,9 +878,9 @@ private fun SharedMobileAudiobookContinueCard(
                     modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(6.dp).clip(CircleShape),
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 7.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${(audiobook.progressFraction * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Text(readerString("dashboard_progress", "%1\$d%%", (audiobook.progressFraction * 100).toInt()), style = MaterialTheme.typography.labelSmall)
                     Text(
-                        sharedAudiobookRemainingLabel(audiobook.durationMs, audiobook.positionMs),
+                        audiobookRemainingLabel(audiobook.durationMs, audiobook.positionMs),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -942,7 +956,7 @@ fun SharedMobileAudiobookRow(
                 Text(
                     text = when {
                         audiobook.progressFraction >= 1f -> readerString("audiobooks_completed", "Completed")
-                        audiobook.progressFraction > 0f -> sharedAudiobookRemainingLabel(audiobook.durationMs, audiobook.positionMs)
+                        audiobook.progressFraction > 0f -> audiobookRemainingLabel(audiobook.durationMs, audiobook.positionMs)
                         else -> readerString("audiobooks_not_started", "Not started")
                     },
                     modifier = Modifier.padding(top = 5.dp),
@@ -1933,9 +1947,12 @@ fun SharedMobileTtsPlayerSheet(
             Text(item.title, modifier = Modifier.padding(top = 24.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(item.author, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val chunkLabel = if (isActive && playback.chunkIndex >= 0) {
-                "Chunk ${playback.chunkIndex + 1}/${
-                    playback.chunkCount.coerceAtLeast(playback.chunkIndex + 1)
-                }"
+                readerString(
+                    "fork_lib_listen_tts_chunk_position",
+                    "Chunk %1\$d/%2\$d",
+                    playback.chunkIndex + 1,
+                    playback.chunkCount.coerceAtLeast(playback.chunkIndex + 1),
+                )
             } else {
                 readerString("listen_chapter_number", "Chapter %1\$d", playback.chapterIndex + 1)
             }
@@ -1944,7 +1961,7 @@ fun SharedMobileTtsPlayerSheet(
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp).height(4.dp).clip(CircleShape),
             )
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${(playback.progressPercent * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                Text(readerString("dashboard_progress", "%1\$d%%", (playback.progressPercent * 100).toInt()), style = MaterialTheme.typography.labelSmall)
                 Text(chunkLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             playback.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
@@ -2183,7 +2200,7 @@ private fun TtsTranscriptPanel(playback: SharedBookTtsListenState, modifier: Mod
     if (chunks.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = "Spoken text will appear when playback starts",
+                text = readerString("fork_lib_listen_tts_transcript_empty", "Spoken text will appear when playback starts"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

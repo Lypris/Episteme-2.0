@@ -226,4 +226,13 @@
         <item quantity="one">%1$d result</item>
         <item quantity="other">%1$d results</item>
     </plurals>
+    <!-- Fork: shared-screen and formerly hardcoded texts (English) -->
+    <plurals name="fork_hub_setting_count">
+        <item quantity="one">%1$d setting</item>
+        <item quantity="other">%1$d settings</item>
+    </plurals>
+    <plurals name="fork_set_exim_skipped_more">
+        <item quantity="one">… and %1$d more</item>
+        <item quantity="other">… and %1$d more</item>
+    </plurals>
 </resources>

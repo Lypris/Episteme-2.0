@@ -151,7 +151,11 @@ open class MainActivity : AppCompatActivity() {
                         // with a browser fallback that copies the link instead of
                         // crashing on devices with no browser installed.
                         val safeUriHandler = remember { CustomTabUriHandler(this) }
-                        CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
+                        CompositionLocalProvider(
+                            LocalUriHandler provides safeUriHandler,
+                            // Fork: shared screens take their text from the app's translated resources.
+                            com.aryan.reader.shared.ui.LocalSharedStringResolver provides rememberAndroidSharedStringResolver(),
+                        ) {
                             // 白い熊, 2026-09-09: asked for before anything else, because a restored
                             // or reinstalled copy comes back with its whole library and none of the
                             // permission needed to read it — so the library draws perfectly and

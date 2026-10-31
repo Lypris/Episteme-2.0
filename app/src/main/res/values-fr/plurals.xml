@@ -180,4 +180,25 @@
         <item quantity="many">%1$d résultats</item>
         <item quantity="other">%1$d résultats</item>
     </plurals>
+    <!-- Fork -->
+    <plurals name="banner_folder_scan_result_added">
+        <item quantity="one">%1$d fichiers analysés en %2$s s — %3$d nouveau livre ajouté.</item>
+        <item quantity="many">%1$d fichiers analysés en %2$s s — %3$d nouveaux livres ajoutés.</item>
+        <item quantity="other">%1$d fichiers analysés en %2$s s — %3$d nouveaux livres ajoutés.</item>
+    </plurals>
+    <plurals name="banner_folder_scan_result_added_waited">
+        <item quantity="one">Attente %1$s s, %2$d fichiers analysés en %3$s s — %4$d nouveau livre ajouté.</item>
+        <item quantity="many">Attente %1$s s, %2$d fichiers analysés en %3$s s — %4$d nouveaux livres ajoutés.</item>
+        <item quantity="other">Attente %1$s s, %2$d fichiers analysés en %3$s s — %4$d nouveaux livres ajoutés.</item>
+    </plurals>
+    <plurals name="fork_hub_setting_count">
+        <item quantity="one">%1$d réglage</item>
+        <item quantity="many">%1$d réglages</item>
+        <item quantity="other">%1$d réglages</item>
+    </plurals>
+    <plurals name="fork_set_exim_skipped_more">
+        <item quantity="one">… et %1$d de plus</item>
+        <item quantity="many">… et %1$d de plus</item>
+        <item quantity="other">… et %1$d de plus</item>
+    </plurals>
 </resources>

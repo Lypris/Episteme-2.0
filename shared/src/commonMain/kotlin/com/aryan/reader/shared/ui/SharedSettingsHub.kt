@@ -264,7 +264,7 @@ private fun SharedSettingsCategoryRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    if (category.itemCount == 1) "1 setting" else "${category.itemCount} settings",
+                    readerQuantityString("fork_hub_setting_count", category.itemCount, "%1\$d setting", "%1\$d settings", category.itemCount),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )

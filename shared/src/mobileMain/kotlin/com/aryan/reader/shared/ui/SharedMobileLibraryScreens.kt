@@ -782,11 +782,26 @@ fun SharedMobileUnifiedLibraryScreen(
                 it.id in selectedIds && it.sourceFolder != null
             }
             SharedMobileDeleteConfirmationDialog(
-                title = "Permanently delete ${selectedIds.size} selected book(s)?",
+                title = readerQuantityString(
+                    "fork_lib_dialog_delete_selected_books_title",
+                    selectedIds.size,
+                    "Permanently delete %1\$d selected book?",
+                    "Permanently delete %1\$d selected books?",
+                    selectedIds.size,
+                ),
                 body = if (containsFolderBooks) {
-                    "Warning: Some selected items are synced from a local folder. Proceeding will delete the actual files from your device storage.\n\nThis action cannot be undone."
+                    readerString(
+                        "dialog_warning_folder_sync_delete",
+                        "Warning: Some selected items are synced from a local folder. Proceeding will delete the actual files from your device storage.\n\nThis action cannot be undone.",
+                    )
                 } else {
-                    "Permanently delete ${selectedIds.size} selected book(s)? This action cannot be undone."
+                    readerQuantityString(
+                        "fork_lib_dialog_delete_selected_books_desc",
+                        selectedIds.size,
+                        "Permanently delete %1\$d selected book? This action cannot be undone.",
+                        "Permanently delete %1\$d selected books? This action cannot be undone.",
+                        selectedIds.size,
+                    )
                 },
                 confirmLabel = readerString("action_delete", "Delete"),
                 emphasizeConfirm = containsFolderBooks,
@@ -1168,7 +1183,13 @@ fun SharedMobileHomeScreen(
     if (showRemoveFromRecents) {
         SharedMobileDeleteConfirmationDialog(
             title = readerString("dialog_remove_from_recents", "Remove from recent files?"),
-            body = "Remove ${selectedIds.size} selected book(s) from recent files? They will remain in your library.",
+            body = readerQuantityString(
+                "fork_lib_dialog_remove_from_recents_desc",
+                selectedIds.size,
+                "Remove %1\$d selected book from recent files? It will remain in your library.",
+                "Remove %1\$d selected books from recent files? They will remain in your library.",
+                selectedIds.size,
+            ),
             onDismiss = { showRemoveFromRecents = false },
             onConfirm = {
                 actions.removeSelectedBooksFromRecents()
@@ -1699,11 +1720,26 @@ fun SharedMobileLibraryScreen(
             it.id in selectedIds && it.sourceFolder != null
         }
         SharedMobileDeleteConfirmationDialog(
-            title = "Permanently delete ${selectedIds.size} selected book(s)?",
+            title = readerQuantityString(
+                "fork_lib_dialog_delete_selected_books_title",
+                selectedIds.size,
+                "Permanently delete %1\$d selected book?",
+                "Permanently delete %1\$d selected books?",
+                selectedIds.size,
+            ),
             body = if (containsFolderBooks) {
-                "Warning: Some selected items are synced from a local folder. Proceeding will delete the actual files from your device storage.\n\nThis action cannot be undone."
+                readerString(
+                    "dialog_warning_folder_sync_delete",
+                    "Warning: Some selected items are synced from a local folder. Proceeding will delete the actual files from your device storage.\n\nThis action cannot be undone.",
+                )
             } else {
-                "Permanently delete ${selectedIds.size} selected book(s)? This action cannot be undone."
+                readerQuantityString(
+                    "fork_lib_dialog_delete_selected_books_desc",
+                    selectedIds.size,
+                    "Permanently delete %1\$d selected book? This action cannot be undone.",
+                    "Permanently delete %1\$d selected books? This action cannot be undone.",
+                    selectedIds.size,
+                )
             },
             confirmLabel = readerString("action_delete", "Delete"),
             emphasizeConfirm = containsFolderBooks,
@@ -1717,7 +1753,13 @@ fun SharedMobileLibraryScreen(
     if (showDeleteShelves) {
         SharedMobileDeleteConfirmationDialog(
             title = readerString("dialog_delete_shelves_title", "Delete shelves?"),
-            body = "Delete ${selectedShelves.size} selected shelf/shelves? Books will remain in the library.",
+            body = readerQuantityString(
+                "fork_lib_dialog_delete_selected_shelves_desc",
+                selectedShelves.size,
+                "Delete %1\$d selected shelf? Books will remain in the library.",
+                "Delete %1\$d selected shelves? Books will remain in the library.",
+                selectedShelves.size,
+            ),
             confirmLabel = readerString("action_delete", "Delete"),
             onDismiss = { showDeleteShelves = false },
             onConfirm = {
@@ -1936,9 +1978,11 @@ private fun SharedMobileShelfDetail(
                             Text(shelf.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 if (shelf.type == ShelfType.FOLDER && shelf.childShelfCount > 0) {
-                                    "${shelf.childShelfCount} folder${if (shelf.childShelfCount == 1) "" else "s"} · ${shelf.directBookCount} book${if (shelf.directBookCount == 1) "" else "s"}"
+                                    readerQuantityString("folder_count", shelf.childShelfCount, "%1\$d folder", "%1\$d folders", shelf.childShelfCount) +
+                                        " · " +
+                                        readerQuantityString("book_count", shelf.directBookCount, "%1\$d book", "%1\$d books", shelf.directBookCount)
                                 } else {
-                                    "${shelf.bookCount} book${if (shelf.bookCount == 1) "" else "s"}"
+                                    readerQuantityString("book_count", shelf.bookCount, "%1\$d book", "%1\$d books", shelf.bookCount)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1947,7 +1991,7 @@ private fun SharedMobileShelfDetail(
                     },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = readerString("action_back", "Back"))
                         }
                     },
                     actions = {
@@ -2111,7 +2155,14 @@ private fun SharedMobileShelfDetail(
     if (showRemoveBooks) {
         SharedMobileDeleteConfirmationDialog(
             title = readerString("dialog_remove_from_shelf", "Remove from shelf?"),
-            body = "Remove ${selectedShelfBooks.size} selected book(s) from \"${shelf.name}\"? The books will remain in the library.",
+            body = readerQuantityString(
+                "fork_lib_dialog_remove_selected_from_shelf_desc",
+                selectedShelfBooks.size,
+                "Remove %1\$d selected book from \"%2\$s\"? The book will remain in the library.",
+                "Remove %1\$d selected books from \"%2\$s\"? The books will remain in the library.",
+                selectedShelfBooks.size,
+                shelf.name,
+            ),
             onDismiss = { showRemoveBooks = false },
             onConfirm = {
                 onRemoveBooks(selectedShelfBooks.mapTo(mutableSetOf()) { it.id })
@@ -2615,8 +2666,8 @@ internal fun <T> Set<T>.toggleMember(value: T): Set<T> = if (value in this) this
 private fun SharedMobileCreateShelfDialog(
     title: String,
     initialName: String = "",
-    fieldLabel: String = "Shelf name",
-    confirmLabel: String = "Create",
+    fieldLabel: String = readerString("fork_lib_shelf_name", "Shelf name"),
+    confirmLabel: String = readerString("action_create", "Create"),
     onDismiss: () -> Unit,
     onCreate: (String) -> Unit
 ) {
@@ -2643,7 +2694,7 @@ private fun SharedMobileCreateShelfDialog(
 private fun SharedMobileDeleteConfirmationDialog(
     title: String,
     body: String,
-    confirmLabel: String = "Remove",
+    confirmLabel: String = readerString("action_remove", "Remove"),
     emphasizeConfirm: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
@@ -2764,7 +2815,7 @@ private fun SharedMobileHomeTopBar(
         )
         SharedMobileHomeOverflowAction.EXPORT_LOGS -> readerString(
             "options_export_logs_last_lines",
-            "Export Logs (Last 5000 lines)",
+            "Export Logs (Last %1\$d lines)",
             5000,
         )
         SharedMobileHomeOverflowAction.DEVICE_MANAGEMENT -> readerString(
@@ -2806,7 +2857,7 @@ private fun SharedMobileHomeTopBar(
         },
         actions = {
             IconButton(onClick = onSettingsClick, modifier = Modifier.testTag("MobileHomeSettings")) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings")
+                Icon(Icons.Default.Settings, contentDescription = readerString("settings", "Settings"))
             }
             IconButton(onClick = onAppThemeClick, modifier = Modifier.testTag("MobileHomeTheme")) {
                 Icon(Icons.Default.Palette, contentDescription = readerString("app_theme_title", "App Theme"))

@@ -80,7 +80,6 @@ import com.aryan.reader.shared.sharedSettingsHubModel
 import com.aryan.reader.shared.toReaderSettings
 import com.aryan.reader.shared.ui.SharedSettingsHub
 import com.aryan.reader.shared.ui.LocalSharedStringResolver
-import com.aryan.reader.shared.ui.SharedStringResolver
 import com.aryan.reader.tts.loadTtsMode
 import com.aryan.reader.whitebear.WhiteBearSettingsEntryRow
 import androidx.compose.ui.unit.dp
@@ -347,11 +346,10 @@ fun SettingsScreen(
         contentWindowInsets = WindowInsets.navigationBars
     ) { padding ->
         CompositionLocalProvider(
-            LocalSharedStringResolver provides SharedStringResolver(
-                resolveLiteral = { literal ->
-                    androidSettingsLiteralResource(context, literal)?.let(context::getString)
-                }
-            )
+            // Fork: the app-wide resolver (names → resources), plus the settings hub's literals.
+            LocalSharedStringResolver provides remember(context) {
+                androidSharedStringResolver(context) { literal -> androidSettingsLiteralResource(context, literal) }
+            }
         ) {
         SharedSettingsHub(
             model = settingsModel,

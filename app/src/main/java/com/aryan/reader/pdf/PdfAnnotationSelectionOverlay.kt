@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -301,9 +302,9 @@ internal fun PdfInkSelectionEditBar(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SelectionMenuTextButton(label = "Duplicate", onClick = onDuplicate, enabled = canDuplicate)
-                SelectionMenuTextButton(label = "Delete", onClick = onDelete)
-                SelectionMenuTextButton(label = "Change style", onClick = { showStylePanel = true })
+                SelectionMenuTextButton(label = stringResource(R.string.fork_rdr_duplicate), onClick = onDuplicate, enabled = canDuplicate)
+                SelectionMenuTextButton(label = stringResource(R.string.action_delete), onClick = onDelete)
+                SelectionMenuTextButton(label = stringResource(R.string.fork_rdr_change_style), onClick = { showStylePanel = true })
             }
         } else {
             PdfSelectionStylePanel(
@@ -468,7 +469,7 @@ private fun PdfSelectionStylePanel(
                     .padding(vertical = 8.dp),
             ) {
                 Text(
-                    text = "Cancel",
+                    text = stringResource(R.string.action_cancel),
                     color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
@@ -489,7 +490,7 @@ private fun PdfSelectionStylePanel(
                     .padding(vertical = 8.dp),
             ) {
                 Text(
-                    text = "Done",
+                    text = stringResource(R.string.action_done),
                     color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,

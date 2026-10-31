@@ -799,33 +799,33 @@ internal fun SharedMobileContextualTopBar(
         title = { Text(readerString("selected_count", "%1\$d selected", selectedCount)) },
         navigationIcon = {
             IconButton(onClick = onClose) {
-                Icon(Icons.Default.Close, contentDescription = "Clear selection")
+                Icon(Icons.Default.Close, contentDescription = readerString("action_clear_selection", "Clear selection"))
             }
         },
         actions = {
             if (onInfo != null && selectedCount == 1) {
                 IconButton(onClick = onInfo) {
-                    Icon(Icons.Default.Info, contentDescription = "Book info")
+                    Icon(Icons.Default.Info, contentDescription = readerString("fork_lib_book_info", "Book info"))
                 }
             }
             if (onPin != null) {
                 IconButton(onClick = onPin) {
-                    Icon(Icons.Default.PushPin, contentDescription = "Pin")
+                    Icon(Icons.Default.PushPin, contentDescription = readerString("desktop_pin", "Pin"))
                 }
             }
             if (onSelectAll != null) {
                 IconButton(onClick = onSelectAll) {
-                    Icon(Icons.Default.SelectAll, contentDescription = "Select all")
+                    Icon(Icons.Default.SelectAll, contentDescription = readerString("fork_lib_select_all", "Select all"))
                 }
             }
             if (onDelete != null) {
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Remove selected")
+                    Icon(Icons.Default.Delete, contentDescription = readerString("fork_lib_remove_selected", "Remove selected"))
                 }
             }
             Box {
                 IconButton(onClick = { showMoreMenu = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "More actions")
+                    Icon(Icons.Default.MoreVert, contentDescription = readerString("fork_lib_more_actions", "More actions"))
                 }
                 DropdownMenu(
                     expanded = showMoreMenu,
@@ -946,9 +946,9 @@ internal fun SharedMobileActiveTabs(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Active tabs", style = MaterialTheme.typography.titleLarge)
+            Text(readerString("fork_lib_active_tabs", "Active tabs"), style = MaterialTheme.typography.titleLarge)
             IconButton(onClick = onCloseAllTabs) {
-                Icon(Icons.Default.Close, contentDescription = "Close all tabs", tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.Default.Close, contentDescription = readerString("fork_lib_close_all_tabs", "Close all tabs"), tint = MaterialTheme.colorScheme.error)
             }
         }
         LazyRow(
@@ -972,7 +972,7 @@ internal fun SharedMobileActiveTabs(
                             onClick = { onCloseTab(tab) },
                             modifier = Modifier.size(24.dp)
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close tab", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Close, contentDescription = readerString("fork_lib_close_tab", "Close tab"), modifier = Modifier.size(16.dp))
                         }
                     }
                 )
@@ -1348,7 +1348,7 @@ internal fun SharedMobileLibraryListItem(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "${listProgress.toInt()}%",
+                    readerString("dashboard_progress", "%1\$d%%", listProgress.toInt()),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1435,7 +1435,7 @@ internal fun SharedMobileBookCover(
                 ) {
                     Icon(
                         Icons.Default.Check,
-                        contentDescription = "Selected",
+                        contentDescription = readerString("content_desc_selected", "Selected"),
                         modifier = Modifier
                             .size(if (compact) 32.dp else 48.dp)
                             .background(MaterialTheme.colorScheme.primary, CircleShape)
@@ -1453,7 +1453,7 @@ internal fun SharedMobileBookCover(
                 ) {
                     Icon(
                         Icons.Default.Info,
-                        contentDescription = "Not available locally",
+                        contentDescription = readerString("not_available_locally", "Not available locally"),
                         modifier = Modifier.size(if (compact) 32.dp else 48.dp),
                         tint = Color.White,
                     )
@@ -1469,7 +1469,7 @@ internal fun SharedMobileBookCover(
                 ) {
                     progressPercent?.let { percent ->
                         SharedMobileCoverTextBadge(
-                            text = "$percent%",
+                            text = readerString("dashboard_progress", "%1\$d%%", percent),
                             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
@@ -1724,7 +1724,7 @@ internal fun SharedMobileFolderCard(
                 }
                 Box {
                     IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Folder options")
+                        Icon(Icons.Default.MoreVert, contentDescription = readerString("fork_lib_folder_options", "Folder options"))
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         DropdownMenuItem(
@@ -1790,7 +1790,7 @@ internal fun SharedMobileFolderCard(
                         InputChip(
                             selected = false,
                             onClick = {},
-                            label = { Text("${type.name}: $count") },
+                            label = { Text(readerString("folder_filter_count", "%1\$s: %2\$d", type.name, count)) },
                         )
                     }
                 }
@@ -1847,8 +1847,8 @@ internal fun SharedMobileShelfList(
     onOpenShelf: (Shelf) -> Unit,
     onLongPressShelf: (Shelf) -> Unit,
     selectedShelfIds: Set<String> = emptySet(),
-    emptyTitle: String = "No shelves yet",
-    emptyMessage: String = "Create shelves to organize your library.",
+    emptyTitle: String = readerString("unified_library_no_shelves", "No shelves yet"),
+    emptyMessage: String = readerString("fork_lib_shelves_empty_desc", "Create shelves to organize your library."),
     modifier: Modifier = Modifier
 ) {
     if (shelves.isEmpty()) {
@@ -1907,7 +1907,7 @@ internal fun SharedMobileShelfRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(shelf.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "${shelf.bookCount} ${if (shelf.bookCount == 1) "book" else "books"}",
+                    readerQuantityString("book_count", shelf.bookCount, "%1\$d book", "%1\$d books", shelf.bookCount),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -352,9 +352,9 @@ internal fun SharedPdfInkSelectionEditBar(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SelectionMenuTextButton(label = "Duplicate", onClick = onDuplicate, enabled = canDuplicate)
-                    SelectionMenuTextButton(label = "Delete", onClick = onDelete)
-                    SelectionMenuTextButton(label = "Change style", onClick = { showStylePanel = true })
+                    SelectionMenuTextButton(label = readerString("fork_rdr_duplicate", "Duplicate"), onClick = onDuplicate, enabled = canDuplicate)
+                    SelectionMenuTextButton(label = readerString("action_delete", "Delete"), onClick = onDelete)
+                    SelectionMenuTextButton(label = readerString("fork_rdr_change_style", "Change style"), onClick = { showStylePanel = true })
                 }
             } else {
                 SharedPdfSelectionStylePanel(
@@ -427,6 +427,9 @@ private fun SharedPdfSelectionStylePanel(
     onDone: () -> Unit,
 ) {
     var showSpectrum by remember { mutableStateOf(false) }
+    val customColorDescription = readerString("fork_rdr_custom_selection_color", "Custom selection color")
+    val cancelStyleDescription = readerString("fork_rdr_cancel_style_change", "Cancel style change")
+    val applyStyleDescription = readerString("fork_rdr_apply_style_change", "Apply style change")
     val selectedArgb = selectedColor?.toArgb()
     val selectedIndex = remember(selectionPalette, selectedArgb) {
         if (selectedArgb == null) {
@@ -458,6 +461,7 @@ private fun SharedPdfSelectionStylePanel(
                         ) {
                             selectionPalette.take(6).forEachIndexed { index, argb ->
                                 val dotColor = Color(argb).copy(alpha = 1f)
+                                val dotDescription = readerString("fork_rdr_selection_color", "Selection color %1\$d", index)
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
@@ -465,7 +469,7 @@ private fun SharedPdfSelectionStylePanel(
                                         .clip(CircleShape)
                                         .background(dotColor)
                                         .clickable { onPaletteColorPicked(dotColor) }
-                                        .semantics { contentDescription = "Selection color $index" },
+                                        .semantics { contentDescription = dotDescription },
                                 ) {
                                     if (index == selectedIndex) {
                                         Icon(
@@ -505,7 +509,7 @@ private fun SharedPdfSelectionStylePanel(
                                     )
                                 )
                                 .clickable { showSpectrum = true }
-                                .semantics { contentDescription = "Custom selection color" },
+                                .semantics { contentDescription = customColorDescription },
                             content = {},
                         )
                     }
@@ -521,10 +525,10 @@ private fun SharedPdfSelectionStylePanel(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(onClick = onCancel)
                                 .padding(vertical = 8.dp)
-                                .semantics { contentDescription = "Cancel style change" },
+                                .semantics { contentDescription = cancelStyleDescription },
                         ) {
                             Text(
-                                text = "Cancel",
+                                text = readerString("action_cancel", "Cancel"),
                                 color = Color.White,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
@@ -543,10 +547,10 @@ private fun SharedPdfSelectionStylePanel(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(onClick = onDone)
                                 .padding(vertical = 8.dp)
-                                .semantics { contentDescription = "Apply style change" },
+                                .semantics { contentDescription = applyStyleDescription },
                         ) {
                             Text(
-                                text = "Done",
+                                text = readerString("action_done", "Done"),
                                 color = Color.White,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,

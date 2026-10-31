@@ -40,12 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.documentfile.provider.DocumentFile
+import com.aryan.reader.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -110,7 +112,7 @@ fun WhiteBearExportImportSheet(
         checks.filterValues { it }.keys.toSet()
 
     fun failed(what: String) {
-        resultTitle = "Import"
+        resultTitle = context.getString(R.string.fork_set_exim_import_title)
         resultText = what
         offerRestart = false
         resultSuccess = false
@@ -135,8 +137,8 @@ fun WhiteBearExportImportSheet(
     fun exportTo(destination: Destination) {
         val cats = selectedCats()
         if (cats.isEmpty()) {
-            resultTitle = "Export"
-            resultText = "No categories selected."
+            resultTitle = context.getString(R.string.fork_set_exim_export_title)
+            resultText = context.getString(R.string.fork_set_exim_no_categories)
             offerRestart = false
             resultSuccess = false
             return
@@ -144,31 +146,37 @@ fun WhiteBearExportImportSheet(
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    val out = destination.open() ?: error("Cannot open the output file.")
+                    val out = destination.open()
+                        ?: error(context.getString(R.string.fork_set_exim_error_open_output))
                     val written = out.use { WhiteBearExport.export(context, cats, it) }
-                    written to (destination.place() ?: error("Cannot put the finished file in place."))
+                    written to (destination.place()
+                        ?: error(context.getString(R.string.fork_set_exim_error_place_file)))
                     // Anything that stopped us short of a placed file — including failing to
                     // place it — takes the half-written archive away with it.
                 }.onFailure { destination.discard() }
             }
             refresh()
-            resultTitle = "Export"
+            resultTitle = context.getString(R.string.fork_set_exim_export_title)
             resultText = outcome.fold(
                 onSuccess = { (written, where) ->
                     // A backup that had to give up on something says so here too — a partial
                     // one is only safe to keep if it is visibly partial.
                     buildString {
-                        append("Exported ${written.summary} to $where.")
+                        append(context.getString(R.string.fork_set_exim_exported_to, written.summary, where))
                         if (written.skipped.isNotEmpty()) {
-                            append("\n\nSkipped:\n")
+                            append("\n\n")
+                            append(context.getString(R.string.fork_set_exim_skipped_header))
+                            append("\n")
                             append(written.skipped.take(10).joinToString("\n"))
                             if (written.skipped.size > 10) {
-                                append("\n… and ${written.skipped.size - 10} more")
+                                val more = written.skipped.size - 10
+                                append("\n")
+                                append(context.resources.getQuantityString(R.plurals.fork_set_exim_skipped_more, more, more))
                             }
                         }
                     }
                 },
-                onFailure = { "Export failed: ${it.message}" }
+                onFailure = { context.getString(R.string.fork_set_exim_export_failed, it.message) }
             )
             offerRestart = false
             resultSuccess = outcome.isSuccess
@@ -178,11 +186,12 @@ fun WhiteBearExportImportSheet(
     /** The configured export directory: a `.part` beside the backups, renamed onto its name at the end. */
     fun directoryDestination(dir: DocumentFile, name: String): Destination {
         var part: DocumentFile? = null
-        val shown = "${dirName ?: "the export directory"}/$name"
+        val shown = "${dirName ?: context.getString(R.string.fork_set_exim_fallback_export_dir)}/$name"
         return Destination(
             open = {
                 WhiteBearExport.sweepStaleParts(dir)
-                val created = WhiteBearExport.createPart(dir, name) ?: error("Cannot create the file.")
+                val created = WhiteBearExport.createPart(dir, name)
+                    ?: error(context.getString(R.string.fork_set_exim_error_create_file))
                 part = created
                 context.contentResolver.openOutputStream(created.uri)
             },
@@ -203,7 +212,8 @@ fun WhiteBearExportImportSheet(
      */
     fun chosenFileDestination(uri: Uri): Destination {
         var writing = uri
-        var shown = uri.lastPathSegment?.substringAfterLast('/') ?: "the chosen file"
+        var shown = uri.lastPathSegment?.substringAfterLast('/')
+            ?: context.getString(R.string.fork_set_exim_fallback_chosen_file)
         return Destination(
             open = {
                 // Here rather than in the picker callback: every line of this talks to the
@@ -231,12 +241,12 @@ fun WhiteBearExportImportSheet(
     ) { uri -> if (uri != null) exportTo(chosenFileDestination(uri)) }
 
     fun openImport(uri: Uri) = context.contentResolver.openInputStream(uri)
-        ?: error("Cannot read the file.")
+        ?: error(context.getString(R.string.fork_set_exim_error_read_file))
 
     /** Step one: find out what the picked archive holds, and offer exactly that. */
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            busyText = "Reading the archive…"
+            busyText = context.getString(R.string.fork_set_exim_reading_archive)
             scope.launch {
                 val found = withContext(Dispatchers.IO) {
                     runCatching { WhiteBearExport.categoriesIn { openImport(uri) } }
@@ -245,15 +255,16 @@ fun WhiteBearExportImportSheet(
                 found.fold(
                     onSuccess = { cats ->
                         if (cats.isEmpty()) {
-                            failed("There is nothing this app can import in that file.")
+                            failed(context.getString(R.string.fork_set_exim_nothing_to_import))
                         } else {
                             importUri = uri
-                            importName = uri.lastPathSegment?.substringAfterLast('/') ?: "the chosen file"
+                            importName = uri.lastPathSegment?.substringAfterLast('/')
+                                ?: context.getString(R.string.fork_set_exim_fallback_chosen_file)
                             importChecks.clear()
                             cats.forEach { importChecks[it] = true }
                         }
                     },
-                    onFailure = { failed("Cannot read that file: ${it.message}") }
+                    onFailure = { failed(context.getString(R.string.fork_set_exim_cannot_read_that_file, it.message)) }
                 )
             }
         }
@@ -264,20 +275,20 @@ fun WhiteBearExportImportSheet(
         val uri = importUri ?: return
         val cats = importChecks.filterValues { it }.keys.toSet()
         if (cats.isEmpty()) {
-            failed("No categories selected.")
+            failed(context.getString(R.string.fork_set_exim_no_categories))
             return
         }
-        busyText = "Importing…"
+        busyText = context.getString(R.string.fork_set_exim_importing)
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching { WhiteBearExport.import(context, { openImport(uri) }, cats) }
             }
             busyText = null
             importUri = null
-            resultTitle = "Import"
+            resultTitle = context.getString(R.string.fork_set_exim_import_title)
             resultText = outcome.fold(
-                onSuccess = { "$it\n\nRestart the app so every imported setting takes effect." },
-                onFailure = { "Import failed: ${it.message}" }
+                onSuccess = { "$it\n\n" + context.getString(R.string.fork_set_exim_restart_hint) },
+                onFailure = { context.getString(R.string.fork_set_exim_import_failed, it.message) }
             )
             offerRestart = outcome.isSuccess
             resultSuccess = outcome.isSuccess

@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -130,10 +131,10 @@ fun WhiteBearUiScreen(
     Scaffold(
         topBar = {
             CustomTopAppBar(
-                title = { Text("白い熊 書籍閲覧 UI") },
+                title = { Text(stringResource(R.string.fork_set_ui_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 }
             )
@@ -147,7 +148,7 @@ fun WhiteBearUiScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, end = 16.dp, bottom = 32.dp)
         ) {
-            SectionHeader("Export / Import", first = true)
+            SectionHeader(stringResource(R.string.fork_set_export_import), first = true)
             EximEntryRow(status = eximStatus) { showExim = true }
             AutomationSwitchRow(
                 checked = automationOn,
@@ -173,34 +174,34 @@ fun WhiteBearUiScreen(
                     token = automationToken,
                     onCopy = {
                         clipboard.setText(AnnotatedString(automationToken))
-                        Toast.makeText(context, "Automation token copied.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.fork_set_automation_token_copied), Toast.LENGTH_SHORT).show()
                     },
                     onRegenerate = { showRegenerateTokenDialog = true }
                 )
             }
             if (automationOn && !allFilesAccess) {
                 ActionRow(
-                    label = "Grant All-files access (needed to write to a given directory)…",
+                    label = stringResource(R.string.fork_set_grant_all_files_access),
                     level = 1,
                     onClick = { openAllFilesAccessSettings(context) }
                 )
             }
 
-            SectionHeader("General")
+            SectionHeader(stringResource(R.string.fork_set_section_general))
             SwitchRow(
-                label = "Use 白い熊 UI",
+                label = stringResource(R.string.fork_set_use_ui),
                 checked = state.enabled,
                 level = 1,
                 onToggle = { state.updateEnabled(it) }
             )
             ActionRow(
-                label = "Reset everything to defaults",
+                label = stringResource(R.string.fork_set_reset_everything),
                 level = 1,
                 onClick = { showResetDialog = true }
             )
 
-            SectionHeader("Colors")
-            SubHeader("Foundation", level = 1)
+            SectionHeader(stringResource(R.string.fork_set_section_colors))
+            SubHeader(stringResource(R.string.fork_set_colors_foundation), level = 1)
             listOf(
                 WhiteBearSlot.BACKGROUND,
                 WhiteBearSlot.TEXT,
@@ -212,7 +213,7 @@ fun WhiteBearUiScreen(
                     pickerSlot = slot
                 }
             }
-            SubHeader("Surfaces", level = 1)
+            SubHeader(stringResource(R.string.fork_set_colors_surfaces), level = 1)
             listOf(WhiteBearSlot.SURFACE, WhiteBearSlot.SURFACE_HIGH).forEach { slot ->
                 ColorRow(slot = slot, argb = state.color(slot), level = 2) {
                     pickerOriginal = state.color(slot)
@@ -221,8 +222,8 @@ fun WhiteBearUiScreen(
             }
             WhiteBearColorsPreview(state)
 
-            SectionHeader("Typography")
-            SubHeader("Font", level = 1)
+            SectionHeader(stringResource(R.string.desktop_typography))
+            SubHeader(stringResource(R.string.fork_set_typography_font), level = 1)
             FontChoices(
                 current = uiState.appFontPreference.sanitized(),
                 customFonts = customFonts,
@@ -230,9 +231,9 @@ fun WhiteBearUiScreen(
                 onSelect = viewModel::setAppFontPreference
             )
             AddFontRow(level = 2, viewModel = viewModel)
-            SubHeader("Size & weight", level = 1)
+            SubHeader(stringResource(R.string.fork_set_typography_size_weight), level = 1)
             SliderRow(
-                label = "Text size",
+                label = stringResource(R.string.fork_set_text_size),
                 value = state.fontScale,
                 valueText = String.format("×%.2f", state.fontScale),
                 range = 0.8f..1.4f,
@@ -241,9 +242,9 @@ fun WhiteBearUiScreen(
                 onChange = { state.updateFontScale(it) }
             )
             SliderRow(
-                label = "Text weight",
+                label = stringResource(R.string.fork_set_text_weight),
                 value = state.fontWeight.toFloat(),
-                valueText = if (state.fontWeight == 0) "Default" else state.fontWeight.toString(),
+                valueText = if (state.fontWeight == 0) stringResource(R.string.label_default) else state.fontWeight.toString(),
                 range = 0f..900f,
                 steps = 8,
                 level = 2,
@@ -251,9 +252,9 @@ fun WhiteBearUiScreen(
             )
             WhiteBearTypographyPreview(state)
 
-            SectionHeader("Shape & borders")
+            SectionHeader(stringResource(R.string.fork_set_section_shape))
             SliderRow(
-                label = "Corner roundness",
+                label = stringResource(R.string.fork_set_corner_roundness),
                 value = state.cornerRadius,
                 valueText = "${state.cornerRadius.roundToInt()} dp",
                 range = 0f..28f,
@@ -262,7 +263,7 @@ fun WhiteBearUiScreen(
                 onChange = { state.updateCornerRadius(it.roundToInt().toFloat()) }
             )
             SliderRow(
-                label = "Border thickness",
+                label = stringResource(R.string.fork_set_border_thickness),
                 value = state.borderWidth,
                 valueText = String.format("%.1f dp", state.borderWidth),
                 range = 0f..6f,
@@ -272,15 +273,15 @@ fun WhiteBearUiScreen(
             )
             WhiteBearShapePreview(state)
 
-            SectionHeader("Library view")
+            SectionHeader(stringResource(R.string.fork_set_section_library_view))
             SwitchRow(
-                label = "Grid layout (covers)",
+                label = stringResource(R.string.fork_set_grid_layout),
                 checked = libraryState.gridLayout,
                 level = 1,
                 onToggle = { libraryState.updateGridLayout(it) }
             )
             SliderRow(
-                label = "Thumbnail height",
+                label = stringResource(R.string.fork_set_thumbnail_height),
                 value = libraryState.thumbnailHeight,
                 valueText = "${libraryState.thumbnailHeight.toInt()} dp",
                 range = 100f..320f,
@@ -289,7 +290,7 @@ fun WhiteBearUiScreen(
                 onChange = { libraryState.updateThumbnailHeight(it) }
             )
             SliderRow(
-                label = "Title size",
+                label = stringResource(R.string.fork_set_title_size),
                 value = libraryState.titleFontSize,
                 valueText = "${libraryState.titleFontSize.toInt()} sp",
                 range = 9f..24f,
@@ -298,7 +299,7 @@ fun WhiteBearUiScreen(
                 onChange = { libraryState.updateTitleFontSize(it) }
             )
             SliderRow(
-                label = "Author size",
+                label = stringResource(R.string.fork_set_author_size),
                 value = libraryState.authorFontSize,
                 valueText = "${libraryState.authorFontSize.toInt()} sp",
                 range = 8f..20f,
@@ -307,23 +308,23 @@ fun WhiteBearUiScreen(
                 onChange = { libraryState.updateAuthorFontSize(it) }
             )
 
-            SectionHeader("Tap and swipe (reader)")
+            SectionHeader(stringResource(R.string.fork_set_section_gestures))
             SwitchRow(
-                label = "Enable reading gestures",
+                label = stringResource(R.string.fork_set_gestures_enable),
                 checked = gestureState.enabled,
                 level = 1,
                 onToggle = { gestureState.updateEnabled(it) }
             )
-            GestureHelpText("Left/right thirds and vertical swipes on the sides — the center still toggles the reader menu.", level = 1)
-            SubHeader("Page turning", level = 1)
+            GestureHelpText(stringResource(R.string.fork_set_gestures_help), level = 1)
+            SubHeader(stringResource(R.string.fork_set_page_turning), level = 1)
             SwitchRow(
-                label = "Tap right third → next page,  left third → previous",
+                label = stringResource(R.string.fork_set_tap_to_turn_pages),
                 checked = gestureState.tapToTurnPages,
                 level = 2,
                 onToggle = { gestureState.updateTapToTurnPages(it) }
             )
             SliderRow(
-                label = "Page turn amount",
+                label = stringResource(R.string.fork_set_page_turn_amount),
                 value = gestureState.pageTurnStepPercent.toFloat(),
                 valueText = "${gestureState.pageTurnStepPercent}%",
                 range = 70f..100f,
@@ -347,7 +348,7 @@ fun WhiteBearUiScreen(
                 onSelect = { gestureState.updatePageTurnAnimation(it) }
             )
             SliderRow(
-                label = "Animation speed",
+                label = stringResource(R.string.fork_set_animation_speed),
                 value = gestureState.pageTurnAnimMs.toFloat(),
                 valueText = "${gestureState.pageTurnAnimMs} ms",
                 range = 150f..1500f,
@@ -362,26 +363,26 @@ fun WhiteBearUiScreen(
                 )
             }
             GestureHelpText(
-                "Fade / Flip / Curl animate the old page away over the new one. Partial turns at chapter ends always scroll smoothly so the eye can follow.",
+                stringResource(R.string.fork_set_page_turn_animation_help),
                 level = 2
             )
-            SubHeader("Vertical swipes", level = 1)
+            SubHeader(stringResource(R.string.fork_set_vertical_swipes), level = 1)
             SwitchRow(
-                label = "Right third: swipe up/down → font size larger/smaller",
+                label = stringResource(R.string.fork_set_right_swipe_font_size),
                 checked = gestureState.rightSwipeFontSize,
                 level = 2,
                 onToggle = { gestureState.updateRightSwipeFontSize(it) }
             )
             SwitchRow(
-                label = "Left third: swipe up/down → brightness up/down",
+                label = stringResource(R.string.fork_set_left_swipe_brightness),
                 checked = gestureState.leftSwipeBrightness,
                 level = 2,
                 onToggle = { gestureState.updateLeftSwipeBrightness(it) }
             )
 
-            SectionHeader("Split reading")
+            SectionHeader(stringResource(R.string.fork_set_section_split_reading))
             SliderRow(
-                label = "Companion pane font scale",
+                label = stringResource(R.string.fork_set_companion_font_scale),
                 value = gestureState.companionFontScale,
                 valueText = String.format("×%.2f", gestureState.companionFontScale),
                 range = 0.5f..3.0f,
@@ -390,10 +391,10 @@ fun WhiteBearUiScreen(
                 onChange = { gestureState.updateCompanionFontScale(it) }
             )
 
-            SectionHeader("Writing 縦書き")
+            SectionHeader(stringResource(R.string.fork_set_section_writing))
             var rubySpace by remember { mutableStateOf(WhiteBearWritingMode.loadRubySpace(context)) }
             SwitchRow(
-                label = "Extra column spacing for ruby ルビ lines",
+                label = stringResource(R.string.fork_set_ruby_spacing),
                 checked = rubySpace,
                 level = 1,
                 onToggle = {
@@ -402,7 +403,7 @@ fun WhiteBearUiScreen(
                 }
             )
             GestureHelpText(
-                "Per-book writing direction (auto / vertical / horizontal) is set from the reader menu.",
+                stringResource(R.string.fork_set_writing_direction_help),
                 level = 1
             )
         }
@@ -420,7 +421,7 @@ fun WhiteBearUiScreen(
 
     pickerSlot?.let { slot ->
         WhiteBearColorPickerDialog(
-            title = slot.label,
+            title = whiteBearSlotLabel(slot),
             initialArgb = pickerOriginal,
             defaultArgb = slot.defaultArgb,
             recentColors = state.recentColors,
@@ -440,16 +441,16 @@ fun WhiteBearUiScreen(
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
-            title = { Text("Reset 白い熊 UI") },
-            text = { Text("Reset all colors, fonts, sizes and shapes to the black-yellow defaults?") },
+            title = { Text(stringResource(R.string.fork_set_reset_dialog_title)) },
+            text = { Text(stringResource(R.string.fork_set_reset_dialog_text)) },
             confirmButton = {
                 TextButton(onClick = {
                     state.resetAll()
                     showResetDialog = false
-                }) { Text("Reset") }
+                }) { Text(stringResource(R.string.action_reset)) }
             },
             dismissButton = {
-                TextButton(onClick = { showResetDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showResetDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -457,23 +458,19 @@ fun WhiteBearUiScreen(
     if (showRegenerateTokenDialog) {
         AlertDialog(
             onDismissRequest = { showRegenerateTokenDialog = false },
-            title = { Text("Regenerate automation token") },
+            title = { Text(stringResource(R.string.fork_set_regenerate_token_title)) },
             text = {
-                Text(
-                    "The current token stops working immediately. Every copy pasted " +
-                        "elsewhere — 自由作業盤's 保存復元の設定 above all — must be updated " +
-                        "with the new one."
-                )
+                Text(stringResource(R.string.fork_set_regenerate_token_text))
             },
             confirmButton = {
                 TextButton(onClick = {
                     automationToken = WhiteBearAutomation.regenerate(context)
                     showRegenerateTokenDialog = false
-                    Toast.makeText(context, "New automation token generated.", Toast.LENGTH_SHORT).show()
-                }) { Text("Regenerate") }
+                    Toast.makeText(context, context.getString(R.string.fork_set_automation_token_generated), Toast.LENGTH_SHORT).show()
+                }) { Text(stringResource(R.string.ai_regenerate)) }
             },
             dismissButton = {
-                TextButton(onClick = { showRegenerateTokenDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showRegenerateTokenDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -501,11 +498,9 @@ private fun AutomationSwitchRow(checked: Boolean, onToggle: (Boolean) -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Automation export", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.fork_set_automation_export), style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Let a sister app (自由作業盤 保存復元) run this app's export headlessly, and " +
-                    "応用管理 back up and restore its data — reading positions, bookmarks, " +
-                    "shelves and annotations. Never the book files themselves.",
+                stringResource(R.string.fork_set_automation_export_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                 modifier = Modifier.padding(top = 3.dp, end = 8.dp)
@@ -533,11 +528,9 @@ private fun AutomationTokenSwitchRow(checked: Boolean, onToggle: (Boolean) -> Un
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Use authorization token?", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.fork_set_use_authorization_token), style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Off: any sister app may drive the automation. On: a caller must also send the " +
-                    "token below. The data door checks the caller's identity and signature " +
-                    "either way.",
+                stringResource(R.string.fork_set_use_authorization_token_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                 modifier = Modifier.padding(top = 3.dp, end = 8.dp)
@@ -558,15 +551,15 @@ private fun AutomationTokenRow(token: String, onCopy: () -> Unit, onRegenerate: 
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Automation token", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.fork_set_automation_token), style = MaterialTheme.typography.bodyLarge)
             Text(
-                WhiteBearAutomation.abbreviated(token) + " — tap to copy",
+                stringResource(R.string.fork_set_automation_token_tap_to_copy, WhiteBearAutomation.abbreviated(token)),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 3.dp, end = 8.dp)
             )
         }
-        TextButton(onClick = onRegenerate) { Text("Regenerate") }
+        TextButton(onClick = onRegenerate) { Text(stringResource(R.string.ai_regenerate)) }
     }
 }
 
@@ -609,15 +602,15 @@ private fun WhiteBearColorsPreview(state: WhiteBearUiState) {
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                "Text on background",
+                stringResource(R.string.fork_set_preview_text_on_background),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = {}) { Text("Accent") }
-            OutlinedButton(onClick = {}) { Text("Outline") }
+            Button(onClick = {}) { Text(stringResource(R.string.fork_set_slot_accent)) }
+            OutlinedButton(onClick = {}) { Text(stringResource(R.string.fork_set_preview_outline)) }
         }
     }
 }
@@ -631,7 +624,7 @@ private fun WhiteBearTypographyPreview(state: WhiteBearUiState) {
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
-            "Secondary sample text",
+            stringResource(R.string.fork_set_preview_secondary_text),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -642,8 +635,8 @@ private fun WhiteBearTypographyPreview(state: WhiteBearUiState) {
 private fun WhiteBearShapePreview(state: WhiteBearUiState) {
     WhiteBearPreviewBox(state) {
         Text(
-            String.format(
-                "Corner %d dp · Border %.1f dp",
+            stringResource(
+                R.string.fork_set_preview_corner_border,
                 state.cornerRadius.roundToInt(),
                 state.borderWidth
             ),
@@ -729,9 +722,9 @@ private fun EximEntryRow(status: Pair<String, Boolean>?, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(start = IndentStep, top = 10.dp, bottom = 10.dp)
     ) {
-        Text("Export / Import", style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(R.string.fork_set_export_import), style = MaterialTheme.typography.bodyLarge)
         Text(
-            "Export or import every setting and the whole book library, by category, as one ZIP.",
+            stringResource(R.string.fork_set_export_import_entry_desc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
             modifier = Modifier.padding(top = 3.dp)
@@ -753,7 +746,7 @@ private fun EximEntryRow(status: Pair<String, Boolean>?, onClick: () -> Unit) {
 private fun PageTurnSoundChooser(selected: Int, level: Int, onSelect: (Int) -> Unit) {
     Column(modifier = Modifier.padding(start = IndentStep * level, top = 4.dp, bottom = 2.dp)) {
         Text(
-            "Page-turn sound (tap to preview)",
+            stringResource(R.string.fork_set_page_turn_sound),
             style = MaterialTheme.typography.bodyMedium
         )
         Row(
@@ -762,7 +755,7 @@ private fun PageTurnSoundChooser(selected: Int, level: Int, onSelect: (Int) -> U
                 .padding(top = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val labels = listOf(0 to "Off", 1 to "1", 2 to "2", 3 to "3", 4 to "4", 5 to "5")
+            val labels = listOf(0 to stringResource(R.string.fork_set_page_turn_sound_off), 1 to "1", 2 to "2", 3 to "3", 4 to "4", 5 to "5")
             labels.forEach { (value, label) ->
                 androidx.compose.material3.FilterChip(
                     selected = selected == value,
@@ -782,7 +775,7 @@ private fun PageTurnAnimationChooser(
 ) {
     Column(modifier = Modifier.padding(start = IndentStep * level, top = 4.dp, bottom = 2.dp)) {
         Text(
-            "Page-turn animation",
+            stringResource(R.string.fork_set_page_turn_animation),
             style = MaterialTheme.typography.bodyMedium
         )
         Row(
@@ -795,7 +788,7 @@ private fun PageTurnAnimationChooser(
                 androidx.compose.material3.FilterChip(
                     selected = selected == style,
                     onClick = { onSelect(style) },
-                    label = { Text(style.label) }
+                    label = { Text(pageTurnAnimationLabel(style)) }
                 )
             }
         }
@@ -823,7 +816,7 @@ private fun ColorRow(slot: WhiteBearSlot, argb: Int, level: Int, onClick: () -> 
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            slot.label,
+            whiteBearSlotLabel(slot),
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium
         )
@@ -914,12 +907,17 @@ private fun FontChoices(
     level: Int,
     onSelect: (AppFontPreference) -> Unit
 ) {
-    val choices = remember(customFonts) {
+    // Resolved here, outside `remember`: the builder below is not composable.
+    val systemLabel = stringResource(R.string.fork_set_font_system_default)
+    val serifLabel = stringResource(R.string.font_serif)
+    val sansSerifLabel = stringResource(R.string.fork_set_font_sans_serif)
+    val monospaceLabel = stringResource(R.string.fork_set_font_monospace)
+    val choices = remember(customFonts, systemLabel, serifLabel, sansSerifLabel, monospaceLabel) {
         buildList {
-            add(FontChoice("System default", AppFontPreference.System, null))
-            add(FontChoice("Serif", AppFontPreference.Serif, FontFamily.Serif))
-            add(FontChoice("Sans serif", AppFontPreference.SansSerif, FontFamily.SansSerif))
-            add(FontChoice("Monospace", AppFontPreference.Monospace, FontFamily.Monospace))
+            add(FontChoice(systemLabel, AppFontPreference.System, null))
+            add(FontChoice(serifLabel, AppFontPreference.Serif, FontFamily.Serif))
+            add(FontChoice(sansSerifLabel, AppFontPreference.SansSerif, FontFamily.SansSerif))
+            add(FontChoice(monospaceLabel, AppFontPreference.Monospace, FontFamily.Monospace))
             customFonts
                 .filterNot { it.isDeleted }
                 .sortedBy { it.displayName.lowercase() }
@@ -945,7 +943,7 @@ private fun FontChoices(
                 if (selected) {
                     Icon(
                         Icons.Default.Check,
-                        contentDescription = "Selected",
+                        contentDescription = stringResource(R.string.content_desc_selected),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -981,12 +979,40 @@ private fun AddFontRow(level: Int, viewModel: MainViewModel) {
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            "Add external font…",
+            stringResource(R.string.fork_set_add_external_font),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary
         )
     }
 }
+
+/**
+ * Translated name of a color slot. [WhiteBearSlot.label] stays the English name for code
+ * that is not UI; screens show this one.
+ */
+@Composable
+private fun whiteBearSlotLabel(slot: WhiteBearSlot): String = stringResource(
+    when (slot) {
+        WhiteBearSlot.BACKGROUND -> R.string.fork_set_slot_background
+        WhiteBearSlot.SURFACE -> R.string.fork_set_slot_surface
+        WhiteBearSlot.SURFACE_HIGH -> R.string.fork_set_slot_surface_high
+        WhiteBearSlot.TEXT -> R.string.fork_set_slot_text
+        WhiteBearSlot.ACCENT -> R.string.fork_set_slot_accent
+        WhiteBearSlot.BORDER -> R.string.fork_set_slot_border
+    }
+)
+
+/** Translated name of a page-turn animation style (the chips of [PageTurnAnimationChooser]). */
+@Composable
+private fun pageTurnAnimationLabel(style: WhiteBearPageTurnAnimation): String = stringResource(
+    when (style) {
+        WhiteBearPageTurnAnimation.NONE -> R.string.fork_set_page_turn_anim_none
+        WhiteBearPageTurnAnimation.SLIDE -> R.string.fork_set_page_turn_anim_slide
+        WhiteBearPageTurnAnimation.FADE -> R.string.fork_set_page_turn_anim_fade
+        WhiteBearPageTurnAnimation.FLIP -> R.string.fork_set_page_turn_anim_flip
+        WhiteBearPageTurnAnimation.CURL -> R.string.fork_set_page_turn_anim_curl
+    }
+)
 
 /** The boxed entry card injected under the Settings search bar. */
 @Composable
@@ -1010,13 +1036,13 @@ fun WhiteBearSettingsEntryRow(onClick: () -> Unit) {
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "白い熊 書籍閲覧 UI",
+                    stringResource(R.string.fork_set_ui_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "Colors, fonts, shapes, and reading gestures",
+                    stringResource(R.string.fork_set_ui_entry_desc),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -406,7 +406,8 @@ fun SharedReaderScreenState.withMobileImportedBooks(
             },
             recentBooks = (addedBooks + recentBooks).distinctBy { it.id },
             libraryBooks = nextRawBooks,
-            bannerMessage = BannerMessage(message ?: "Added ${addedBooks.size} book(s)")
+            bannerMessage = message?.let { BannerMessage(it) }
+                ?: BannerMessage.string("fork_lib_banner_added_books", "Added %1\$d book(s)", addedBooks.size)
         ),
         addedBooks = addedBooks
     )
