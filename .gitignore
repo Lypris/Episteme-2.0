@@ -52,6 +52,14 @@ DerivedData/
 *.xcresult
 /docs
 
-# shiroikuma fork
+# shiroikuma fork Agents
 keystore.properties
-.claude/settings.local.json
+.claude
+.kilo
+.agents
+.cline
+_bmad
+_bmad-output
+.github
+.codex
+graphify-out/

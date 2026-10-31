@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="app/src/main/ic_launcher-playstore.png" width="120" alt="白い熊 書籍閲覧 icon" />
+<img src="docs/ICON.png" width="120" alt="ShiroiKuma Shoseki Etsuran icon" />
 
-# 白い熊 書籍閲覧 — Episteme 2.0
+# ShiroiKuma Shoseki Etsuran — Episteme 2.0
 
-**A black-and-yellow e-book reader that reads Japanese the way Japan prints it.**
+**A comic-first e-book reader for French *bande dessinée* collections, built on Episteme.**
 
-A fork of [Episteme](https://github.com/Aryan-Raj3112/episteme) with **major additions**: tategaki 縦書き vertical-text rendering, parallel reading of up to three books in nine screen layouts, a cross-book annotation library, page-turn animations with a real paper curl, whole-line page views, a fully themeable black×yellow UI, one-ZIP backup of the whole library and every setting (headless automation, and app-data backup that survives a wipe), tap/swipe reading gestures with page-turn sound, a remade library with a grab-anywhere fast scroller, metadata that writes back into the book files, and a library that survives being frozen, wiped and restored.
+A fork of [Episteme](https://github.com/Aryan-Raj3112/episteme) by way of ShiroiKuma Shoseki Etsuran, with **major additions**: BDthèque search and series tracking, a home page that lists the albums missing from your collections (online or offline), comic metadata from ComicInfo.xml, landscape fit-to-width, vertical-text rendering, parallel reading of up to three books, a cross-book annotation library, page-turn animations with a real paper curl, a themeable UI, and one-ZIP backup of the whole library and every setting.
 
 Installs **side-by-side** with Episteme (app id `shiroikuma.shosekietsuran`).
 
@@ -16,69 +16,85 @@ Installs **side-by-side** with Episteme (app id `shiroikuma.shosekietsuran`).
 
 ---
 
-## ✨ Episteme 2.0 — discovery and comic-first reading
+## 📸 Screenshots (Xiaomi Pad 6)
 
-This fork ([`Lypris/Episteme-2.0`](https://github.com/Lypris/Episteme-2.0)) builds on 白い熊 書籍閲覧 and adds what a French *bande dessinée* reader needs:
-
-- **🖼️ Landscape fit-to-width** — in landscape the page zooms to fill the screen edge-to-edge (cropping the top and bottom) instead of letterboxing a small portrait page, so every page uses the whole display.
-- **🔎 BDthèque discovery** — a built-in **search** over Bedetheque.com (title, author, series, EAN/ISBN, or a barcode scan) plus a **dashboard** home screen: recently added, continue reading, quick access, and suggestions.
-- **⭐ Wishlist** — save albums found on BDthèque, with a one-tap "open local book" when a matching volume is already in your library.
-- **📚 Comic metadata from ComicInfo.xml** — CBZ/CBR/CB7/CBT files are read for their ComicRack metadata (publication date, publisher, writer, penciller), shown in the file-info sheet and as a **publication-year badge** on every cover.
-- **✅ Mark as read / unread** — select any set of books and set them read or unread in one tap (progress 100 % or reset).
-- **🛠️ Cover regeneration** — one tap rebuilds every cover thumbnail, with a live progress banner.
+| Home: missing albums | BDthèque search | Editions of one album |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/home-missing-albums.jpg" width="260" /> | <img src="docs/screenshots/search-cover-grid.jpg" width="260" /> | <img src="docs/screenshots/search-editions.jpg" width="260" /> |
+| **Other languages, apart** | **Series completion, offline** | |
+| <img src="docs/screenshots/search-other-languages.jpg" width="260" /> | <img src="docs/screenshots/collection-offline.jpg" width="260" /> | |
 
 ---
 
-## 📜 Tategaki 縦書き — real Japanese vertical text
-Vertical-writing EPUBs render as true tategaki: columns flow top-to-bottom, right-to-left, on an exact character grid with print typography — strict kinsoku line breaking, one-character paragraph indents, and a 振り仮名の余白 toggle that either gives furigana-bearing lines their annotation gap (print style) or keeps a strictly uniform column pitch. Left tap pages forward, the way a Japanese book turns. A unified reading-mode menu (with its own toolbar icon) offers Scroll, 縦書き, native scroll, and both page-flip directions — one choice sets layout and writing direction, remembered per book.
+## 🧭 How this fork differs
+
+| | Episteme (upstream) | ShiroiKuma Shoseki Etsuran | **This fork (Episteme 2.0)** |
+|---|:---:|:---:|:---:|
+| Formats, PDF tools, cloud sync, TTS, AI | ✅ | ✅ | ✅ |
+| Vertical text, parallel reading, annotation library, page curl | — | ✅ | ✅ |
+| Black×yellow themeable UI, one-ZIP backup, reading gestures | — | ✅ | ✅ |
+| BDthèque search (title, author, series, ISBN, barcode) | — | — | ✅ |
+| Cover-grid results, one entry per album, your language first | — | — | ✅ |
+| "In your library" detection, intégrales included | — | — | ✅ |
+| Missing and new volumes per series, and on the home page | — | — | ✅ |
+| Series checks kept for offline use | — | — | ✅ |
+| Wishlist, ComicInfo.xml metadata, mark read/unread | — | — | ✅ |
+| Landscape fit-to-width for comics | — | — | ✅ |
+| Library tabs | Library + Library Beta | Library + Library Beta | **one Library** (the former Beta) |
+
+---
+
+## ✨ Episteme 2.0 — discovery and comic-first reading
+
+- **🔎 BDthèque search** — search Bedetheque.com by title, author, series or EAN/ISBN, or scan a barcode. Results are a **cover grid**: each album appears once, with a "+N éditions" badge when it exists in several printings (club editions, newspaper reissues, reprints); tapping it lists every edition. Editions in the app's language come first, then French, and translations sit apart under **Other languages**. Long listings are ranked before they are cut, so a broad search such as "Blake et Mortimer" (470 rows, sorted by the site in alphabetical order of label) still shows the French series.
+- **✅ Reliable "in your library" marks** — an album you own is marked in both search tabs, intégrales included (`Murena - INT - L'Intégrale` matches the site's `INT`, never tome 1), as are reprint codes (`3R2024`) and labels such as "Nombrils (Les)" for "Les Nombrils".
+- **📚 Albums missing from your collections** — every shelf or folder of a series shows its missing, new (last 12 months) and upcoming volumes, and the **home page** gathers them all above the suggestions, new releases first. A background check covers every comic series of the library once a week.
+- **📴 Works offline** — series checks are stored on the device, so suggestions appear at once and survive a lost connection. Offline, the app says so and shows the date of the last check: volumes released since then cannot have been found.
+- **⭐ Wishlist** — save albums found on BDthèque, with a one-tap "open local book" when the volume is already in your library.
+- **🗂️ ComicInfo.xml metadata** — CBZ/CBR/CB7/CBT files are read for their ComicRack metadata (publication date, publisher, writer, penciller), shown in the file-info sheet and as a publication-year badge on every cover; collection filters by writer, penciller, publisher and decade.
+- **🖼️ Landscape fit-to-width** — in landscape the page fills the screen edge to edge instead of letterboxing a small portrait page.
+- **☑️ Mark as read / unread** and **🛠️ cover regeneration** for any selection of books.
+- **🏠 One Library tab** — the former "Library Beta" is now simply *Library*; the older library screen is no longer shown.
+
+---
+
+## 📜 Vertical text (tategaki)
+Vertical-writing EPUBs render as true tategaki: columns flow top-to-bottom, right-to-left, on an exact character grid with print typography — strict kinsoku line breaking, one-character paragraph indents, and a furigana-spacing toggle that either gives ruby-bearing lines their annotation gap (print style) or keeps a strictly uniform column pitch. A unified reading-mode menu offers Scroll, Vertical, native scroll, and both page-flip directions — one choice sets layout and writing direction, remembered per book.
 
 ## 📖📖 Parallel reading — up to three books at once, nine layouts
-Pick two or three books (the same novel in two languages, say), and flip between them with a one-finger swipe, each keeping its own position. Or share the screen: a layout chooser in the reader's tab bar offers one book at a time, two or three side by side or stacked, and four mixed one-plus-two arrangements — with **draggable dividers** to give any book more room, remembered across sessions. Companion panes have full gesture parity (scroll, tap page turns, font and brightness swipes) and follow the same format settings live.
+Pick two or three books (the same novel in two languages, say), and flip between them with a one-finger swipe, each keeping its own position. Or share the screen: one book at a time, two or three side by side or stacked, and four mixed one-plus-two arrangements — with **draggable dividers**, remembered across sessions.
 
-## 🗂️ Annotation library — study every highlight in one place
-One screen gathers every text highlight and note from every book, live — nothing to sync or rebuild. Fold and unfold collapsible groups by book, by tag, or by color; search across highlighted text, notes, tags and titles as you type; organize with free-form tags. Tap any annotation and the book opens at that exact spot.
+## 🗂️ Annotation library
+One screen gathers every text highlight and note from every book, live. Group by book, tag or color; search across highlighted text, notes, tags and titles as you type. Tap any annotation and the book opens at that exact spot.
 
 ## 📃 Page turns that behave like paper
-Five page-turn styles — instant, slide, fade, flip over the spine, and a deluxe **page curl** that folds the paper over a sweeping crease, showing the washed-out backside with true fold shadows — with a speed slider (150–1500 ms) and a live animated preview in the settings. Pages end on whole lines: a line that would be cut at the bottom (or a tategaki column at the left edge) is hidden and leads the next page instead, and short flips at chapter ends smooth-scroll the remainder so your eyes never lose the text. Tiny ornament images keep their intended size (no more page-wide blurs), and all-black separator glyphs repaint themselves yellow on dark pages.
+Five page-turn styles — instant, slide, fade, flip, and a **page curl** with fold shadows — with a speed slider and a live preview. Pages end on whole lines, so a line cut at the bottom leads the next page instead.
 
-## 🐻 白い熊 UI — black and yellow, all the way down
-Pure-black surfaces, pure-yellow text, accents and borders — and every one of those colors adjustable from a dedicated settings page with RGBA pickers, recent-color memory and live preview. Typography scale and weight, corner roundness, and border thickness are sliders; the yellow frame follows you into every dialog, sheet, menu and banner in the app. The page gathers **every fork setting in one place** — UI, gestures, library view, split reading, 縦書き — under text-wide underlined headings.
+## 🎨 Themeable UI
+Pure-black surfaces with yellow text, accents and borders by default — every color adjustable with RGBA pickers and live preview. Typography scale and weight, corner roundness and border thickness are sliders. All fork settings live on one page.
 
-## 💾 Backup — the whole app in one ZIP, by hand or unattended
-The UI page opens with an Export/Import panel: pick a directory once, and one tap writes a timestamped `shiroikuma-shosekietsuran_<date>.zip` holding **everything** — the six settings categories (白い熊 UI, gestures & page turning, library view, writing 縦書き, app settings, reader settings) and the library itself: every book with its reading position, bookmarks and highlights, plus shelves & tags, annotation sidecars and custom fonts, each selectable by checkbox with sub-options indented under their parent. **Book covers are their own item and start unticked** — thousands of files and the bulk of an archive's bytes, and the one part derived from your book files rather than authored. Settings serialize generically and type-tagged, tables as JSON lines; import merges key by key and row by row (never clears), drops columns a newer schema no longer has, and offers an in-place restart. **Import is chosen from the archive, not from the catalogue**: picking a file reads what it really holds and offers exactly that, all ticked — a category that is not in there is not a row, so the list can never promise a restore the file cannot deliver.
+## 💾 Backup — the whole app in one ZIP
+One tap writes a timestamped ZIP holding every settings category and the library itself: reading positions, bookmarks, highlights, shelves, tags, annotation sidecars and custom fonts, each selectable. Import reads what the archive really holds and merges key by key. The same export can run unattended on request from a sister backup app, with an optional authorization token; every export is written to a `.part` file and only takes its real name once complete, and a long export can be cancelled cleanly.
 
-That same export runs **headlessly on request**, and out of the box: the automation switch ships **on**, so a sister-app task — 白い熊's 自由作業盤 backs up every app in one batch — writes one ZIP wherever the batch says, reporting live counts (`書籍 1234/8942`) as it goes and replying with the path and byte size. That run is carried by a foreground service with a wakelock, so a multi-gigabyte library exports to the end with the screen off instead of being killed halfway. **An authorization token is optional** — 「Use authorization token?」 is off by default, and the token row only appears once you ask for one. A token sent by a caller that no longer needs to send one is quietly ignored rather than refused, so turning the switch off never turns into half a batch mysteriously failing.
+## 👆 Reading gestures
+Side-third taps turn pages in every render mode; a right-third vertical swipe changes font size and a left-third swipe changes brightness; page turns can click with one of five sounds. Every gesture has its own toggle.
 
-**And the app can be restored onto a wiped phone, data and all.** A second door — a provider that identifies who is knocking — lets 白い熊 応用管理 back this app up *with its data* and put that data back after a factory reset, alongside the APK it already keeps. It is not the token that guards it: a broadcast cannot say who sent it, so the caller is checked by exact package name, by the user id the kernel reports, and against a **pinned signing certificate** — the one check that still holds on a clean phone, where the name of an app that is not installed yet is a name anyone could take. The backup itself travels through a file handle 応用管理 opens, never a path, so it lands inside the encrypted, checksummed archive instead of beside it. **Your books are not in it** — reading positions, bookmarks, shelves and annotations are what this app made and what cannot be made again; the book files are yours, they are gigabytes, and no category can reach them.
-
-**And it cannot hang.** Every step of the export is bounded — a cover stream that never ends, a cursor that never stops, a write that stalls — and whatever will not finish is skipped, counted, and **named in the result**, because a backup that quietly lost half your covers is worse than one that failed. Watching from outside, a watchdog answers for a run that stops moving (naming the very entry it stopped on), lets go of it without waiting, and hands the slot to your next attempt — so "already running" can never be said by a run that died half an hour ago. The heartbeat is sent by that same watchdog, so it can never outlive the work it reports on.
-
-**Nothing ever wears a backup's name until it is one.** Every export — by hand or unattended — is written to a `.part` file and moved onto its real name only once the archive is closed and whole, so a crash, a kill, a full disk or a cancelled run leaves your backup directory with **no file at all** rather than a truncated ZIP sorting to the top as "the latest backup" and waiting for the day you need it. Whatever a killed run does manage to leave is swept away by the next one. And a long export can be **stopped**: 中止 unwinds it between entries — never mid-write, never by killing anything — deletes the partial, and reports it as cancelled, leaving the directory exactly as it found it.
-
-## 👆 Reading gestures — tap zones, swipe control, page-turn sound
-Side-third taps turn real pages in every render mode (instant full-viewport jumps that snap the top line whole and cross chapter boundaries); a right-third vertical swipe steps font size and a left-third swipe steps screen brightness, with a live on-page readout; page turns click with a choice of five bundled sounds. Every gesture has its own toggle.
-
-## 🗄️ Library, remade
-A grid layout with live-adjustable thumbnail, title and author sizes; author and tag pull-down filters (with search-as-you-type and first/last-name sorting) — **or just tap the author printed under any book** to filter the shelf to that author, and tap it again to clear; a three-dot menu on every cover for parallel reading, file info, tags, sharing and deletion; and deletion that actually deletes — folder-synced files included — confirmed by a yellow-framed dialog and an instant library update. A thick black-and-yellow **fast scroller** floats over the grid's right edge: tap anywhere on its track to jump, or grab the fat yellow thumb and sweep a 9000-book library end to end in one swipe.
-
-## 🔎 Rescan on demand — new books in seconds, not minutes
-Add books to a synced folder and make the library notice **now**: a rescan button in the library's own top bar, pull-to-refresh on the grid, and **Scan this folder** on any folder card. Finding what is new reads no per-book sidecars at all — the part that turned a rescan into a minutes-long wait — so a 9000-book shelf answers in seconds, and the new books appear *while* the scan is still running instead of after it. Returning to the app rescans by itself, and the result says what it covered: 「9214 件を 1.3 秒でスキャン」, with time spent waiting reported separately from time spent scanning, so a stall can never hide inside a scan.
+## 🔎 Rescan on demand
+A rescan button, pull-to-refresh, and **Scan this folder** on any folder card. Finding new books reads no per-book sidecars, so a 9000-book shelf answers in seconds, and new books appear while the scan is still running.
 
 ## 🔑 A library that does not hang on a permission
-Android gives folder access to an *installation*, not to your data — so a restore, a reinstall, or freezing the app between readings (suspend + disable + **hide**, which the system treats as an uninstall where permissions are concerned) hands back every book, every reading position and every annotation, and no right to open any of them. Stock's answer is a perfect-looking library in which nothing opens; the first version of this fork's answer was to ask for the folder again, every time.
-
-It no longer asks. With all-files access held, the **whole folder pipeline runs over the path**: the library scan, the sidecars that carry your positions and annotations back into the folder, covers and metadata, opening, deleting, metadata edits and sharing. The books keep the exact identities they were scanned under, so a library indexed without permission is byte-for-byte the library indexed with it — nothing re-imported, nothing duplicated, nothing to undo when the permission returns. The old prompt survives for the one case it was meant for: a folder that *nothing* can reach.
+Android grants folder access to an installation, not to your data, so a restore or reinstall hands back every book and no right to open it. With all-files access held, the whole folder pipeline runs over the path, and books keep the identities they were scanned under.
 
 ## 🏷️ Metadata that round-trips into your files
-Embedded subjects (EPUB `dc:subject`, MOBI EXTH, FB2 genres, PDF Keywords) become library tags on import, and tag edits write back into the files — EPUB OPF rewriting and PDF info-dictionary editing included. Publication date, publisher, language, rating and ISBN are read live from the file; author, title, summary and date are editable for EPUBs and PDFs alike. Everything the info screen shows — title, author, series, publisher, path, summary, tag names — is long-press-selectable and copyable, HTML summaries included.
+Embedded subjects (EPUB `dc:subject`, MOBI EXTH, FB2 genres, PDF Keywords) become library tags, and tag edits write back into the files. Author, title, summary and date are editable for EPUBs and PDFs.
 
 ## 🔠 Per-book format settings & external fonts
-Font, size, line height, margins and alignment are book-unique by default — set a mincho for the Japanese novels without touching anything else. Import any ttf/otf; the font picker groups families, detects variable weights, and previews every entry in its own glyphs.
+Font, size, line height, margins and alignment are per book by default. Import any ttf/otf; the font picker groups families and detects variable weights.
 
 ---
 
 ## Built on Episteme
-A fork of [Episteme](https://github.com/Aryan-Raj3112/episteme) (app id `shiroikuma.shosekietsuran`, so it coexists with the official build), currently tracking upstream **v1.0.56**. Episteme is a beautiful multi-format document and e-book reader for Android; this fork stands on that foundation and keeps its code namespace intact for clean rebases. The code remains under AGPL-3.0.
+A fork of [Episteme](https://github.com/Aryan-Raj3112/episteme) (app id `shiroikuma.shosekietsuran`, so it coexists with the official build), currently tracking upstream **v1.0.56**. The code namespace is kept intact for clean rebases. The code remains under AGPL-3.0.
 
 ## Building
 ```bash
