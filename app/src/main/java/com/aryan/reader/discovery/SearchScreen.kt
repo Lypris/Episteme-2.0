@@ -30,9 +30,13 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,8 +61,12 @@ fun SearchScreen(mainViewModel: MainViewModel, model: DiscoveryViewModel) {
     val local by model.localResults.collectAsStateWithLifecycle()
     val online by model.online.collectAsStateWithLifecycle()
     val remote by model.remoteResults.collectAsStateWithLifecycle()
-    val ownedAlbums by model.ownedSearchAlbums.collectAsStateWithLifecycle()
+    val groups by model.searchGroups.collectAsStateWithLifecycle()
     val onlineTab by model.onlineTab.collectAsStateWithLifecycle()
+    var editionsOf by remember { mutableStateOf<AlbumGroup?>(null) }
+    val openGroup: (AlbumGroup) -> Unit = { group ->
+        if (group.editions.size == 1) model.selectAlbum(group.main.album) else editionsOf = group
+    }
     Scaffold(
         topBar = {
             TopAppBar(title = { Text(stringResource(R.string.nav_search)) }, actions = {
@@ -69,7 +77,10 @@ fun SearchScreen(mainViewModel: MainViewModel, model: DiscoveryViewModel) {
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp),
+      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+        // Covers about 150 dp wide: 2 columns on a phone, 5-7 on the tablet.
+        val columns = ((maxWidth - 32.dp) / 158.dp).toInt().coerceIn(2, 8)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 OutlinedTextField(query, { model.query.value = it }, Modifier.fillMaxWidth(),
@@ -87,7 +98,7 @@ fun SearchScreen(mainViewModel: MainViewModel, model: DiscoveryViewModel) {
                     Tab(selected = !onlineTab, onClick = { model.onlineTab.value = false },
                         text = { Text(stringResource(R.string.search_local) + " (${local.size})") })
                     Tab(selected = onlineTab, onClick = { model.onlineTab.value = true },
-                        text = { Text(stringResource(R.string.search_bedetheque) + " (${remote.albums.size})") })
+                        text = { Text(stringResource(R.string.search_bedetheque) + " (${groups.size})") })
                 }
             }
             if (!online) item { Text(stringResource(R.string.search_offline), color = MaterialTheme.colorScheme.error) }
@@ -114,13 +125,93 @@ fun SearchScreen(mainViewModel: MainViewModel, model: DiscoveryViewModel) {
                 if (online && query.isNotBlank() && !remote.loading && !remote.failed && !remote.tooBroad && remote.albums.isEmpty()) {
                     item { Text(stringResource(R.string.search_no_results)) }
                 }
-                items(ownedAlbums, key = { it.album.bedethequeUrl }) { hit ->
-                    AlbumRow(hit.album, owned = hit.localBook != null) { model.selectAlbum(hit.album) }
+                coverGrid(groups.preferred, columns, "main", openGroup)
+                if (groups.others.isNotEmpty()) {
+                    item(key = "others-header") {
+                        Text(stringResource(R.string.search_other_languages, groups.others.size),
+                            Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+                    }
+                    coverGrid(groups.others, columns, "others", openGroup)
                 }
             }
         }
+      }
+    }
+    editionsOf?.let { group ->
+        EditionsSheet(group, onDismiss = { editionsOf = null }) { edition ->
+            editionsOf = null
+            model.selectAlbum(edition.album)
+        }
     }
     AlbumDetailSheet(model, mainViewModel::onRecentFileClicked)
+}
+
+/** [groups] as rows of [columns] covers, a LazyColumn item per row. */
+private fun androidx.compose.foundation.lazy.LazyListScope.coverGrid(
+    groups: List<AlbumGroup>, columns: Int, section: String, onOpen: (AlbumGroup) -> Unit,
+) {
+    val rows = groups.chunked(columns)
+    items(rows.size, key = { "$section-${rows[it].first().key}" }) { index ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            rows[index].forEach { group -> AlbumCoverCard(group, Modifier.weight(1f)) { onOpen(group) } }
+            repeat(columns - rows[index].size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+/**
+ * An album as a cover: "in the library" and "+N editions" marked on it, the tome and title
+ * under it, then the publisher.
+ */
+@Composable
+private fun AlbumCoverCard(group: AlbumGroup, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val album = group.main.album
+    val extra = group.editions.size - 1
+    Column(modifier.clip(MaterialTheme.shapes.small).clickable(role = Role.Button, onClick = onClick).padding(bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Surface(Modifier.fillMaxWidth().aspectRatio(0.72f), shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Box {
+                AsyncImage(album.coverUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (group.owned != null) CoverBadge(Modifier.align(Alignment.TopStart).padding(6.dp),
+                    MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) {
+                    Icon(Icons.Default.Check, stringResource(R.string.comic_owned), Modifier.size(14.dp))
+                }
+                if (extra > 0) CoverBadge(Modifier.align(Alignment.BottomEnd).padding(6.dp),
+                    MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer) {
+                    Text(pluralStringResource(R.plurals.search_more_editions, extra, extra), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        Text(listOf(album.tome.removePrefix("#"), album.title).filter(String::isNotBlank).joinToString(" · "),
+            style = MaterialTheme.typography.labelLarge, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(listOf(album.series, album.publisher).filter(String::isNotBlank).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun CoverBadge(modifier: Modifier, container: androidx.compose.ui.graphics.Color,
+    content: androidx.compose.ui.graphics.Color, inner: @Composable () -> Unit) {
+    Surface(modifier, color = container, contentColor = content, shape = MaterialTheme.shapes.extraSmall) {
+        Box(Modifier.padding(horizontal = 6.dp, vertical = 3.dp)) { inner() }
+    }
+}
+
+/** The editions of one album (printings, translations), the library's own marked; one opens. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditionsSheet(group: AlbumGroup, onDismiss: () -> Unit, onOpen: (OwnedAlbum) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text(stringResource(R.string.search_editions_title, group.editions.size),
+            Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
+        LazyColumn(contentPadding = PaddingValues(16.dp)) {
+            items(group.editions, key = { it.album.bedethequeUrl }) { edition ->
+                AlbumRow(edition.album, owned = edition.localBook != null) { onOpen(edition) }
+            }
+        }
+    }
 }
 
 @Composable

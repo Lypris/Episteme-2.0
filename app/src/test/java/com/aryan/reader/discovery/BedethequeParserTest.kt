@@ -97,6 +97,22 @@ class BedethequeParserTest {
         assertEquals(all, requireNotNull(BedethequeParser.search(html, BedethequeParser.BASE, limit = all.size + 50)).albums)
     }
 
+    @Test fun aLimitedSearchKeepsTheFrenchSeriesTheSiteListsLast() {
+        // The site sorts by label: the French "Blake et Mortimer" came at row 342 of 470.
+        fun row(id: Int, label: String) = """<li class="bdt-liste-pli"><a href="/BD-Blake-$id.html">
+            <span class="bdt-liste-l1"><b>$label</b></span><span class="bdt-liste-l2"><span class="bdt-liste-num">#$id</span>
+            <span class="bdt-liste-titre">Album $id</span></span></a></li>"""
+        val labels = listOf("Blake and Mortimer (The Adventures of)", "Blake e Mortimer (en italien)",
+            "Blake en Mortimer (Lombard Collectie)", "Blake et Mortimer (Divers)", "Blake et Mortimer (Les Aventures de)")
+        val html = searchPage("""<ul class="bdt-liste bdt-liste--cv">""" +
+            labels.withIndex().joinToString("") { (i, label) -> row(i + 1, label) } + "</ul>")
+        val hits = requireNotNull(BedethequeParser.search(html, BedethequeParser.BASE, limit = 2, query = "Blake et Mortimer")).albums
+        // Which rows are kept matters; the screen orders them itself (see groupEditions).
+        assertEquals(setOf("Blake et Mortimer (Les Aventures de)", "Blake et Mortimer (Divers)"), hits.map { it.series }.toSet())
+        val unranked = requireNotNull(BedethequeParser.search(html, BedethequeParser.BASE, limit = 2)).albums
+        assertEquals(labels.take(2), unranked.map { it.series })
+    }
+
     @Test fun albumMetadataIncludesRolesIsbnPriceAndSeries() {
         val album = requireNotNull(BedethequeParser.album(fixture("album_asterix25"), albumUrl))
         assertEquals("Le Grand Fossé", album.title)

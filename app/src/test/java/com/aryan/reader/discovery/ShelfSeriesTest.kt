@@ -87,8 +87,12 @@ class ShelfSeriesTest {
         assertEquals(listOf(ShelfSeries("Lady S.", comic = true, localGaps = emptyList())),
             shelfSeries(Shelf("series_Lady S.", "Lady S.", ShelfType.SERIES, ladyS)))
         val index = ComicOwnershipIndex.build(ladyS)
-        assertEquals(setOf("14", "15", "16", "17"), index.ownedSeries[normalizedSeries("Lady S.")])
+        // The intégrales are owned as the site's INT1-INT3, never as tomes 1-3.
+        assertEquals(setOf("int1", "int2", "int3", "14", "15", "16", "17"), index.ownedSeries[normalizedSeries("Lady S.")])
         assertTrue(normalizedSeries("Lady S.") in index.omnibusSeries)
+        val albums = (1..17).map { ComicAlbum("https://www.bedetheque.com/BD-Lady-S-$it.html", "T$it", "Lady S.", "$it") }
+        val gaps = requireNotNull(seriesGaps(albums, index.ownedSeries.getValue("lady s"), java.time.YearMonth.of(2026, 10), omnibus = true))
+        assertTrue(gaps.gaps.isEmpty())
     }
 
     @Test fun anOmnibusEditionSeriesNumbersItsOwnVolumes() {

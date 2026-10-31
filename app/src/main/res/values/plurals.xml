@@ -235,4 +235,16 @@
         <item quantity="one">… and %1$d more</item>
         <item quantity="other">… and %1$d more</item>
     </plurals>
+    <plurals name="dashboard_missing_albums">
+        <item quantity="one">%1$d album</item>
+        <item quantity="other">%1$d albums</item>
+    </plurals>
+    <plurals name="dashboard_missing_series">
+        <item quantity="one">%1$d series</item>
+        <item quantity="other">%1$d series</item>
+    </plurals>
+    <plurals name="search_more_editions">
+        <item quantity="one">+%1$d edition</item>
+        <item quantity="other">+%1$d editions</item>
+    </plurals>
 </resources>

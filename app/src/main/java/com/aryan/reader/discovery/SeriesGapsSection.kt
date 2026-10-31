@@ -81,10 +81,12 @@ internal fun SeriesGapsSection(
                 Text(stringResource(R.string.series_complete, state.gaps.owned, state.gaps.total),
                     style = MaterialTheme.typography.bodyMedium)
             }
+            if (state.offline) OfflineNote(state.checkedAt)
         } else Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (showName) series else stringResource(R.string.series_gaps_title), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.comic_series_owned, state.gaps.owned, state.gaps.total),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.offline) OfflineNote(state.checkedAt)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // Stable: within a kind, the series' order.
                 items(state.gaps.gaps.sortedBy { it.kind.ordinal }, key = { it.album.bedethequeUrl }) { gap ->
@@ -108,8 +110,23 @@ private fun LocalGapsLine(gaps: List<Int>) {
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+/**
+ * "Offline — last checked on 12/10/2026": the answer shown is the stored one, and no newer
+ * volume can have been found since.
+ */
 @Composable
-private fun GapCard(gap: SeriesGap, onClick: () -> Unit) {
+internal fun OfflineNote(checkedAt: Long, modifier: Modifier = Modifier) {
+    val date = remember(checkedAt) {
+        if (checkedAt <= 0) null
+        else java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(java.util.Date(checkedAt))
+    }
+    Text(if (date == null) stringResource(R.string.series_gaps_offline) else stringResource(R.string.series_gaps_offline_since, date),
+        modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** A missing volume as a dimmed cover; [series] names it where the list mixes series. */
+@Composable
+internal fun GapCard(gap: SeriesGap, series: String? = null, onClick: () -> Unit) {
     val album = gap.album
     Column(Modifier.width(112.dp).clip(MaterialTheme.shapes.small)
         .clickable(role = Role.Button, onClick = onClick).padding(bottom = 4.dp),
@@ -120,6 +137,8 @@ private fun GapCard(gap: SeriesGap, onClick: () -> Unit) {
                 contentScale = ContentScale.Crop)
             GapLabel(gap.kind, Modifier.padding(6.dp))
         }
+        if (series != null) Text(series, style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(listOf(album.tome, album.title).filter(String::isNotBlank).joinToString(" · "),
             style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (album.date.isNotBlank()) {

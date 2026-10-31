@@ -82,8 +82,8 @@ object BedethequeParser {
      * [html] is not one: the site answers a query sent without a same-site Referer with the bare
      * search form.
      */
-    fun search(html: String, url: String, limit: Int = Int.MAX_VALUE): BedethequeResults? {
-        val doc = Jsoup.parse(firstRows(html, limit), url)
+    fun search(html: String, url: String, limit: Int = Int.MAX_VALUE, query: String? = null): BedethequeResults? {
+        val doc = Jsoup.parse(bestRows(html, limit, query), url)
         val section = doc.selectFirst("section.bdt-resultats") ?: return null
         val albums = section.select("ul.bdt-liste > li").mapNotNull { li ->
             val link = li.selectFirst("a[href]") ?: return@mapNotNull null
@@ -104,26 +104,50 @@ object BedethequeParser {
     }
 
     private val rowAlbum = Regex("href=\"[^\"#]*-([0-9]+)\\.html")
+    private val rowLabel = Regex("bdt-liste-l1\">\\s*<b>(.*?)</b>", RegexOption.DOT_MATCHES_ALL)
 
     /**
-     * [html] cut after the result row that brings the [limit]-th distinct album. A broad
-     * listing ("tintin": 2000+ rows, 5 MB) takes seconds to parse whole on a phone.
+     * The result rows that bring the best [limit] distinct albums, best first, as a page to
+     * parse. A broad listing ("tintin": 2000+ rows, 5 MB) takes seconds to parse whole on a
+     * phone, and the site sorts rows by series label: "Blake et Mortimer (Les Aventures de)",
+     * the French series, only starts at row 342, after the English, Italian, Dutch… ones.
      */
-    private fun firstRows(html: String, limit: Int): String {
+    private fun bestRows(html: String, limit: Int, query: String?): String {
         if (limit == Int.MAX_VALUE) return html
         val start = html.indexOf("<ul class=\"bdt-liste")
-        val end = if (start < 0) -1 else html.indexOf("</ul>", start)
+        val open = if (start < 0) -1 else html.indexOf('>', start)
+        val end = if (open < 0) -1 else html.indexOf("</ul>", open)
         if (end < 0) return html
-        val albums = HashSet<String>()
-        var from = start
+        class Row(val text: String, val album: String?, val tier: Int, val index: Int)
+        val rows = mutableListOf<Row>()
+        var from = open + 1
         var row = html.indexOf("</li>", from)
         while (row in 0 until end) {
-            rowAlbum.find(html, from)?.takeIf { it.range.first < row }?.let { albums += it.groupValues[1] }
-            if (albums.size >= limit) return html.substring(0, row + "</li>".length) + "</ul></section></body></html>"
+            val text = html.substring(from, row + "</li>".length)
+            val label = rowLabel.find(text)?.groupValues?.get(1)
+                ?.let { org.jsoup.parser.Parser.unescapeEntities(it.replace(Regex("<[^>]+>"), ""), false).trim() }.orEmpty()
+            rows += Row(text, rowAlbum.find(text)?.groupValues?.get(1), rowTier(label, query), rows.size)
             from = row + "</li>".length
             row = html.indexOf("</li>", from)
         }
-        return html
+        val albums = HashSet<String>()
+        val kept = rows.sortedWith(compareBy({ it.tier }, { it.index })).filter { candidate ->
+            albums.size < limit && (candidate.album == null || albums.add(candidate.album))
+        }
+        return html.substring(0, open + 1) + kept.joinToString("") { it.text } + "</ul></section></body></html>"
+    }
+
+    /**
+     * 0: the series the query names, in French ("Blake et Mortimer (Les Aventures de)" for
+     * "blake et mortimer"); 1: another French label holding every query word; 2: any other
+     * label not marked as a translation; 3: a marked translation ("Murena (en portugais)").
+     */
+    private fun rowTier(label: String, query: String?): Int {
+        val words = query?.let(::words).orEmpty()
+        if (words.isEmpty()) return 2 // No query to rank by: the site's order.
+        if (editionLanguage(ComicAlbum("", series = label)) != "fr") return 3
+        if (baseSeries(label) == seriesKey(query.orEmpty())) return 0
+        return if (words(label).containsAll(words)) 1 else 2
     }
 
     /** The cover grid of an albums-<id>-BD-<name>.html page, dated from the page's album list. */

@@ -9326,8 +9326,10 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun navigateToFolderSync() {
-        setMainScreenPage(2)
-        setLibraryScreenPage(2)
+        // Fork: the Library (former "Library Beta", page 3) and its Folders section; the old
+        // Library tab with its own Folders page is no longer shown.
+        setMainScreenPage(3)
+        setUnifiedLibrarySection(com.aryan.reader.shared.ui.MobileUnifiedLibrarySection.FOLDERS.persistedValue)
     }
 
     override fun onCleared() {

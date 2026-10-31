@@ -29,9 +29,22 @@ internal fun normalizedSeries(value: String): String = Normalizer.normalize(valu
     .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
     .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
+/**
+ * The key of a series name: [normalizedSeries], with a trailing article moved to the front so
+ * "Nombrils (Les)" (bedetheque.com) and "Les Nombrils" (a library) are one series. Other
+ * parentheses name another series and stay: "Buck Danny (L'intégrale)".
+ */
+internal fun seriesKey(value: String): String = normalizedSeries(
+    trailingArticle.matchEntire(value.trim())?.let { "${it.groupValues[2]} ${it.groupValues[1]}" } ?: value
+)
+
+private val trailingArticle = Regex("^(.+?)\\s*\\((les|la|le|l['’])\\)$", RegexOption.IGNORE_CASE)
+
 internal fun normalizedTome(value: String): String? {
     val code = value.trim().lowercase(Locale.ROOT).removePrefix("#")
         .replace(Regex("^t\\s*(?=[0-9])"), "").replace(Regex("\\s+"), "")
+        // "3R2024": tome 3, reprinted in 2024.
+        .replace(Regex("(?<=[0-9])r(19|20)[0-9]{2}$"), "")
     val match = Regex("^([0-9]+)([a-z]*|[']*)$").matchEntire(code)
     if (match != null) {
         val number = match.groupValues[1].toIntOrNull() ?: return null
@@ -49,8 +62,10 @@ internal data class OwnedAlbum(val album: ComicAlbum, val localBook: RecentFileI
 internal class ComicOwnershipIndex private constructor(
     private val byKey: Map<ComicKey, List<RecentFileItem>>,
     private val titles: Map<String, String>,
-    /** Normalized series of which an omnibus ("Intégrale 2") is in the library. */
+    /** [seriesKey]s of which an omnibus ("Intégrale 2") is in the library. */
     val omnibusSeries: Set<String> = emptySet(),
+    /** [seriesKey] → the commonest spelling of each comic series in the library. */
+    val comicSeriesNames: Map<String, String> = emptyMap(),
 ) {
     val ownedSeries: Map<String, Set<String>> = byKey.keys.groupBy { it.series }
         .mapValues { (_, keys) -> keys.mapTo(mutableSetOf()) { it.tome } }
@@ -76,13 +91,25 @@ internal class ComicOwnershipIndex private constructor(
 
     companion object {
         private val comicTypes = setOf(FileType.CBZ, FileType.CBR, FileType.CB7, FileType.CBT)
-        private val fullName = Regex("^(.+?)\\s+-\\s+(T?[0-9]+[A-Za-z]*|HS|TL|Pub)\\s+-\\s+(.+)$", RegexOption.IGNORE_CASE)
-        private val shortName = Regex("^(T[0-9]+[A-Za-z]*|HS|TL|Pub)\\s+-\\s+(.+)$", RegexOption.IGNORE_CASE)
+        private val fullName = Regex("^(.+?)\\s+-\\s+(T?[0-9]+[A-Za-z]*|HS[0-9]*|TL[0-9]*|INT\\s*[0-9]*|Pub)\\s+-\\s+(.+)$", RegexOption.IGNORE_CASE)
+        private val shortName = Regex("^(T[0-9]+[A-Za-z]*|HS[0-9]*|TL[0-9]*|INT\\s*[0-9]*|Pub)\\s+-\\s+(.+)$", RegexOption.IGNORE_CASE)
+        private val omnibusNumber = Regex("\\bint[ée]grale?\\s*(?:n[°o]\\s*)?([0-9]+)\\b", RegexOption.IGNORE_CASE)
         val Empty = ComicOwnershipIndex(emptyMap(), emptyMap())
 
         private fun key(series: String, tome: String): ComicKey? {
-            val name = normalizedSeries(series).takeIf(String::isNotBlank) ?: return null
+            val name = seriesKey(series).takeIf(String::isNotBlank) ?: return null
             return normalizedTome(tome)?.let { ComicKey(name, it) }
+        }
+
+        /**
+         * bedetheque.com's code of an omnibus: "INT2" for "Intégrale 2" or "INT02", "INT" when
+         * unnumbered ("Murena - INT - L'Intégrale").
+         */
+        private fun omnibusTome(book: RecentFileItem, fallback: FilenameComic?): String {
+            val number = listOfNotNull(book.title, book.displayName, fallback?.title).firstNotNullOfOrNull {
+                omnibusNumber.find(it)?.groupValues?.get(1)
+            } ?: fallback?.tome?.let { Regex("^INT\\s*([0-9]+)$", RegexOption.IGNORE_CASE).matchEntire(it)?.groupValues?.get(1) }
+            return "INT" + number.orEmpty()
         }
 
         internal fun filename(book: RecentFileItem): FilenameComic? {
@@ -105,24 +132,35 @@ internal class ComicOwnershipIndex private constructor(
             val index = mutableMapOf<ComicKey, MutableList<RecentFileItem>>()
             val titles = mutableMapOf<String, String>()
             val omnibus = mutableSetOf<String>()
+            val spellings = mutableMapOf<String, MutableMap<String, Int>>()
             books.asSequence().filter { !it.isDeleted && it.isAvailable && !it.uriString.isNullOrBlank() }
                 .sortedWith(compareByDescending<RecentFileItem> { it.readingPositionModifiedTimestamp }.thenBy { it.bookId })
                 .forEach { book ->
                     val fallback = filename(book)
                     val series = book.seriesName?.takeIf(String::isNotBlank) ?: fallback?.series ?: return@forEach
-                    // "Lady S - T01 - Intégrale 1" holds tomes 1-4: it is not tome 1.
-                    if (isOmnibus(book, series)) { omnibus += normalizedSeries(series); return@forEach }
+                    if (book.type in comicTypes) seriesKey(series).takeIf(String::isNotBlank)?.let { key ->
+                        spellings.getOrPut(key) { mutableMapOf() }.merge(series.trim(), 1, Int::plus)
+                    }
+                    val title = book.title?.takeIf { it.isNotBlank() && it != book.displayName }
+                        ?: fallback?.title.orEmpty()
+                    // "Lady S - T01 - Intégrale 1" holds tomes 1-4: it is not tome 1, but INT1.
+                    if (isOmnibus(book, series)) {
+                        omnibus += seriesKey(series)
+                        val key = key(series, omnibusTome(book, fallback)) ?: return@forEach
+                        index.getOrPut(key) { mutableListOf() }.add(book)
+                        titles[book.bookId] = normalizedSeries(title)
+                        return@forEach
+                    }
                     val number = book.seriesNumber?.takeIf(String::isNotBlank)
                         ?: fallback?.takeIf { normalizedSeries(it.series) == normalizedSeries(series) }?.tome
                         ?: book.seriesIndex?.takeIf { it.isFinite() && it >= 0 && it < 1000 && it % 1.0 == 0.0 }?.toInt()?.toString()
                         ?: return@forEach
                     val key = key(series, number) ?: return@forEach
                     index.getOrPut(key) { mutableListOf() }.add(book)
-                    val title = book.title?.takeIf { it.isNotBlank() && it != book.displayName }
-                        ?: fallback?.title.orEmpty()
                     titles[book.bookId] = normalizedSeries(title)
                 }
-            return ComicOwnershipIndex(index, titles, omnibus)
+            val names = spellings.mapValues { (_, counts) -> counts.maxBy { it.value }.key }
+            return ComicOwnershipIndex(index, titles, omnibus, names)
         }
     }
 }

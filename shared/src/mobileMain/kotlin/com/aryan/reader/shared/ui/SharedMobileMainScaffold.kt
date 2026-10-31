@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.testTag
 fun SharedMobileMainScaffold(
     selectedDestination: SharedMobileMainDestination,
     onDestinationSelected: (SharedMobileMainDestination) -> Unit,
+    /** The tabs of the bar, in order (fork: the Android app leaves the old Library out). */
+    destinations: List<SharedMobileMainDestination> = SharedMobileMainDestination.entries,
     destinationLabel: @Composable (SharedMobileMainDestination) -> Unit = { destination ->
         Text(
             when (destination) {
@@ -56,7 +58,7 @@ fun SharedMobileMainScaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             NavigationBar {
-                SharedMobileMainDestination.entries.forEach { destination ->
+                destinations.forEach { destination ->
                     NavigationBarItem(
                         selected = selectedDestination == destination,
                         onClick = { onDestinationSelected(destination) },

@@ -2746,6 +2746,14 @@
     <string name="series_gap_missing">Missing</string>
     <string name="series_gap_new">New</string>
     <string name="series_gap_upcoming">Coming soon</string>
+    <string name="series_gaps_offline">Offline — showing the last check.</string>
+    <string name="series_gaps_offline_since">Offline — last checked on %1$s; newer volumes may be missing.</string>
+    <string name="dashboard_missing">Missing albums</string>
+    <string name="dashboard_missing_summary">%1$s in %2$s</string>
+    <string name="dashboard_missing_scanning">Checking your series on BDthèque… %1$d/%2$d</string>
+    <string name="dashboard_missing_none">Every series you collect is complete.</string>
+    <string name="search_other_languages">Other languages (%1$d)</string>
+    <string name="search_editions_title">%1$d editions</string>
     <string name="series_gaps_failed">Could not check this series on BDthèque.</string>
     <string name="series_gaps_title">Complete the series</string>
     <string name="wishlist_add">Add to wishlist</string>

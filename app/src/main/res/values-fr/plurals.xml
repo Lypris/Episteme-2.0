@@ -201,4 +201,19 @@
         <item quantity="many">… et %1$d de plus</item>
         <item quantity="other">… et %1$d de plus</item>
     </plurals>
+    <plurals name="dashboard_missing_albums">
+        <item quantity="one">%1$d album</item>
+        <item quantity="many">%1$d albums</item>
+        <item quantity="other">%1$d albums</item>
+    </plurals>
+    <plurals name="dashboard_missing_series">
+        <item quantity="one">%1$d série</item>
+        <item quantity="many">%1$d séries</item>
+        <item quantity="other">%1$d séries</item>
+    </plurals>
+    <plurals name="search_more_editions">
+        <item quantity="one">+%1$d édition</item>
+        <item quantity="many">+%1$d éditions</item>
+        <item quantity="other">+%1$d éditions</item>
+    </plurals>
 </resources>

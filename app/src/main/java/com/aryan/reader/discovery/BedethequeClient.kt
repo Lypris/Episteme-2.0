@@ -77,7 +77,7 @@ class BedethequeClient(private val cacheDirectory: File) {
         fun current() = BedethequeResults(hits.values.take(MAX_HITS), tooBroad = hits.isEmpty() && tooBroad)
         fun add(albums: List<ComicAlbum>) = albums.forEach { hits.putIfAbsent(it.bedethequeUrl, it) }
         suspend fun source(key: String, value: String) {
-            val page = try { results("$key=${URLEncoder.encode(value, "UTF-8")}") } catch (error: IOException) {
+            val page = try { results("$key=${URLEncoder.encode(value, "UTF-8")}", value) } catch (error: IOException) {
                 timber.log.Timber.tag("BDtheque").w(error, "Search $key failed")
                 failure = failure ?: error
                 return
@@ -92,8 +92,8 @@ class BedethequeClient(private val cacheDirectory: File) {
             // A name rarely matches a series, so few series hits suggest an author: look them up
             // alongside the title search, which takes seconds on the site's side anyway.
             val pendingAuthor = if (!tooBroad && hits.size < AUTHOR_LOOKUP_BELOW) async { authorAlbums(query) } else null
-            // Past MAX_HITS distinct albums the title hits would be cut anyway.
-            if (hits.size < MAX_HITS) source("RechTitre", query)
+            // With that many series hits the title search (seconds on the site's side) adds noise.
+            if (hits.size < TITLE_SEARCH_BELOW) source("RechTitre", query)
             pendingAuthor?.await()?.let(::add)
         }
         if (hits.isEmpty()) failure?.let { throw it }
@@ -109,10 +109,11 @@ class BedethequeClient(private val cacheDirectory: File) {
     }
 
     /** A search that matches a single album redirects straight to that album's page. */
-    private suspend fun results(parameters: String): BedethequeResults =
+    /** [query] ranks the rows of a long listing (see [BedethequeParser.search]). */
+    private suspend fun results(parameters: String, query: String? = null): BedethequeResults =
         fetch("${BedethequeParser.BASE}/search/albums?$parameters") { html, url ->
             if (BedethequeParser.albumId(url) != null) BedethequeParser.album(html, url)?.let { BedethequeResults(listOf(it)) }
-            else BedethequeParser.search(html, url, MAX_HITS)
+            else BedethequeParser.search(html, url, MAX_HITS, query)
         }
 
     /** The id of the one author the whole [query] names, or null (see [authorTerms], [bestAuthor]). */
@@ -244,7 +245,10 @@ class BedethequeClient(private val cacheDirectory: File) {
     }
 
     private companion object {
-        const val MAX_HITS = 100
+        // Room for every printing and translation of a series' albums: the search screen groups
+        // them into one entry per album, so 100 rows were often 30 albums.
+        const val MAX_HITS = 300
+        const val TITLE_SEARCH_BELOW = 100
         const val AUTHOR_LOOKUP_BELOW = 20
         const val REQUEST_SPACING_MS = 400L
         const val MAX_REDIRECTS = 4

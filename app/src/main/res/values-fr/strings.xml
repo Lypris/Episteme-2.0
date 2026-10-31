@@ -1944,6 +1944,14 @@
     <string name="series_gap_missing">Manquant</string>
     <string name="series_gap_new">Nouveau</string>
     <string name="series_gap_upcoming">À paraître</string>
+    <string name="series_gaps_offline">Hors ligne — résultat de la dernière vérification.</string>
+    <string name="series_gaps_offline_since">Hors ligne — dernière vérification le %1$s ; les tomes parus depuis peuvent manquer.</string>
+    <string name="dashboard_missing">Albums manquants</string>
+    <string name="dashboard_missing_summary">%1$s dans %2$s</string>
+    <string name="dashboard_missing_scanning">Vérification de vos séries sur BDthèque… %1$d/%2$d</string>
+    <string name="dashboard_missing_none">Toutes les séries que vous collectionnez sont complètes.</string>
+    <string name="search_other_languages">Autres langues (%1$d)</string>
+    <string name="search_editions_title">%1$d éditions</string>
     <string name="series_gaps_failed">Impossible de vérifier cette série sur BDthèque.</string>
     <string name="series_gaps_title">Compléter la série</string>
     <string name="wishlist_add">Ajouter à la liste d’envies</string>

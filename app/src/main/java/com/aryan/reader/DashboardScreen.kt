@@ -44,7 +44,12 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DashboardScreen(viewModel: MainViewModel, navController: NavHostController, onSearch: (String) -> Unit) {
+fun DashboardScreen(
+    viewModel: MainViewModel,
+    navController: NavHostController,
+    discovery: com.aryan.reader.discovery.DiscoveryViewModel,
+    onSearch: (String) -> Unit,
+) {
     val books by viewModel.dashboard.collectAsStateWithLifecycle()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     Scaffold(
@@ -60,6 +65,7 @@ fun DashboardScreen(viewModel: MainViewModel, navController: NavHostController, 
         LazyColumn(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(20.dp),
             contentPadding = PaddingValues(bottom = 24.dp)) {
             item { DashboardRow(R.string.dashboard_continue, books.continuing, true, viewModel::onRecentFileClicked) }
+            item(key = "missing") { com.aryan.reader.discovery.LibraryGapsSection(discovery) }
             item { DashboardRow(R.string.dashboard_suggested, books.suggested, false, viewModel::onRecentFileClicked) }
             item { DashboardRow(R.string.dashboard_added, books.added, false, viewModel::onRecentFileClicked) }
             item {
@@ -83,6 +89,8 @@ fun DashboardScreen(viewModel: MainViewModel, navController: NavHostController, 
             }
         }
     }
+    // A missing album's sheet: its details, wishlist, and the series' other volumes.
+    com.aryan.reader.discovery.AlbumDetailSheet(discovery, viewModel::onRecentFileClicked)
 }
 
 @Composable

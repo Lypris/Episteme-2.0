@@ -96,6 +96,41 @@ class ComicOwnershipIndexTest {
             album(number = "2"), album(number = "3"))))
     }
 
+    @Test fun unnumberedOmnibusFromFilenameMatchesTheSitesInt() {
+        // The tablet's "Murena - INT - L'Intégrale", listed by bedetheque.com as Murena INT.
+        val local = book(null, null, "Murena - INT - L'Intégrale (Dufaux, Delaby) (Dargaud).cbz")
+            .copy(seriesName = "Murena")
+        val index = ComicOwnershipIndex.build(listOf(local))
+        assertTrue(index.isOwned(album("Murena", "INT", "L'Intégrale")))
+        assertFalse(index.isOwned(album("Murena", "INT1", "L'Intégrale - Premier cycle")))
+        assertFalse(index.isOwned(album("Murena", "1", "La pourpre et l'or")))
+        assertTrue("murena" in index.omnibusSeries)
+    }
+
+    @Test fun numberedOmnibusIsItsOwnIntCodeAndNotATome() {
+        val local = book("Lady S", "1", "Lady S - T01 - Intégrale 1 (Van Hamme) (Dupuis).cbz")
+            .copy(title = "Intégrale 1")
+        val index = ComicOwnershipIndex.build(listOf(local))
+        assertTrue(index.isOwned(album("Lady S.", "INT1", "Intégrale 1")))
+        assertFalse(index.isOwned(album("Lady S.", "1", "Na Zdorovie, Shaniouchka !")))
+        assertEquals(setOf("int1"), index.ownedSeries["lady s"])
+    }
+
+    @Test fun trailingArticleAndReprintCodesMatch() {
+        val index = ComicOwnershipIndex.build(listOf(book("Les Nombrils", "3")))
+        assertTrue(index.isOwned(album("Nombrils (Les)", "3")))
+        assertTrue(index.isOwned(album("Les Nombrils", "3R2024")))
+        assertEquals("3", normalizedTome("#3R2024"))
+        assertEquals(seriesKey("Les Nombrils"), seriesKey("Nombrils (Les)"))
+        assertNotEquals(seriesKey("Buck Danny"), seriesKey("Buck Danny (L'intégrale)"))
+    }
+
+    @Test fun comicSeriesNamesUseTheCommonestSpelling() {
+        val index = ComicOwnershipIndex.build(listOf(book("Affaires D'État", "1", id = "a"),
+            book("Affaires d'État", "2", id = "b"), book("Affaires d'État", "3", id = "c")))
+        assertEquals(mapOf("affaires d etat" to "Affaires d'État"), index.comicSeriesNames)
+    }
+
     @Test fun integralLegacySeriesIndexSupportedButFractionsAreNot() {
         assertTrue(ComicOwnershipIndex.build(listOf(book(number = null).copy(seriesIndex = 1.0))).isOwned(album()))
         assertFalse(ComicOwnershipIndex.build(listOf(book(number = null).copy(seriesIndex = 1.5))).isOwned(album()))

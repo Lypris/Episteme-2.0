@@ -34,7 +34,9 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.*
 import java.text.Normalizer
 import java.time.YearMonth
@@ -60,8 +62,34 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
     val seriesAlbums = MutableStateFlow<List<ComicAlbum>>(emptyList())
     private var detailJob: Job? = null
     private var lastAutomaticIsbn: String? = null
-    // Normalized series name → its bedetheque.com album list, fetched once per series and session.
+    // [seriesKey] → its bedetheque.com album list: restored from [store], refreshed when stale.
     private val catalogs = MutableStateFlow<Map<String, Catalog>>(emptyMap())
+    private val store = SeriesCatalogStore(java.io.File(application.filesDir, "discovery/series-catalogs.json"))
+    /** True once [store] has been read into [catalogs]. */
+    private val restored = MutableStateFlow(false)
+    /** Series whose list is being fetched (main thread only). */
+    private val refreshing = mutableSetOf<String>()
+    private val saveRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val scanning = MutableStateFlow(false)
+    private var scanJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val stored = withContext(Dispatchers.IO) { store.load() }
+            // A check that ended before the store was read is newer: keep it.
+            catalogs.update { map -> stored.mapValues { (_, it) -> Catalog.Loaded(it.albums, it.checkedAt) } + map }
+            restored.value = true
+        }
+        viewModelScope.launch {
+            // A library scan answers a series every half second: write once things settle.
+            saveRequests.debounce(2_000).collect {
+                val snapshot = catalogs.value.mapNotNull { (key, catalog) ->
+                    (catalog as? Catalog.Loaded)?.let { key to StoredCatalog(it.albums, it.checkedAt) }
+                }.toMap()
+                withContext(Dispatchers.IO) { store.save(snapshot) }
+            }
+        }
+    }
     private val ownership = books.map(ComicOwnershipIndex::build).flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ComicOwnershipIndex.Empty)
     internal val selectedLocalBook = combine(ownership, selectedAlbum) { index, album ->
@@ -145,49 +173,125 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
         }.take(100).toList()
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    internal val ownedSearchAlbums = combine(ownership, remoteResults) { index, results ->
-        results.albums.map { OwnedAlbum(it, index.matchingBook(it)) }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** The language editions are ranked by: the app's, as the user set it (else the device's). */
+    private val appLanguage: String
+        get() = getApplication<Application>().resources.configuration.locales[0]?.language?.takeIf(String::isNotBlank) ?: "fr"
+
+    /** The online hits, one entry per album with its other editions (see [groupEditions]). */
+    internal val searchGroups = combine(ownership, remoteResults) { index, results ->
+        groupEditions(results.albums.map { OwnedAlbum(it, index.matchingBook(it)) }, appLanguage)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GroupedResults())
 
     /**
      * [series]' volumes missing from the library, live against it (a book added or removed
      * updates the answer). Collecting starts the bedetheque.com check once connected.
      */
     internal fun seriesCompletion(series: String): Flow<SeriesCompletion> {
-        val key = normalizedSeries(series)
+        val key = seriesKey(series)
         // The check starts once connected (at once, or when the network comes back). Collecting
         // `online` here also keeps its network callback alive while the collection is shown.
         val connected = online.onEach { if (it) checkSeries(series) }
-        return combine(catalogs.map { it[key] }.distinctUntilChanged(), ownership, connected) { catalog, index, isOnline ->
+        return combine(catalogs.map { it[key] }.distinctUntilChanged(), ownership, connected, restored) { catalog, index, isOnline, ready ->
             when (catalog) {
-                null -> if (isOnline) SeriesCompletion.Pending else SeriesCompletion.Offline
+                // Until the stored checks are read, "never checked" may not be true yet.
+                null -> if (!ready || isOnline) SeriesCompletion.Pending else SeriesCompletion.Offline
                 Catalog.Loading -> SeriesCompletion.Pending
                 Catalog.Failed -> SeriesCompletion.Failed
                 is Catalog.Loaded -> catalog.albums
                     ?.let { seriesGaps(it, index.ownedSeries[key].orEmpty(), YearMonth.now(), omnibus = key in index.omnibusSeries) }
-                    ?.let { SeriesCompletion.Known(it) } ?: SeriesCompletion.Unknown
+                    ?.let { SeriesCompletion.Known(it, catalog.checkedAt, offline = !isOnline) } ?: SeriesCompletion.Unknown
             }
         }.distinctUntilChanged()
     }
 
-    /** Fetches [series]' album list unless it is known or on its way; [retry] also redoes a failure. */
+    /**
+     * Fetches [series]' album list unless it is fresh or on its way; [retry] also redoes a
+     * failure. A stale list stays shown while it is refreshed, and stays if the refresh fails.
+     */
     internal fun checkSeries(series: String, retry: Boolean = false) {
-        val key = normalizedSeries(series).ifBlank { return }
-        var start = false
-        catalogs.update { map ->
-            val current = map[key]
-            start = current == null || (retry && current == Catalog.Failed)
-            if (start) map + (key to Catalog.Loading) else map
+        viewModelScope.launch { refreshSeries(series, retry) }
+    }
+
+    /** [checkSeries], returning once the list is fetched (or was fresh, or failed). */
+    private suspend fun refreshSeries(series: String, retry: Boolean = false) {
+        restored.first { it }
+        val key = seriesKey(series).ifBlank { return }
+        // Main-thread only (viewModelScope): the check and the claim below cannot interleave.
+        val current = catalogs.value[key]
+        val start = key !in refreshing && when (current) {
+            null -> true
+            Catalog.Loading -> false
+            Catalog.Failed -> retry
+            is Catalog.Loaded -> System.currentTimeMillis() - current.checkedAt > CATALOG_FRESH_MS
         }
         if (!start) return
-        viewModelScope.launch {
-            val result = try { Catalog.Loaded(client.seriesAlbums(series)) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) {
-                    timber.log.Timber.tag("BDtheque").w(error, "Series check failed: %s", series)
-                    Catalog.Failed
+        refreshing += key
+        if (current !is Catalog.Loaded) catalogs.update { it + (key to Catalog.Loading) }
+        val result = try { Catalog.Loaded(client.seriesAlbums(series), System.currentTimeMillis()) }
+            catch (cancelled: CancellationException) { refreshing -= key; catalogs.update { if (it[key] == Catalog.Loading) it - key else it }; throw cancelled }
+            catch (error: Exception) {
+                timber.log.Timber.tag("BDtheque").w(error, "Series check failed: %s", series)
+                null
+            }
+        catalogs.update { map ->
+            when {
+                result != null -> map + (key to result)
+                map[key] is Catalog.Loaded -> map // Keep the last answer rather than lose it offline.
+                else -> map + (key to Catalog.Failed)
+            }
+        }
+        refreshing -= key
+        if (result != null) saveRequests.tryEmit(Unit)
+    }
+
+    /**
+     * The volumes missing across the library, from the series checked so far. Collecting it
+     * also starts the scan of unchecked or stale series once connected (see [scanLibrary]).
+     */
+    internal val libraryGaps: StateFlow<LibraryGaps> = combine(ownership, catalogs, online, scanning) { index, map, isOnline, busy ->
+        val today = YearMonth.now()
+        var checked = 0
+        var oldest = Long.MAX_VALUE
+        val bySeries = index.comicSeriesNames.mapNotNull { (key, name) ->
+            val catalog = map[key] as? Catalog.Loaded ?: return@mapNotNull null
+            checked++
+            oldest = minOf(oldest, catalog.checkedAt)
+            val gaps = catalog.albums?.let { seriesGaps(it, index.ownedSeries[key].orEmpty(), today, key in index.omnibusSeries) }
+            gaps?.gaps?.takeIf { it.isNotEmpty() }?.map { LibraryGap(name, it) }
+        }
+        // Two library spellings can resolve to one site series: list its volumes once.
+        val all = bySeries.flatten().distinctBy { it.gap.album.bedethequeUrl }
+            .sortedWith(compareBy<LibraryGap> { HOME_GAP_ORDER.indexOf(it.gap.kind) }
+                .thenByDescending { albumMonth(it.gap.album.date) }.thenBy { it.series })
+        LibraryGaps(all.take(MAX_HOME_GAPS), all.size, bySeries.size, checked, index.comicSeriesNames.size,
+            if (checked == 0) 0 else oldest, offline = !isOnline, scanning = busy)
+    }.flowOn(Dispatchers.Default).onStart { startLibraryScan() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryGaps())
+
+    /**
+     * Checks, one after the other, every comic series of the library whose list is missing or
+     * stale — while connected; a lost connection pauses it until the network comes back.
+     * Sequential and spaced by the client, so a big library takes a few minutes, once a week.
+     */
+    private fun startLibraryScan() {
+        if (scanJob?.isActive == true) return
+        scanJob = viewModelScope.launch {
+            restored.first { it }
+            combine(online, ownership.map { it.comicSeriesNames }.distinctUntilChanged()) { connected, names -> connected to names }
+                .collectLatest { (connected, names) ->
+                    if (!connected || names.isEmpty()) return@collectLatest
+                    val now = System.currentTimeMillis()
+                    val due = names.filter { (key, _) ->
+                        when (val current = catalogs.value[key]) {
+                            null -> true
+                            is Catalog.Loaded -> now - current.checkedAt > CATALOG_FRESH_MS
+                            else -> false
+                        }
+                    }.values
+                    if (due.isEmpty()) return@collectLatest
+                    scanning.value = true
+                    try { due.forEach { refreshSeries(it) } } finally { scanning.value = false }
                 }
-            catalogs.update { it + (key to result) }
         }
     }
 
@@ -298,25 +402,54 @@ data class OnlineResults(
 )
 
 private const val MIN_ONLINE_QUERY = 3
+/** A series list younger than this is not fetched again (the client's page cache lasts as long). */
+private const val CATALOG_FRESH_MS = 7 * 24 * 60 * 60 * 1000L
+private const val MAX_HOME_GAPS = 60
+/** New releases first, then what is coming, then the older gaps. */
+private val HOME_GAP_ORDER = listOf(GapKind.NEW, GapKind.UPCOMING, GapKind.MISSING)
 
 private sealed interface Catalog {
     data object Loading : Catalog
     data object Failed : Catalog
-    /** [albums] is null when bedetheque.com has no series of that name. */
-    data class Loaded(val albums: List<ComicAlbum>?) : Catalog
+    /** [albums] is null when bedetheque.com has no series of that name; [checkedAt] in epoch ms. */
+    data class Loaded(val albums: List<ComicAlbum>?, val checkedAt: Long) : Catalog
 }
 
 /** A library series compared with its bedetheque.com album list. */
 internal sealed interface SeriesCompletion {
     /** Being checked. */
     data object Pending : SeriesCompletion
-    /** Not checked yet, for want of a connection: it starts when one comes. */
+    /** Never checked, for want of a connection: it starts when one comes. */
     data object Offline : SeriesCompletion
     data object Failed : SeriesCompletion
     /** Not on bedetheque.com, or no numbered volume of it in the library to compare with. */
     data object Unknown : SeriesCompletion
-    data class Known(val gaps: SeriesGaps) : SeriesCompletion
+    /**
+     * [checkedAt]: when the list was fetched (epoch ms). [offline]: no connection now, so the
+     * answer is that of the last check and the screen says so.
+     */
+    data class Known(val gaps: SeriesGaps, val checkedAt: Long = 0, val offline: Boolean = false) : SeriesCompletion
 }
+
+/** A volume missing from a series of the library, named for a list that mixes series. */
+internal data class LibraryGap(val series: String, val gap: SeriesGap)
+
+/**
+ * The volumes missing across the library's comic series, as far as they have been checked:
+ * [checked] of [total] series. [oldestCheck] (epoch ms, 0 when none) dates the answer when
+ * [offline]; [scanning] while unchecked series are being looked up.
+ */
+internal data class LibraryGaps(
+    /** The first missing volumes; [count] in all. */
+    val gaps: List<LibraryGap> = emptyList(),
+    val count: Int = 0,
+    val seriesWithGaps: Int = 0,
+    val checked: Int = 0,
+    val total: Int = 0,
+    val oldestCheck: Long = 0,
+    val offline: Boolean = false,
+    val scanning: Boolean = false,
+)
 
 internal fun normalized(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFD)
     .replace(Regex("\\p{M}+"), "").lowercase()

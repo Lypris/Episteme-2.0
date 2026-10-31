@@ -70,10 +70,14 @@ fun MainScreen(
         if (viewingShelfName != null) {
             ShelfScreen(viewModel = viewModel, discovery = discovery)
         } else {
+            // Page 2 (the old Library, still the target of "open this shelf / folder sync") now
+            // shows the Library, so its tab is the one selected.
             val selectedDestination = SharedMobileMainDestination.fromPageIndex(uiState.mainScreenStartPage)
+                .let { if (it == SharedMobileMainDestination.LIBRARY) SharedMobileMainDestination.UNIFIED_LIBRARY else it }
 
             SharedMobileMainScaffold(
                 selectedDestination = selectedDestination,
+                destinations = visibleMainDestinations,
                 onDestinationSelected = { destination ->
                     val index = destination.ordinal
                     ReaderPerfLog.d("MainPager click page=$index route=${destination.androidRoute}")
@@ -102,13 +106,13 @@ fun MainScreen(
                         SharedMobileMainDestination.HOME -> DashboardScreen(
                             viewModel = viewModel,
                             navController = navController,
+                            discovery = discovery,
                             onSearch = { action -> discovery.open(action); viewModel.setMainScreenPage(1) }
                         )
                         SharedMobileMainDestination.SEARCH -> com.aryan.reader.discovery.SearchScreen(viewModel, discovery)
-                        SharedMobileMainDestination.LIBRARY -> LibraryScreen(
-                            viewModel = viewModel,
-                            navController = navController
-                        )
+                        // The old Library tab is gone from the bar (see visibleMainDestinations);
+                        // anything still sending the user to its page lands in the Library.
+                        SharedMobileMainDestination.LIBRARY,
                         SharedMobileMainDestination.UNIFIED_LIBRARY -> UnifiedLibraryScreen(
                             viewModel = viewModel,
                             navController = navController,
@@ -155,6 +159,9 @@ fun MainScreen(
     }
 }
 
+/** Home, Search, Library: the old Library tab is replaced by the former "Library Beta". */
+private val visibleMainDestinations = SharedMobileMainDestination.entries - SharedMobileMainDestination.LIBRARY
+
 private val SharedMobileMainDestination.androidRoute: String
     get() = when (this) {
         SharedMobileMainDestination.HOME -> "home"
@@ -167,8 +174,8 @@ private val SharedMobileMainDestination.androidLabelRes: Int
     get() = when (this) {
         SharedMobileMainDestination.HOME -> R.string.nav_home
         SharedMobileMainDestination.SEARCH -> R.string.nav_search
-        SharedMobileMainDestination.LIBRARY -> R.string.nav_library
-        SharedMobileMainDestination.UNIFIED_LIBRARY -> R.string.nav_unified_library
+        SharedMobileMainDestination.LIBRARY,
+        SharedMobileMainDestination.UNIFIED_LIBRARY -> R.string.nav_library
     }
 
 private val SharedMobileMainDestination.androidIconRes: Int
