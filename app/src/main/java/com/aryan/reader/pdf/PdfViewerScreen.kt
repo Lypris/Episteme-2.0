@@ -129,6 +129,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -10189,6 +10190,68 @@ private fun androidx.compose.foundation.layout.BoxWithConstraintsScope.PdfViewer
     }
 }
 
+/** The "next title" button of a comic: shown with the reader bars, and on the last page. */
+@Composable
+private fun PdfViewerNextAlbum(
+    surfaceState: PdfViewerSurfaceState,
+    library: List<RecentFileItem>,
+    isTtsSessionActive: Boolean,
+    modifier: Modifier,
+) {
+    val bookId by surfaceState.currentBookId
+    // Off the main thread: every position save republishes the library.
+    val next by produceState<RecentFileItem?>(null, bookId, library) {
+        value = withContext(Dispatchers.Default) {
+            library.find { it.bookId == bookId }?.let { com.aryan.reader.discovery.nextAlbum(it, library) }
+        }
+    }
+    val album = next ?: return
+
+    val onLastPage by remember(surfaceState) {
+        derivedStateOf {
+            val pages = surfaceState.totalDisplayPages
+            val mode by surfaceState.displayMode
+            pages > 0 && if (mode == DisplayMode.PAGINATION) {
+                surfaceState.pagerState.currentPage >= surfaceState.pagerState.pageCount - 1
+            } else {
+                surfaceState.verticalReaderState.lastVisiblePage >= pages - 1
+            }
+        }
+    }
+    val showBars by surfaceState.showBars
+    val isEditMode by surfaceState.isEditMode
+    val isBottomToolbarEnabled by surfaceState.isBottomToolbarEnabled
+    val isLoadingDocument by surfaceState.isLoadingDocument
+    val isAutoScrollModeActive by surfaceState.isAutoScrollModeActive
+    val systemUiMode by surfaceState.systemUiMode
+    val showBottomBar = showBars && !isEditMode && isBottomToolbarEnabled
+    val navBar = if (systemUiMode == SystemUiMode.DEFAULT || (systemUiMode == SystemUiMode.SYNC && showBottomBar)) {
+        with(LocalDensity.current) { surfaceState.navBarHeight.value.toDp() }
+    } else {
+        0.dp
+    }
+    // Clear of the bottom bar and, above it, of the page slider; without a bar, of the page number.
+    val bottom = navBar + (if (showBottomBar) 72.dp else 40.dp) +
+        (if (surfaceState.pdfSliderChromeVisible) 100.dp else 0.dp)
+    var opening by remember(bookId) { mutableStateOf(false) }
+
+    NextAlbumButton(
+        visible = (showBars || onLastPage) && !opening && !isEditMode && !isLoadingDocument &&
+            !isAutoScrollModeActive && !isTtsSessionActive && !surfaceState.searchState.isSearchActive,
+        onClick = {
+            if (surfaceState.ownsPaneGlobals && !opening) {
+                opening = true
+                surfaceState.viewModel.viewModelScope.launch {
+                    surfaceState.ttsController.stop()
+                    surfaceState.saveAllData(true).join()
+                    surfaceState.viewModel.openNextAlbum(album)
+                }
+            }
+        },
+        modifier = modifier.padding(end = 16.dp, bottom = bottom),
+    )
+}
+
 @Composable
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 private fun androidx.compose.foundation.layout.BoxWithConstraintsScope.PdfViewerChromeTts(
@@ -10262,6 +10325,10 @@ private fun androidx.compose.foundation.layout.BoxWithConstraintsScope.PdfViewer
         val triggerAutoScrollTempPause = surfaceState.triggerAutoScrollTempPause
     val boxMaxWidthFloat = constraints.maxWidth.toFloat()
     val boxMaxHeightFloat = constraints.maxHeight.toFloat()
+
+    if (surfaceState.isComicFile && !surfaceState.isSplitPane) {
+        PdfViewerNextAlbum(surfaceState, uiState.rawLibraryFiles, isTtsSessionActive, Modifier.align(Alignment.BottomEnd))
+    }
 
     val ttsReadingPage = ttsDisplayPageIndex
 

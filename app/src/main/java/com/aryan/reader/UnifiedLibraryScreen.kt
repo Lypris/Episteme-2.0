@@ -1529,12 +1529,14 @@ internal fun ReadStatusFilter.toUnifiedLibraryFilter(): UnifiedLibraryFilter = w
     ReadStatusFilter.COMPLETED -> UnifiedLibraryFilter.FINISHED
 }
 
-internal fun findContinueReadingBook(books: List<RecentFileItem>): RecentFileItem? = books.filter { (it.progressPercentage ?: 0f) in 0.01f..<100f }.maxByOrNull { maxOf(it.readingPositionModifiedTimestamp, it.timestamp) } ?: books.maxByOrNull { it.timestamp }
+internal fun findContinueReadingBook(books: List<RecentFileItem>): RecentFileItem? = books.filter { it.statusProgress() in 0.01f..<100f }.maxByOrNull { maxOf(it.readingPositionModifiedTimestamp, it.timestamp) }
+    // Nothing in progress: the latest book, but not a comic closed on its first pages.
+    ?: books.filterNot { (it.progressPercentage ?: 0f) > 0f && it.statusProgress() == 0f }.maxByOrNull { it.timestamp }
 
 internal fun filterUnifiedLibraryBooks(books: List<RecentFileItem>, filter: UnifiedLibraryFilter, query: String): List<RecentFileItem> {
     val normalizedQuery = query.trim()
     return books.filter { book ->
-        val progress = book.progressPercentage ?: 0f
+        val progress = book.statusProgress()
         val matchesFilter = when (filter) { UnifiedLibraryFilter.ALL -> true; UnifiedLibraryFilter.READING -> progress in 0.01f..<100f; UnifiedLibraryFilter.FINISHED -> progress >= 100f; UnifiedLibraryFilter.UNREAD -> progress <= 0f }
         matchesFilter && (normalizedQuery.isBlank() || listOf(book.displayName, book.title, book.author).any { it?.contains(normalizedQuery, ignoreCase = true) == true })
     }

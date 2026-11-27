@@ -19,29 +19,47 @@
  */
 package com.aryan.reader
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
-import coil.compose.AsyncImage
 import com.aryan.reader.data.RecentFileItem
 import kotlin.math.roundToInt
 
+private val TILE_WIDTH = 132.dp
+private const val COVER_RATIO = 0.74f
+
+/**
+ * The home page: shortcuts, the book to resume, then the other books in progress, the missing
+ * albums, suggestions and the latest additions.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
@@ -54,7 +72,7 @@ fun DashboardScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text(stringResource(R.string.nav_home)) }, actions = {
+            TopAppBar(title = { Text(stringResource(R.string.nav_home), fontWeight = FontWeight.SemiBold) }, actions = {
                 IconButton(onClick = { navController.navigateIfReady(com.aryan.reader.shared.ui.SharedMobileAppDestination.SETTINGS) }) {
                     Icon(Icons.Default.Settings, stringResource(R.string.unified_library_open_settings))
                 }
@@ -62,29 +80,51 @@ fun DashboardScreen(
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(20.dp),
+        LazyColumn(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(bottom = 24.dp)) {
-            item { DashboardRow(R.string.dashboard_continue, books.continuing, true, viewModel::onRecentFileClicked) }
+            item(key = "shortcuts") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Shortcut(R.string.nav_search, Icons.Default.Search) { onSearch("search") }
+                        Shortcut(R.string.search_scan) { onSearch("scan") }
+                        Shortcut(R.string.dashboard_sync, Icons.Default.Sync, enabled = !state.isRefreshing) {
+                            if (state.syncedFolders.isEmpty()) viewModel.navigateToFolderSync()
+                            else viewModel.rescanLibraryForNewBooks()
+                        }
+                        Shortcut(R.string.search_wishlist, Icons.Default.Star) { onSearch("wishlist") }
+                    }
+                    if (state.isRefreshing) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                    state.bannerMessage?.let {
+                        Text(it.message, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            val resume = books.continuing.firstOrNull()
+            if (resume != null) {
+                item(key = "resume") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SectionTitle(R.string.dashboard_continue)
+                        ResumeCard(resume) { viewModel.onRecentFileClicked(resume) }
+                        val others = books.continuing.drop(1)
+                        if (others.isNotEmpty()) CoverRow(others, progress = true, onOpen = viewModel::onRecentFileClicked)
+                    }
+                }
+            }
             item(key = "missing") { com.aryan.reader.discovery.LibraryGapsSection(discovery) }
-            item { DashboardRow(R.string.dashboard_suggested, books.suggested, false, viewModel::onRecentFileClicked) }
-            item { DashboardRow(R.string.dashboard_added, books.added, false, viewModel::onRecentFileClicked) }
-            item {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.dashboard_quick), style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = { onSearch("search") }) {
-                        Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.nav_search))
-                    }
-                    TextButton(onClick = { onSearch("scan") }) { Text(stringResource(R.string.search_scan)) }
-                    TextButton(onClick = {
-                        if (state.syncedFolders.isEmpty()) viewModel.navigateToFolderSync()
-                        else viewModel.rescanLibraryForNewBooks()
-                    }, enabled = !state.isRefreshing) { Text(stringResource(R.string.dashboard_sync)) }
-                    TextButton(onClick = { onSearch("wishlist") }) {
-                        Icon(Icons.Default.Star, null); Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.search_wishlist))
-                    }
-                    state.bannerMessage?.let { Text(it.message) }
+            if (books.suggested.isNotEmpty()) {
+                item(key = "suggested") {
+                    CoverSection(R.string.dashboard_suggested, books.suggested, viewModel::onRecentFileClicked)
+                }
+            }
+            if (books.added.isNotEmpty()) {
+                item(key = "added") {
+                    CoverSection(R.string.dashboard_added, books.added, viewModel::onRecentFileClicked)
+                }
+            } else {
+                item(key = "empty") {
+                    Text(stringResource(R.string.dashboard_empty), Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -94,33 +134,99 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun DashboardRow(title: Int, books: List<RecentFileItem>, progress: Boolean, onOpen: (RecentFileItem) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(title), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
-        if (books.isEmpty()) {
-            Text(stringResource(R.string.dashboard_empty), Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(books, key = { it.bookId }) { book ->
-                    Column(Modifier.width(144.dp).clickable { onOpen(book) }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Surface(Modifier.fillMaxWidth().height(208.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                            AsyncImage(book.coverImagePath, book.title ?: book.displayName,
-                                Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                        }
-                        Text(book.customName ?: book.title ?: book.displayName,
-                            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                        Text(book.author ?: book.writer.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall)
-                        if (progress) {
-                            val value = (book.progressPercentage ?: 0f).coerceIn(0f, 100f)
-                            LinearProgressIndicator(progress = { value / 100f }, modifier = Modifier.fillMaxWidth())
-                            Text(stringResource(R.string.dashboard_progress, value.roundToInt()), style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
+private fun Shortcut(label: Int, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    // Outlined: a black theme draws a filled button without any visible container.
+    OutlinedButton(onClick = onClick, enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(stringResource(label))
+    }
+}
+
+@Composable
+private fun SectionTitle(title: Int) {
+    Text(stringResource(title), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
+}
+
+/** The last book read, large: one tap goes back to it. */
+@Composable
+private fun ResumeCard(book: RecentFileItem, onOpen: () -> Unit) {
+    val caption = remember(book) { dashboardCaption(book) }
+    val percent = (book.progressPercentage ?: 0f).coerceIn(0f, 100f)
+    Surface(
+        onClick = onOpen,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        // The border keeps the card visible where the theme's surfaces are all black.
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("DashboardResumeCard"),
+    ) {
+        Row(Modifier.padding(16.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            ThemedBookCover(book, Modifier.width(TILE_WIDTH).aspectRatio(COVER_RATIO).clip(MaterialTheme.shapes.small))
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(caption.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (caption.subtitle.isNotEmpty()) {
+                    Text(caption.subtitle, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.weight(1f),
+                        trackColor = MaterialTheme.colorScheme.outlineVariant)
+                    Text(stringResource(R.string.dashboard_progress, percent.roundToInt()),
+                        style = MaterialTheme.typography.labelMedium)
+                }
+                Button(onClick = onOpen) {
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.dashboard_resume))
                 }
             }
         }
     }
 }
 
+@Composable
+private fun CoverSection(title: Int, books: List<RecentFileItem>, onOpen: (RecentFileItem) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle(title)
+        CoverRow(books, progress = false, onOpen = onOpen)
+    }
+}
+
+@Composable
+private fun CoverRow(books: List<RecentFileItem>, progress: Boolean, onOpen: (RecentFileItem) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(books, key = { it.bookId }) { book -> CoverTile(book, progress) { onOpen(book) } }
+    }
+}
+
+/** A rounded cover with its caption, and the progress drawn over the foot of the cover. */
+@Composable
+private fun CoverTile(book: RecentFileItem, progress: Boolean, onOpen: () -> Unit) {
+    val caption = remember(book) { dashboardCaption(book) }
+    Column(Modifier.width(TILE_WIDTH).clip(MaterialTheme.shapes.small).clickable(role = Role.Button, onClick = onOpen),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(COVER_RATIO).clip(MaterialTheme.shapes.small)) {
+            ThemedBookCover(book, Modifier.fillMaxSize())
+            if (progress) {
+                val percent = (book.progressPercentage ?: 0f).coerceIn(0f, 100f)
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    Surface(Modifier.align(Alignment.End).padding(4.dp), shape = MaterialTheme.shapes.extraSmall,
+                        color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White) {
+                        Text(stringResource(R.string.dashboard_progress, percent.roundToInt()),
+                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
+                    }
+                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(caption.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+        Text(caption.subtitle, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

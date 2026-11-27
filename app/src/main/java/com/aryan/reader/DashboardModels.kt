@@ -21,6 +21,50 @@ package com.aryan.reader
 
 import com.aryan.reader.data.RecentFileItem
 import com.aryan.reader.data.hasReadingPositionForSync
+import com.aryan.reader.discovery.ComicOwnershipIndex
+import com.aryan.reader.discovery.isOmnibus
+import com.aryan.reader.discovery.seriesOf
+import com.aryan.reader.shared.SharedFileCapabilities
+import com.aryan.reader.shared.readingStatusProgress
+
+/** The progress deciding a book's reading status: 0 for a comic only glanced at. */
+internal fun RecentFileItem.statusProgress(): Float = readingStatusProgress(type, progressPercentage)
+
+/** A comic is started from 7%; any other book as soon as it holds a reading position. */
+internal fun RecentFileItem.isStartedReading(): Boolean =
+    if (type in SharedFileCapabilities.comicArchiveTypes) statusProgress() > 0f else hasReadingPositionForSync()
+
+/** The two lines under a home page cover. */
+internal data class DashboardCaption(val title: String, val subtitle: String)
+
+/**
+ * A comic of a series reads "Series" then "T3 · Album title", so that the volumes of one series can be
+ * told apart; any other book reads its title then its author.
+ */
+internal fun dashboardCaption(book: RecentFileItem): DashboardCaption {
+    val custom = book.customName?.takeIf(String::isNotBlank)
+    val fromName = ComicOwnershipIndex.filename(book)
+    val series = seriesOf(book)
+    if (custom == null && series != null && book.type in SharedFileCapabilities.comicArchiveTypes) {
+        val number = book.seriesIndex?.takeIf { it > 0.0 && it < 1000.0 }
+            ?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }
+        val tome = when {
+            isOmnibus(book, series) -> listOfNotNull("INT", number).joinToString(" ")
+            number != null -> "T$number"
+            else -> fromName?.tome
+        }
+        // An unparsed title is the file name again: leave it out.
+        val album = fromName?.title ?: book.title?.takeIf {
+            it.isNotBlank() && it != book.displayName && it != book.displayName.substringBeforeLast('.') &&
+                !it.equals(series, ignoreCase = true)
+        }
+        return DashboardCaption(series, listOfNotNull(tome, album?.takeIf(String::isNotBlank)).joinToString(" · "))
+    }
+    // A book without metadata is often titled by its whole file name: drop the extension.
+    val title = custom ?: book.title?.takeIf { it.isNotBlank() && it != book.displayName }
+        ?: book.displayName.substringBeforeLast('.')
+    return DashboardCaption(title, (book.author ?: book.writer).orEmpty())
+}
 
 data class DashboardBooks(
     val continuing: List<RecentFileItem> = emptyList(),
@@ -33,7 +77,7 @@ internal fun dashboardBooks(
     addedAt: Map<String, Long>,
 ): DashboardBooks {
     val available = books.filter { !it.isDeleted && it.isAvailable }
-    val read = available.filter { it.hasReadingPositionForSync() }
+    val read = available.filter { it.isStartedReading() }
         .sortedByDescending { maxOf(it.readingPositionModifiedTimestamp, it.timestamp) }
     val continuing = read.filter { (it.progressPercentage ?: 0f) < 100f }.take(12)
     fun authors(book: RecentFileItem) = listOfNotNull(book.author, book.writer, book.penciller)
@@ -44,7 +88,7 @@ internal fun dashboardBooks(
         .groupingBy { it }.eachCount()
     val tagCounts = read.flatMap { it.tags }.groupingBy { it.id }.eachCount()
     val suggested = available.asSequence()
-        .filter { !it.hasReadingPositionForSync() }
+        .filter { !it.isStartedReading() }
         .map { book ->
             val score = authors(book).sumOf { (authorCounts[it] ?: 0).coerceAtMost(10) + if (it in recentAuthors) 12 else 0 } +
                 (seriesCounts[book.seriesName?.lowercase()] ?: 0).coerceAtMost(10) * 3 +

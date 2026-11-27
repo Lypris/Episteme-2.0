@@ -32,11 +32,13 @@
 - Renommer ensuite simplement cet onglet en "Bibliothèque".
   - Fait : l'onglet n'est plus affiché (le code amont reste, pour faciliter les rebases).
 
+## [x] Modifier le système de livre commencé
+- Modifier le taux minimal à 7% pour les BD/comics/mangas pour éviter tous les livres affichés comme commencés alors que j'ai juste ouvert la page de garde ou autre.
+  - Fait : sous 7 %, une archive BD (CBZ / CBR / CB7 / CBT) compte comme non lue (accueil, « Continuer la lecture », filtres) ; elle se rouvre toujours à la page quittée.
+
+
 ## [ ] Scrap de données via API et autres sources
 - Scrap des données via API et autres sources : **Bright Data**, **BDFuge**, **BDVore**, …
-
-## [ ] Modifier le système de livre commencé
-- Modifier le taux minimal à 7% pour les BD/comics/mangas pour éviter tous les livres affichés comme commencés alors que j'ai juste ouvert la page de garde ou autre.
 
 ## [ ] Support du format JPEG XL dans les archives BD (CBZ / CBR / CB7)
 - Aujourd'hui, les pages `.jxl` sont ignorées : une archive ne contenant que du JPEG XL s'ouvre comme un livre vide.
@@ -45,13 +47,15 @@
 - Tests : fixture `.jxl` pré-encodée ; CBZ 100 % JXL, CBZ mixte JPEG + JXL (ordre des pages), CBR et CB7 avec une page JXL, fichier `.jxl` corrompu (seule la page échoue).
 - Estimation : 1 à 1,5 jour (Android uniquement). Vérifier le poids ajouté à l'APK arm64 (environ 1 à 2 Mo).
 
-## [ ] Bouton « Titre suivant » dans le lecteur BD
+## [x] Bouton « Titre suivant » dans le lecteur BD
 - Dans la vue de lecture d'une BD, ajouter un bouton pour passer directement à l'album suivant de la collection en cours (ex. : Tome 1 → Tome 2).
 - S'appuyer sur le regroupement par série déjà utilisé dans la bibliothèque (`discovery/ShelfSeries.kt`).
+  - Fait : visible avec les barres du lecteur et sur la dernière page (`discovery/NextAlbum.kt`) ; saute un tome absent, les intégrales ne suivent que des intégrales ; un album terminé reprend à la page 1.
 
-## [ ] UI : refonte de la page d'accueil
+## [x] UI : refonte de la page d'accueil
 - Moderniser la page d'accueil.
 - Utiliser des miniatures de couverture à coins arrondis, comme partout ailleurs dans l'app.
+  - Fait : raccourcis en haut, grande carte « Reprendre la lecture », couvertures arrondies, légende série + tome pour les BD.
 
 ## Note : abandon de la version desktop
 - La version desktop ne sera plus maintenue : le travail se concentre uniquement sur la version Android.
