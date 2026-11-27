@@ -96,7 +96,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.graphics.toArgb
@@ -2951,56 +2951,15 @@ fun EpubReaderHost(
 
     fun scrollCurrentVerticalChapterToFragment(fragment: String) {
         val escapedFragment = escapeJsString(fragment)
-        val js = """
-            (function() {
-                var targetId = '$escapedFragment';
-                var el = document.getElementById(targetId) || document.querySelector('[name="' + targetId + '"]');
-                if (el) {
-                    var targetScrollY = window.scrollY + el.getBoundingClientRect().top - (window.VIEWPORT_PADDING_TOP + 10);
-                    window.scrollTo({ top: targetScrollY, behavior: 'auto' });
-                    return -2;
-                }
-                if (window.virtualization && window.virtualization.chunksData) {
-                    for (var i = 0; i < window.virtualization.chunksData.length; i++) {
-                        var chunkHtml = window.virtualization.chunksData[i];
-                        if (chunkHtml && (chunkHtml.indexOf('id="' + targetId + '"') !== -1 || chunkHtml.indexOf('name="' + targetId + '"') !== -1 || chunkHtml.indexOf("id='" + targetId + "'") !== -1 || chunkHtml.indexOf("name='" + targetId + "'") !== -1)) {
-                            return i;
-                        }
-                    }
-                }
-                return -1;
-            })()
-        """.trimIndent()
+        val js = "window.readerJumpToAnchor('$escapedFragment', true)"
         webViewRefForTts?.evaluateJavascript(js) { result ->
-            val chunkIdx = result?.toIntOrNull() ?: -1
+            val chunkIdx = (result?.toIntOrNull() ?: -1).let { jsIdx ->
+                if (jsIdx == -1) readerChunkIndexForFragment(chapterChunks, fragment) else jsIdx
+            }
             if (chunkIdx >= 0) {
                 injectVerticalChunksThrough(chunkIdx)
-                val scrollJs = """
-                    (function() {
-                        var chunkIndex = $chunkIdx;
-                        var fragmentId = '$escapedFragment';
-                        var chunkDiv = document.querySelector('.chunk-container[data-chunk-index="' + chunkIndex + '"]');
-                        if (chunkDiv) {
-                            if (chunkDiv.innerHTML === "" && window.virtualization && window.virtualization.chunksData[chunkIndex]) {
-                                chunkDiv.innerHTML = window.virtualization.chunksData[chunkIndex];
-                                chunkDiv.style.height = "";
-                            }
-                            setTimeout(function() {
-                                var el = document.getElementById(fragmentId) || document.querySelector('[name="' + fragmentId + '"]');
-                                if (el) {
-                                    var targetScrollY = window.scrollY + el.getBoundingClientRect().top - (window.VIEWPORT_PADDING_TOP + 10);
-                                    window.scrollTo({ top: targetScrollY, behavior: 'auto' });
-                                } else {
-                                    var targetScrollY = window.scrollY + chunkDiv.getBoundingClientRect().top - window.VIEWPORT_PADDING_TOP;
-                                    window.scrollTo({ top: targetScrollY, behavior: 'auto' });
-                                }
-                            }, 150);
-                        }
-                    })()
-                """.trimIndent()
-                webViewRefForTts?.evaluateJavascript(scrollJs, null)
             } else if (chunkIdx == -1) {
-                webViewRefForTts?.evaluateJavascript("javascript:window.scrollTo(0,0);", null)
+                webViewRefForTts?.evaluateJavascript("javascript:window.readerCancelAnchorJump();window.scrollTo(0,0);", null)
             }
         }
     }
@@ -3537,28 +3496,11 @@ fun EpubReaderHost(
                                     logTtsChapterDiag("Manual vertical chapter switch via TOC entry. targetChapter=$targetChapterIndex fragment=${entry.fragmentId}")
                                 } else {
                                     if (entry.fragmentId != null) {
-                                        val js = """
-                                            (function() {
-                                                var targetId = '${entry.fragmentId}';
-                                                var el = document.getElementById(targetId) || document.querySelector('[name="' + targetId + '"]');
-                                                if (el) {
-                                                    var targetScrollY = window.scrollY + el.getBoundingClientRect().top - (window.VIEWPORT_PADDING_TOP + 10);
-                                                    window.scrollTo({ top: targetScrollY, behavior: 'auto' });
-                                                    return -2;
-                                                }
-                                                if (window.virtualization && window.virtualization.chunksData) {
-                                                    for (var i = 0; i < window.virtualization.chunksData.length; i++) {
-                                                        var chunkHtml = window.virtualization.chunksData[i];
-                                                        if (chunkHtml && (chunkHtml.indexOf('id="' + targetId + '"') !== -1 || chunkHtml.indexOf('name="' + targetId + '"') !== -1 || chunkHtml.indexOf("id='" + targetId + "'") !== -1 || chunkHtml.indexOf("name='" + targetId + "'") !== -1)) {
-                                                            return i;
-                                                        }
-                                                    }
-                                                }
-                                                return -1;
-                                            })()
-                                        """.trimIndent()
+                                        val js = "window.readerJumpToAnchor('${escapeJsString(entry.fragmentId.orEmpty())}', false)"
                                         webViewRefForTts?.evaluateJavascript(js) { result ->
-                                            val chunkIdx = result?.toIntOrNull() ?: -1
+                                            val chunkIdx = (result?.toIntOrNull() ?: -1).let { jsIdx ->
+                                                if (jsIdx == -1) readerChunkIndexForFragment(chapterChunks, entry.fragmentId) else jsIdx
+                                            }
                                             if (chunkIdx >= 0) {
                                                 if (chunkIdx >= loadedChunkCount) {
                                                     val chunksToInject = (loadedChunkCount..chunkIdx)
@@ -3575,32 +3517,8 @@ fun EpubReaderHost(
                                                     loadUpToChunkIndex = chunkIdx
                                                     loadedChunkCount = max(loadedChunkCount, chunkIdx + 1)
                                                 }
-                                                val scrollJs = """
-                                                    (function() {
-                                                        var chunkIndex = $chunkIdx;
-                                                        var fragmentId = '${entry.fragmentId}';
-                                                        var chunkDiv = document.querySelector('.chunk-container[data-chunk-index="' + chunkIndex + '"]');
-                                                        if (chunkDiv) {
-                                                            if (chunkDiv.innerHTML === "" && window.virtualization && window.virtualization.chunksData[chunkIndex]) {
-                                                                chunkDiv.innerHTML = window.virtualization.chunksData[chunkIndex];
-                                                                chunkDiv.style.height = "";
-                                                            }
-                                                            setTimeout(function() {
-                                                                var el = document.getElementById(fragmentId) || document.querySelector('[name="' + fragmentId + '"]');
-                                                                if (el) {
-                                                                    var targetScrollY = window.scrollY + el.getBoundingClientRect().top - (window.VIEWPORT_PADDING_TOP + 10);
-                                                                    window.scrollTo({ top: targetScrollY, behavior: 'auto' });
-                                                                } else {
-                                                                    var targetScrollY = window.scrollY + chunkDiv.getBoundingClientRect().top - window.VIEWPORT_PADDING_TOP;
-                                                                    window.scrollTo({ top: targetScrollY, behavior: 'auto' });
-                                                                }
-                                                            }, 150);
-                                                        }
-                                                    })()
-                                                """.trimIndent()
-                                                webViewRefForTts?.evaluateJavascript(scrollJs, null)
                                             } else if (chunkIdx == -1) {
-                                                webViewRefForTts?.evaluateJavascript("javascript:window.scrollTo(0,0);", null)
+                                                webViewRefForTts?.evaluateJavascript("javascript:window.readerCancelAnchorJump();window.scrollTo(0,0);", null)
                                             }
                                         }
                                     } else {
@@ -4442,6 +4360,8 @@ fun EpubReaderHost(
             // always smooth-scroll the remainder as the visual cue.
             // Window position of the gesture layer, to map its taps into the WebView.
             val wbGestureLayerOrigin = remember { FloatArray(2) }
+            // Finger-sized tolerance around a link: a side tap this close to one follows it.
+            val wbLinkSlopPx = with(androidx.compose.ui.platform.LocalDensity.current) { 20.dp.toPx() }
             // `tapAt` (gesture-layer local px) is set for a side-third tap: in the WebView a
             // link under the finger is opened instead of turning (links take precedence).
             fun whiteBearTurnPage(dir: Int, tapAt: androidx.compose.ui.geometry.Offset? = null) {
@@ -4459,7 +4379,7 @@ fun EpubReaderHost(
                         val px = wbGestureLayerOrigin[0] + tapAt.x - loc[0]
                         val py = wbGestureLayerOrigin[1] + tapAt.y - loc[1]
                         webView.evaluateJavascript(
-                            "window.whiteBearLinkTapAt ? window.whiteBearLinkTapAt($px, $py) : \"none\";"
+                            "window.whiteBearLinkTapAt ? window.whiteBearLinkTapAt($px, $py, $wbLinkSlopPx) : \"none\";"
                         ) { result ->
                             if (result?.trim('"') != "link") whiteBearTurnPage(dir)
                         }
@@ -4617,7 +4537,19 @@ fun EpubReaderHost(
                                     .isLinkPress(down.id)
                                 if (!onLink && !verticalDrag && !bailed && whiteBearTapTurn && quickTap && zone != 0) {
                                     change.consume()
-                                    whiteBearTurnPage(if (zone < 0) -1 else 1, change.position)
+                                    // Native renderers: a tap that narrowly missed a link's
+                                    // glyphs still follows the nearest link within reach.
+                                    val nearLink = com.aryan.reader.paginatedreader.ReaderNearLinkResolvers
+                                        .followLinkNear(
+                                            androidx.compose.ui.geometry.Offset(
+                                                wbGestureLayerOrigin[0] + change.position.x,
+                                                wbGestureLayerOrigin[1] + change.position.y
+                                            ),
+                                            wbLinkSlopPx
+                                        )
+                                    if (!nearLink) {
+                                        whiteBearTurnPage(if (zone < 0) -1 else 1, change.position)
+                                    }
                                 }
                                 break
                             }
@@ -5776,6 +5708,7 @@ fun EpubReaderHost(
                     },
                     searchFocusRequester = searchFocusRequester,
                     modifier = Modifier.align(Alignment.TopCenter),
+                    reserveStatusBar = prefs.systemUiMode != SystemUiMode.DEFAULT,
                     onOpenTtsSettings = { showTtsSettingsSheet = true },
                     onOpenTtsReplacements = { showTtsReplacementsSheet = true },
                     onOpenBookReplacements = { showBookReplacementsSheet = true },

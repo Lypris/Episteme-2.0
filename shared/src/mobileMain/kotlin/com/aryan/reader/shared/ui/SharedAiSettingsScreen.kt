@@ -15,21 +15,21 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenuItem
+import com.aryan.reader.shared.ui.whitebear.Button
+import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.HorizontalDivider
+import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import com.aryan.reader.shared.ui.whitebear.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -366,8 +366,7 @@ fun SharedAiSettingsScreen(
                                             internalFishLanguage = lang
                                             onFishLanguageSelectionChange?.invoke(lang)
                                             fishLanguageMenuExpanded = false
-                                        },
-                                    )
+                                        }, iconColumn = true)
                                 }
                             }
                         }
@@ -434,8 +433,7 @@ fun SharedAiSettingsScreen(
                                         },
                                         trailingIcon = if (voice.referenceId == currentSettings.ttsSpeakerId || voice.id == currentSettings.ttsSpeakerId) {
                                             { Icon(Icons.Default.Check, contentDescription = null) }
-                                        } else null,
-                                    )
+                                        } else null, iconColumn = true)
                                 }
                             }
                         }

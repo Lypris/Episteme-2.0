@@ -2321,4 +2321,27 @@
     <string name="stats_volumes_read">%1$d/%2$d lus</string>
     <string name="reader_next_album">Titre suivant</string>
     <string name="dashboard_resume">Reprendre</string>
+    <string name="fork_set_grant_all_files_short">Autoriser l\'accès à tous les fichiers…</string>
+    <string name="fork_set_grant_all_files_summary">Nécessaire pour écrire l\'export dans un dossier précis.</string>
+    <string name="fork_set_reset_everything_summary">Couleurs, polices, tailles et formes reviennent au noir et jaune, après confirmation.</string>
+    <string name="fork_set_colors_notes_switches">Notes et interrupteurs</string>
+    <string name="fork_set_colors_menu_icons">Icônes de menu, selon l\'action de la ligne</string>
+    <string name="fork_set_slot_note">Notes et explications</string>
+    <string name="fork_set_slot_switch_off">Interrupteur éteint</string>
+    <string name="fork_set_slot_menu_connect">Démarrer, synchroniser, charger</string>
+    <string name="fork_set_slot_menu_mark">Modifier, marque-page, étiquette, étagère</string>
+    <string name="fork_set_slot_menu_contact">Compte, appareils</string>
+    <string name="fork_set_slot_menu_share">Partager, enregistrer, exporter, imprimer</string>
+    <string name="fork_set_slot_menu_block">Arrêter, effacer, fermer</string>
+    <string name="fork_set_slot_menu_delete">Supprimer, retirer</string>
+    <string name="fork_set_section_maintenance">Entretien</string>
+    <string name="fork_set_reset_section_order">Rétablir l\'ordre des sections</string>
+    <string name="fork_set_reset_section_order_summary">Remet les sections de cette page et les pastilles de son index dans leur ordre d\'origine.</string>
+    <string name="fork_set_app_settings">Réglages de l\'application</string>
+    <string name="fork_set_app_settings_summary">Tout ce qui n\'est pas l\'apparence : bibliothèque, lecteur, synchronisation, sauvegardes.</string>
+    <string name="fork_set_automation_token_tap">Toucher pour copier.</string>
+    <string name="fork_set_preview_main">Principal</string>
+    <string name="fork_set_preview_regular">Normal</string>
+    <string name="fork_set_export_import_open">Exporter / Importer…</string>
+    <string name="fork_set_add_external_font_summary">Choisissez un fichier de police ; il rejoint la liste ci-dessus.</string>
 </resources>

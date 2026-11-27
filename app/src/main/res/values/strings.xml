@@ -3023,4 +3023,27 @@
     <string name="fork_set_exim_restart_hint">Restart the app so every imported setting takes effect.</string>
     <string name="reader_next_album">Next title</string>
     <string name="dashboard_resume">Resume</string>
+    <string name="fork_set_grant_all_files_short">Grant All-files access…</string>
+    <string name="fork_set_grant_all_files_summary">Needed to write the export to a given directory.</string>
+    <string name="fork_set_reset_everything_summary">Colors, fonts, sizes and shapes back to black-yellow, after a confirmation.</string>
+    <string name="fork_set_colors_notes_switches">Notes &amp; switches</string>
+    <string name="fork_set_colors_menu_icons">Menu icons, by what the row does</string>
+    <string name="fork_set_slot_note">Notes and explanations</string>
+    <string name="fork_set_slot_switch_off">Switch, off</string>
+    <string name="fork_set_slot_menu_connect">Start, sync, load</string>
+    <string name="fork_set_slot_menu_mark">Edit, bookmark, tag, shelf</string>
+    <string name="fork_set_slot_menu_contact">Account, devices</string>
+    <string name="fork_set_slot_menu_share">Share, save, export, print</string>
+    <string name="fork_set_slot_menu_block">Stop, clear, close</string>
+    <string name="fork_set_slot_menu_delete">Delete, remove</string>
+    <string name="fork_set_section_maintenance">Maintenance</string>
+    <string name="fork_set_reset_section_order">Reset section order</string>
+    <string name="fork_set_reset_section_order_summary">Puts the sections of this page and the chips of its index back in their original order.</string>
+    <string name="fork_set_app_settings">App settings</string>
+    <string name="fork_set_app_settings_summary">Everything that is not look and feel: library, reader, sync, backups.</string>
+    <string name="fork_set_automation_token_tap">Tap to copy.</string>
+    <string name="fork_set_preview_main">Main</string>
+    <string name="fork_set_preview_regular">Regular</string>
+    <string name="fork_set_export_import_open">Export / Import…</string>
+    <string name="fork_set_add_external_font_summary">Pick a font file; it joins the list above.</string>
 </resources>

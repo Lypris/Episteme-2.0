@@ -48,7 +48,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1025,6 +1025,20 @@ fun NativeVerticalReaderScreen(
                                     }
                                 }
                             }
+                        }
+                        // 白い熊 UI: let the side-third page-turn layer follow a link the tap narrowly
+                        // missed (this item's chapter only — the callback resolves hrefs against it).
+                        val latestItemLinkClick = rememberUpdatedState(onLinkClickCallback)
+                        DisposableEffect(blockLayoutMap, chapterIndex) {
+                            val resolver: (Offset, Float) -> Boolean = { windowPosition, slopPx ->
+                                val href = blockLayoutMap.readerNearestLinkAtWindowPosition(
+                                    windowPosition, slopPx, keySuffix = "_$chapterIndex"
+                                )
+                                if (href != null) latestItemLinkClick.value(href)
+                                href != null
+                            }
+                            ReaderNearLinkResolvers.register(resolver)
+                            onDispose { ReaderNearLinkResolvers.unregister(resolver) }
                         }
 
                         if (block == null) {

@@ -1,5 +1,6 @@
 package com.aryan.reader.shared.ui
 
+import com.aryan.reader.shared.ui.whitebear.MenuRole
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -62,11 +63,11 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
+import com.aryan.reader.shared.ui.whitebear.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.aryan.reader.shared.ui.whitebear.DropdownMenu
+import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -78,7 +79,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -1153,8 +1154,7 @@ fun SharedMobileAudiobookPlayerSheet(
                                 showMenu = false
                                 onStopPlayback()
                                 onDismiss()
-                            },
-                        )
+                            }, role = MenuRole.Block)
                     }
                 }
             }
@@ -1550,8 +1550,7 @@ fun SharedMobileAudiobookMiniPlayer(
                             onClick = {
                                 menuExpanded = false
                                 onStopPlayback()
-                            },
-                        )
+                            }, role = MenuRole.Block)
                     }
                 }
             }
@@ -1637,8 +1636,7 @@ fun SharedMobileAudiobookMiniPlayerFrame(
                             onClick = {
                                 menuExpanded = false
                                 onStopPlayback()
-                            },
-                        )
+                            }, role = MenuRole.Block)
                     }
                 }
             }
@@ -1915,8 +1913,7 @@ fun SharedMobileTtsPlayerSheet(
                                 onClick = {
                                     showMenu = false
                                     onOpenVoiceSettings()
-                                },
-                            )
+                                }, opens = true)
                         }
                         DropdownMenuItem(
                             text = { Text(readerString("audiobooks_stop_playback", "Stop playback")) },
@@ -1926,8 +1923,7 @@ fun SharedMobileTtsPlayerSheet(
                                 showMenu = false
                                 onStopPlayback()
                                 onDismiss()
-                            },
-                        )
+                            }, role = MenuRole.Block)
                     }
                 }
             }
@@ -2350,8 +2346,7 @@ fun SharedMobileTtsMiniPlayer(
                             onClick = {
                                 menuExpanded = false
                                 onStopPlayback()
-                            },
-                        )
+                            }, role = MenuRole.Block)
                     }
                 }
             }

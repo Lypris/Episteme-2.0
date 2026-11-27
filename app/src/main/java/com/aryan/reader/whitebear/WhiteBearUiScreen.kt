@@ -1,5 +1,30 @@
 package com.aryan.reader.whitebear
 
+import com.aryan.reader.shared.ui.whitebear.Button
+import com.aryan.reader.shared.ui.whitebear.OutlinedButton
+import com.aryan.reader.shared.ui.whitebear.TextButton
+import com.aryan.reader.shared.ui.whitebear.Switch
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.aryan.reader.shared.ui.whitebear.MenuRole
+import com.aryan.reader.shared.ui.whitebear.WbMenuIcons
+import com.aryan.reader.shared.ui.whitebear.color
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -16,10 +41,10 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,21 +54,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,8 +73,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -87,7 +107,8 @@ private val IndentStep = 32.dp
 @Composable
 fun WhiteBearUiScreen(
     viewModel: MainViewModel,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onOpenAppSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -141,14 +162,12 @@ fun WhiteBearUiScreen(
         },
         contentWindowInsets = WindowInsets.navigationBars
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 32.dp)
-        ) {
-            SectionHeader(stringResource(R.string.fork_set_export_import), first = true)
+        // The page is a folding accordion: every section is folded by default and remembers
+        // whether it is open; the chip index on top jumps to a section (tap) and reorders the
+        // sections (long-press drag). Order and fold state live in the UI prefs, so they travel
+        // with an export.
+        val sections = mutableListOf<WbSection>()
+        sections += WbSection("exim", stringResource(R.string.fork_set_export_import)) {
             EximEntryRow(status = eximStatus) { showExim = true }
             AutomationSwitchRow(
                 checked = automationOn,
@@ -180,27 +199,37 @@ fun WhiteBearUiScreen(
                 )
             }
             if (automationOn && !allFilesAccess) {
-                ActionRow(
-                    label = stringResource(R.string.fork_set_grant_all_files_access),
+                PillActionRow(
+                    label = stringResource(R.string.fork_set_grant_all_files_short),
+                    icon = WbMenuIcons.Security,
+                    role = MenuRole.Connect,
                     level = 1,
+                    opens = true,
+                    summary = stringResource(R.string.fork_set_grant_all_files_summary),
                     onClick = { openAllFilesAccessSettings(context) }
                 )
             }
-
-            SectionHeader(stringResource(R.string.fork_set_section_general))
+        }
+        sections += WbSection("general", stringResource(R.string.fork_set_section_general)) {
             SwitchRow(
                 label = stringResource(R.string.fork_set_use_ui),
+                icon = WbMenuIcons.Sparkle,
+                role = MenuRole.View,
                 checked = state.enabled,
                 level = 1,
                 onToggle = { state.updateEnabled(it) }
             )
-            ActionRow(
+            PillActionRow(
                 label = stringResource(R.string.fork_set_reset_everything),
+                icon = WbMenuIcons.Delete,
+                role = MenuRole.Delete,
                 level = 1,
+                opens = false,
+                summary = stringResource(R.string.fork_set_reset_everything_summary),
                 onClick = { showResetDialog = true }
             )
-
-            SectionHeader(stringResource(R.string.fork_set_section_colors))
+        }
+        sections += WbSection("colors", stringResource(R.string.fork_set_section_colors)) {
             SubHeader(stringResource(R.string.fork_set_colors_foundation), level = 1)
             listOf(
                 WhiteBearSlot.BACKGROUND,
@@ -220,9 +249,30 @@ fun WhiteBearUiScreen(
                     pickerSlot = slot
                 }
             }
+            SubHeader(stringResource(R.string.fork_set_colors_notes_switches), level = 1)
+            listOf(WhiteBearSlot.NOTE, WhiteBearSlot.SWITCH_OFF).forEach { slot ->
+                ColorRow(slot = slot, argb = state.color(slot), level = 2) {
+                    pickerOriginal = state.color(slot)
+                    pickerSlot = slot
+                }
+            }
+            SubHeader(stringResource(R.string.fork_set_colors_menu_icons), level = 1)
+            listOf(
+                WhiteBearSlot.MENU_CONNECT,
+                WhiteBearSlot.MENU_MARK,
+                WhiteBearSlot.MENU_CONTACT,
+                WhiteBearSlot.MENU_SHARE,
+                WhiteBearSlot.MENU_BLOCK,
+                WhiteBearSlot.MENU_DELETE
+            ).forEach { slot ->
+                ColorRow(slot = slot, argb = state.color(slot), level = 2) {
+                    pickerOriginal = state.color(slot)
+                    pickerSlot = slot
+                }
+            }
             WhiteBearColorsPreview(state)
-
-            SectionHeader(stringResource(R.string.desktop_typography))
+        }
+        sections += WbSection("typography", stringResource(R.string.desktop_typography)) {
             SubHeader(stringResource(R.string.fork_set_typography_font), level = 1)
             FontChoices(
                 current = uiState.appFontPreference.sanitized(),
@@ -251,8 +301,8 @@ fun WhiteBearUiScreen(
                 onChange = { state.updateFontWeight((it / 100f).roundToInt() * 100) }
             )
             WhiteBearTypographyPreview(state)
-
-            SectionHeader(stringResource(R.string.fork_set_section_shape))
+        }
+        sections += WbSection("shape", stringResource(R.string.fork_set_section_shape)) {
             SliderRow(
                 label = stringResource(R.string.fork_set_corner_roundness),
                 value = state.cornerRadius,
@@ -272,10 +322,12 @@ fun WhiteBearUiScreen(
                 onChange = { state.updateBorderWidth((it * 2).roundToInt() / 2f) }
             )
             WhiteBearShapePreview(state)
-
-            SectionHeader(stringResource(R.string.fork_set_section_library_view))
+        }
+        sections += WbSection("library", stringResource(R.string.fork_set_section_library_view)) {
             SwitchRow(
                 label = stringResource(R.string.fork_set_grid_layout),
+                icon = WbMenuIcons.Tools,
+                role = MenuRole.View,
                 checked = libraryState.gridLayout,
                 level = 1,
                 onToggle = { libraryState.updateGridLayout(it) }
@@ -307,10 +359,12 @@ fun WhiteBearUiScreen(
                 level = 1,
                 onChange = { libraryState.updateAuthorFontSize(it) }
             )
-
-            SectionHeader(stringResource(R.string.fork_set_section_gestures))
+        }
+        sections += WbSection("gestures", stringResource(R.string.fork_set_section_gestures)) {
             SwitchRow(
                 label = stringResource(R.string.fork_set_gestures_enable),
+                icon = WbMenuIcons.Touch,
+                role = MenuRole.View,
                 checked = gestureState.enabled,
                 level = 1,
                 onToggle = { gestureState.updateEnabled(it) }
@@ -319,6 +373,8 @@ fun WhiteBearUiScreen(
             SubHeader(stringResource(R.string.fork_set_page_turning), level = 1)
             SwitchRow(
                 label = stringResource(R.string.fork_set_tap_to_turn_pages),
+                icon = WbMenuIcons.PageTurn,
+                role = MenuRole.View,
                 checked = gestureState.tapToTurnPages,
                 level = 2,
                 onToggle = { gestureState.updateTapToTurnPages(it) }
@@ -369,18 +425,22 @@ fun WhiteBearUiScreen(
             SubHeader(stringResource(R.string.fork_set_vertical_swipes), level = 1)
             SwitchRow(
                 label = stringResource(R.string.fork_set_right_swipe_font_size),
+                icon = WbMenuIcons.Text,
+                role = MenuRole.View,
                 checked = gestureState.rightSwipeFontSize,
                 level = 2,
                 onToggle = { gestureState.updateRightSwipeFontSize(it) }
             )
             SwitchRow(
                 label = stringResource(R.string.fork_set_left_swipe_brightness),
+                icon = WbMenuIcons.Brightness,
+                role = MenuRole.View,
                 checked = gestureState.leftSwipeBrightness,
                 level = 2,
                 onToggle = { gestureState.updateLeftSwipeBrightness(it) }
             )
-
-            SectionHeader(stringResource(R.string.fork_set_section_split_reading))
+        }
+        sections += WbSection("split", stringResource(R.string.fork_set_section_split_reading)) {
             SliderRow(
                 label = stringResource(R.string.fork_set_companion_font_scale),
                 value = gestureState.companionFontScale,
@@ -390,11 +450,13 @@ fun WhiteBearUiScreen(
                 level = 1,
                 onChange = { gestureState.updateCompanionFontScale(it) }
             )
-
-            SectionHeader(stringResource(R.string.fork_set_section_writing))
+        }
+        sections += WbSection("writing", stringResource(R.string.fork_set_section_writing)) {
             var rubySpace by remember { mutableStateOf(WhiteBearWritingMode.loadRubySpace(context)) }
             SwitchRow(
                 label = stringResource(R.string.fork_set_ruby_spacing),
+                icon = WbMenuIcons.LineSpacing,
+                role = MenuRole.View,
                 checked = rubySpace,
                 level = 1,
                 onToggle = {
@@ -406,6 +468,67 @@ fun WhiteBearUiScreen(
                 stringResource(R.string.fork_set_writing_direction_help),
                 level = 1
             )
+        }
+        sections += WbSection("maintenance", stringResource(R.string.fork_set_section_maintenance)) {
+            PillActionRow(
+                label = stringResource(R.string.fork_set_reset_section_order),
+                icon = WbMenuIcons.Refresh,
+                role = MenuRole.View,
+                level = 1,
+                opens = false,
+                summary = stringResource(R.string.fork_set_reset_section_order_summary),
+                onClick = { state.resetSectionOrder() }
+            )
+        }
+        val scrollState = rememberScrollState()
+        val scope = rememberCoroutineScope()
+        val headerTops = remember { mutableStateMapOf<String, Float>() }
+        val byId = sections.associateBy { it.id }
+        val ordered = state.sectionOrder.mapNotNull { byId[it] } + sections.filter { it.id !in state.sectionOrder }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(scrollState)
+                .padding(start = 16.dp, end = 16.dp, bottom = 32.dp)
+        ) {
+            // The link to the app's own settings: the first, thick pill under the page title.
+            Spacer(Modifier.height(6.dp))
+            PillActionRow(
+                label = stringResource(R.string.fork_set_app_settings),
+                icon = Icons.Default.Settings,
+                role = MenuRole.View,
+                level = 0,
+                main = true,
+                opens = true,
+                summary = stringResource(R.string.fork_set_app_settings_summary),
+                onClick = onOpenAppSettings
+            )
+            SectionIndex(
+                sections = ordered,
+                onJump = { id ->
+                    state.setSectionOpen(id, true)
+                    scope.launch {
+                        // Two frames, so the rows just unfolded are measured and can be scrolled to.
+                        repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+                        headerTops[id]?.let { top -> scrollState.animateScrollTo(top.roundToInt()) }
+                    }
+                },
+                onReorder = { state.updateSectionOrder(it) }
+            )
+            ordered.forEachIndexed { index, section ->
+                key(section.id) {
+                    val open = section.id in state.openSections
+                    SectionHeader(
+                        text = section.title,
+                        first = index == 0,
+                        open = open,
+                        modifier = Modifier.onGloballyPositioned { headerTops[section.id] = it.positionInParent().y },
+                        onToggle = { state.setSectionOpen(section.id, !open) }
+                    )
+                    if (open) section.content(this@Column)
+                }
+            }
         }
     }
 
@@ -444,7 +567,7 @@ fun WhiteBearUiScreen(
             title = { Text(stringResource(R.string.fork_set_reset_dialog_title)) },
             text = { Text(stringResource(R.string.fork_set_reset_dialog_text)) },
             confirmButton = {
-                TextButton(onClick = {
+                Button(onClick = {
                     state.resetAll()
                     showResetDialog = false
                 }) { Text(stringResource(R.string.action_reset)) }
@@ -463,7 +586,7 @@ fun WhiteBearUiScreen(
                 Text(stringResource(R.string.fork_set_regenerate_token_text))
             },
             confirmButton = {
-                TextButton(onClick = {
+                Button(onClick = {
                     automationToken = WhiteBearAutomation.regenerate(context)
                     showRegenerateTokenDialog = false
                     Toast.makeText(context, context.getString(R.string.fork_set_automation_token_generated), Toast.LENGTH_SHORT).show()
@@ -490,24 +613,12 @@ fun WhiteBearUiScreen(
  */
 @Composable
 private fun AutomationSwitchRow(checked: Boolean, onToggle: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onToggle(!checked) }
-            .padding(start = IndentStep, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.fork_set_automation_export), style = MaterialTheme.typography.bodyLarge)
-            Text(
-                stringResource(R.string.fork_set_automation_export_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-                modifier = Modifier.padding(top = 3.dp, end = 8.dp)
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onToggle)
-    }
+    ExplainedRow(
+        label = stringResource(R.string.fork_set_automation_export),
+        description = stringResource(R.string.fork_set_automation_export_desc),
+        level = 1,
+        onClick = { onToggle(!checked) }
+    ) { Switch(checked = checked, onCheckedChange = onToggle) }
 }
 
 /**
@@ -520,46 +631,77 @@ private fun AutomationSwitchRow(checked: Boolean, onToggle: (Boolean) -> Unit) {
  */
 @Composable
 private fun AutomationTokenSwitchRow(checked: Boolean, onToggle: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onToggle(!checked) }
-            .padding(start = IndentStep, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.fork_set_use_authorization_token), style = MaterialTheme.typography.bodyLarge)
-            Text(
-                stringResource(R.string.fork_set_use_authorization_token_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-                modifier = Modifier.padding(top = 3.dp, end = 8.dp)
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onToggle)
-    }
+    ExplainedRow(
+        label = stringResource(R.string.fork_set_use_authorization_token),
+        description = stringResource(R.string.fork_set_use_authorization_token_desc),
+        level = 1,
+        onClick = { onToggle(!checked) }
+    ) { Switch(checked = checked, onCheckedChange = onToggle) }
 }
 
 /** Tap copies the whole token; Regenerate replaces it. */
 @Composable
 private fun AutomationTokenRow(token: String, onCopy: () -> Unit, onRegenerate: () -> Unit) {
+    ExplainedRow(
+        label = stringResource(R.string.fork_set_automation_token),
+        description = stringResource(R.string.fork_set_automation_token_tap),
+        tag = WhiteBearAutomation.abbreviated(token),
+        level = 1,
+        onClick = onCopy
+    ) { OutlinedButton(onClick = onRegenerate) { Text(stringResource(R.string.ai_regenerate)) } }
+}
+
+/**
+ * A settings item that carries an explanation (black-yellow-theme skill): bold accent label,
+ * an optional bold-monospace tag line, the description in dim gold, and a thin dim-gold rule
+ * down the item's left edge. The control sits on the right; the row is only as tall as its
+ * content.
+ */
+@Composable
+private fun ExplainedRow(
+    label: String,
+    description: String,
+    level: Int,
+    onClick: () -> Unit,
+    tag: String? = null,
+    control: @Composable () -> Unit
+) {
+    val note = whiteBearNoteColor()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onCopy)
-            .padding(start = IndentStep, top = 8.dp, bottom = 8.dp),
+            .clickable(onClick = onClick)
+            .padding(start = IndentStep * level, top = 2.dp, bottom = 2.dp)
+            .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(
+            Modifier
+                .width(2.dp)
+                .fillMaxHeight()
+                .background(note)
+        )
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.fork_set_automation_token), style = MaterialTheme.typography.bodyLarge)
             Text(
-                stringResource(R.string.fork_set_automation_token_tap_to_copy, WhiteBearAutomation.abbreviated(token)),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 3.dp, end = 8.dp)
+                label,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
             )
+            if (tag != null) {
+                Text(
+                    tag,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Text(description, fontSize = 13.sp, lineHeight = 17.sp, color = note)
         }
-        TextButton(onClick = onRegenerate) { Text(stringResource(R.string.ai_regenerate)) }
+        Spacer(Modifier.width(10.dp))
+        control()
     }
 }
 
@@ -608,9 +750,15 @@ private fun WhiteBearColorsPreview(state: WhiteBearUiState) {
             )
         }
         Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = {}) { Text(stringResource(R.string.fork_set_slot_accent)) }
-            OutlinedButton(onClick = {}) { Text(stringResource(R.string.fork_set_preview_outline)) }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(onClick = {}) { Text(stringResource(R.string.fork_set_preview_main)) }
+            OutlinedButton(onClick = {}) { Text(stringResource(R.string.fork_set_preview_regular)) }
+            var sampleOn by remember { mutableStateOf(true) }
+            Switch(checked = sampleOn, onCheckedChange = { sampleOn = it })
+            Switch(checked = !sampleOn, onCheckedChange = { sampleOn = !it })
         }
     }
 }
@@ -659,29 +807,137 @@ private fun WhiteBearShapePreview(state: WhiteBearUiState) {
  * exactly as wide as the text.
  */
 @Composable
-private fun SectionHeader(text: String, first: Boolean = false) {
-    if (!first) {
-        HorizontalDivider(
-            modifier = Modifier.padding(top = 20.dp),
-            thickness = 1.dp,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.35f)
-        )
+private fun SectionHeader(
+    text: String,
+    first: Boolean = false,
+    open: Boolean = true,
+    modifier: Modifier = Modifier,
+    onToggle: () -> Unit = {}
+) {
+    Column(modifier.fillMaxWidth()) {
+        // The line above a section stays whether the section is folded or open.
+        if (!first) {
+            HorizontalDivider(
+                modifier = Modifier.padding(top = if (open) 20.dp else 6.dp),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.35f)
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onToggle),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.width(IntrinsicSize.Max).padding(top = if (open) 16.dp else 8.dp, bottom = 6.dp)) {
+                Text(
+                    text,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (open) "⌄" else "›",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+        }
     }
-    Column(Modifier.width(IntrinsicSize.Max).padding(top = 16.dp, bottom = 6.dp)) {
-        Text(
-            text,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1
-        )
-        Spacer(Modifier.height(4.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(MaterialTheme.colorScheme.primary)
-        )
+}
+
+/** One foldable section of the page: a stable id (persisted), its heading, its rows. */
+private class WbSection(
+    val id: String,
+    val title: String,
+    val content: @Composable ColumnScope.() -> Unit
+)
+
+/**
+ * The jump index: a wrapping grid of small outlined chips, one per section. A tap unfolds the
+ * section and scrolls to it; a long-press lifts the chip into a drag, and the chips reorder
+ * live under the finger — the sections below follow, and the order is saved on drop.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SectionIndex(
+    sections: List<WbSection>,
+    onJump: (String) -> Unit,
+    onReorder: (List<String>) -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val ids = sections.map { it.id }
+    val titles = remember(ids) { sections.associate { it.id to it.title } }
+    var order by remember(ids) { mutableStateOf(ids) }
+    val latestOrder by rememberUpdatedState(order)
+    val latestOnReorder by rememberUpdatedState(onReorder)
+    val bounds = remember { mutableStateMapOf<String, Rect>() }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        order.forEach { id ->
+            key(id) {
+                val lifted = dragging == id
+                val shape = RoundedCornerShape(percent = 50)
+                Text(
+                    titles[id].orEmpty(),
+                    fontSize = 13.sp,
+                    fontWeight = if (lifted) FontWeight.Bold else FontWeight.Normal,
+                    color = accent,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .onGloballyPositioned { bounds[id] = Rect(it.positionInParent(), it.size.toSize()) }
+                        .clip(shape)
+                        .border(if (lifted) 3.dp else 1.25.dp, accent, shape)
+                        .pointerInput(id) { detectTapGestures(onTap = { onJump(id) }) }
+                        .pointerInput(id) {
+                            var finger = Offset.Zero
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { start ->
+                                    dragging = id
+                                    finger = (bounds[id]?.topLeft ?: Offset.Zero) + start
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    finger += amount
+                                    val over = bounds.entries.firstOrNull { it.key != id && it.value.contains(finger) }?.key
+                                    if (over != null) {
+                                        val current = latestOrder
+                                        val to = current.indexOf(over)
+                                        if (to >= 0) {
+                                            order = current.toMutableList().apply {
+                                                remove(id)
+                                                add(to.coerceIn(0, size), id)
+                                            }
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    dragging = null
+                                    latestOnReorder(latestOrder)
+                                },
+                                onDragCancel = {
+                                    dragging = null
+                                    latestOnReorder(latestOrder)
+                                }
+                            )
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
     }
 }
 
@@ -716,26 +972,22 @@ private fun SubHeader(text: String, level: Int) {
  */
 @Composable
 private fun EximEntryRow(status: Pair<String, Boolean>?, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(start = IndentStep, top = 10.dp, bottom = 10.dp)
+    PillActionRow(
+        label = stringResource(R.string.fork_set_export_import_open),
+        icon = WbMenuIcons.Save,
+        role = MenuRole.Share,
+        level = 1,
+        main = true,
+        opens = true,
+        summary = stringResource(R.string.fork_set_export_import_entry_desc),
+        onClick = onClick
     ) {
-        Text(stringResource(R.string.fork_set_export_import), style = MaterialTheme.typography.bodyLarge)
-        Text(
-            stringResource(R.string.fork_set_export_import_entry_desc),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-            modifier = Modifier.padding(top = 3.dp)
-        )
         status?.let { (message, warn) ->
             Text(
                 message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (warn) Color(0xFFFF5252)
-                        else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
-                modifier = Modifier.padding(top = 3.dp)
+                fontSize = 13.sp,
+                color = if (warn) Color(0xFFFF5252) else whiteBearNoteColor(),
+                modifier = Modifier.padding(start = PillTextInset, top = 3.dp)
             )
         }
     }
@@ -799,8 +1051,9 @@ private fun PageTurnAnimationChooser(
 private fun GestureHelpText(text: String, level: Int) {
     Text(
         text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 13.sp,
+        lineHeight = 17.sp,
+        color = whiteBearNoteColor(),
         modifier = Modifier.padding(start = IndentStep * level, top = 2.dp, bottom = 2.dp)
     )
 }
@@ -811,8 +1064,7 @@ private fun ColorRow(slot: WhiteBearSlot, argb: Int, level: Int, onClick: () -> 
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(start = IndentStep * level)
-            .heightIn(min = 38.dp),
+            .padding(start = IndentStep * level, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -825,40 +1077,100 @@ private fun ColorRow(slot: WhiteBearSlot, argb: Int, level: Int, onClick: () -> 
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, level: Int, onToggle: (Boolean) -> Unit) {
+private fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    level: Int,
+    icon: ImageVector? = null,
+    role: MenuRole = MenuRole.View,
+    onToggle: (Boolean) -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onToggle(!checked) }
-            .padding(start = IndentStep * level)
-            .heightIn(min = 38.dp),
+            .padding(start = IndentStep * level, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = role.color())
+            Spacer(Modifier.width(10.dp))
+        }
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Switch(checked = checked, onCheckedChange = onToggle)
     }
 }
 
+/** Horizontal inset of a pill's label; its explanation beneath is aligned to it. */
+private val PillTextInset = 18.dp
+
+/**
+ * A row that does something when tapped (black-yellow-theme skill, “every pressable row is a
+ * pill”, 白い熊 2026-11-07): an outlined pill as wide as its label, never filled — 3 dp frame and bold
+ * label for the main action of its section, 1.25 dp otherwise — with › when it opens
+ * something, and its explanation beneath in dim gold. Only the pill is the touch target.
+ */
 @Composable
-private fun ActionRow(label: String, level: Int, onClick: () -> Unit, icon: ImageVector? = null) {
-    Row(
-        modifier = Modifier
+private fun PillActionRow(
+    label: String,
+    level: Int,
+    opens: Boolean,
+    onClick: () -> Unit,
+    main: Boolean = false,
+    summary: String? = null,
+    icon: ImageVector? = null,
+    role: MenuRole = MenuRole.View,
+    below: @Composable () -> Unit = {}
+) {
+    // A destructive row lends its red to frame and label; any other row only colours its icon.
+    val ink = if (role == MenuRole.Delete) role.color() else MaterialTheme.colorScheme.primary
+    val iconInset = if (icon != null) 30.dp else 0.dp
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
+    Column(
+        Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(start = IndentStep * level)
-            .heightIn(min = 38.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(start = IndentStep * level, top = 3.dp, bottom = 3.dp)
     ) {
-        if (icon != null) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
+        // The pill hugs its label — never stretched across the line.
+        Row(
+            modifier = Modifier
+                .clip(shape)
+                .border(if (main) 3.dp else 1.25.dp, ink, shape)
+                .clickable(onClick = onClick)
+                .padding(start = PillTextInset, end = 16.dp, top = 9.dp, bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = role.color())
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                label,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (main) FontWeight.Bold else FontWeight.Normal,
+                color = ink
             )
-            Spacer(Modifier.width(8.dp))
+            if (opens) {
+                Text(
+                    "\u203A",
+                    fontSize = 22.sp,
+                    fontWeight = if (main) FontWeight.Bold else FontWeight.Normal,
+                    color = ink,
+                    modifier = Modifier.padding(start = 10.dp)
+                )
+            }
         }
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        if (!summary.isNullOrEmpty()) {
+            Text(
+                summary,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                color = whiteBearNoteColor(),
+                modifier = Modifier.padding(start = PillTextInset + iconInset, top = 3.dp)
+            )
+        }
+        below()
     }
 }
 
@@ -935,8 +1247,7 @@ private fun FontChoices(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onSelect(choice.preference) }
-                .padding(start = IndentStep * level)
-                .heightIn(min = 36.dp),
+                .padding(start = IndentStep * level, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.width(26.dp), contentAlignment = Alignment.CenterStart) {
@@ -963,27 +1274,15 @@ private fun FontChoices(
 private fun AddFontRow(level: Int, viewModel: MainViewModel) {
     val pickFontLauncher = rememberFilePickerLauncher(viewModel::importFonts)
     val fontMimeTypes = remember { supportedFontMimeTypes() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { pickFontLauncher.launch(fontMimeTypes) }
-            .padding(start = IndentStep * level)
-            .heightIn(min = 36.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            Icons.Default.Add,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            stringResource(R.string.fork_set_add_external_font),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-    }
+    PillActionRow(
+        label = stringResource(R.string.fork_set_add_external_font),
+        icon = WbMenuIcons.Add,
+        role = MenuRole.Mark,
+        level = level,
+        opens = true,
+        summary = stringResource(R.string.fork_set_add_external_font_summary),
+        onClick = { pickFontLauncher.launch(fontMimeTypes) }
+    )
 }
 
 /**
@@ -999,6 +1298,14 @@ private fun whiteBearSlotLabel(slot: WhiteBearSlot): String = stringResource(
         WhiteBearSlot.TEXT -> R.string.fork_set_slot_text
         WhiteBearSlot.ACCENT -> R.string.fork_set_slot_accent
         WhiteBearSlot.BORDER -> R.string.fork_set_slot_border
+        WhiteBearSlot.NOTE -> R.string.fork_set_slot_note
+        WhiteBearSlot.SWITCH_OFF -> R.string.fork_set_slot_switch_off
+        WhiteBearSlot.MENU_CONNECT -> R.string.fork_set_slot_menu_connect
+        WhiteBearSlot.MENU_MARK -> R.string.fork_set_slot_menu_mark
+        WhiteBearSlot.MENU_CONTACT -> R.string.fork_set_slot_menu_contact
+        WhiteBearSlot.MENU_SHARE -> R.string.fork_set_slot_menu_share
+        WhiteBearSlot.MENU_BLOCK -> R.string.fork_set_slot_menu_block
+        WhiteBearSlot.MENU_DELETE -> R.string.fork_set_slot_menu_delete
     }
 )
 

@@ -2,6 +2,71 @@
 
 Everything built on top of stock Episteme, per release.
 
+## 1.0.57+011 — 2026-11-20
+
+Base: Episteme Android v1.0.57 (oss). The black-yellow look applied to every menu, drawer and settings row, a folding UI page, and a more forgiving link tap, on top of `1.0.57+008`. Builds `+009` and `+010` were test builds and are both contained here.
+
+### Reader
+
+- **A tap near a link follows the link.** Small back-links at the left edge, above all in the top-left corner, often turned the page back instead of opening: the link had to be hit within 2 px. A side tap now looks for the nearest link within 20 dp of the finger and follows it before any page turn, in every render mode:
+  - **Web reader (scrolling and 縦書き)** — the page is asked for the link under the finger, and failing that for the nearest visible link within the tolerance.
+  - **Paginated and native vertical modes** — the text layouts are searched the same way for the nearest link annotation.
+
+### UI & theming
+
+- **Every menu row is a full-width outlined pill with its icon.** This covers the ⋮ overflow menus, long-press menus and submenus of the home screen, library, shelves, OPDS, audiobooks, fonts, the EPUB and PDF readers and their toolbars:
+  - a **›** at the right end of a row that opens a screen, dialog, picker or submenu;
+  - **destructive rows in red** — frame, icon and label;
+  - **toggle rows plain**, with the outlined switch at the right instead of a checkmark;
+  - header lines as plain text, and a clear darker-yellow divider between groups.
+- **Icons are coloured by what the row does**, while frame and label stay yellow: view and settings in the accent, connect and sync green, mark and annotate blue, people and accounts cyan, share and export orange, hide and block magenta, delete red.
+- **Navigation drawer rows** are outlined pills with role-coloured icons; the selected row has the thick frame and bold label.
+- **Floating action buttons and filled icon buttons are outlined**, never filled.
+- **Settings hub**: category and action rows are pills that hug their label, with a role-coloured icon, a › and the explanation beneath in dim gold; toggle rows are plain with a bold label and the outlined switch. This applies to the search results as well.
+- **Every error-coloured element follows the settable delete red.**
+- **Real glyphs** for the sun, sparkle, broom, devices, globe, line spacing, shield, tag, gauge, tab, widgets, open book and up-down arrows, which the shared module's small icon set lacked.
+
+### 白い熊 書籍閲覧 UI page
+
+- **A folding accordion.** Each section — Export / Import, General, Colors, Typography, Shape, Library, Gestures, Split view, Writing, Maintenance — folds under its heading, which shows › folded or ⌄ open. All start folded, and the state is remembered.
+- **A chip index under the App settings pill.** A tap on a chip unfolds its section and scrolls to it; a long-press lifts the chip to reorder the sections by dragging.
+- **Maintenance → Reset section order** restores the original order.
+- **Colors → Menu icons**: six new colour roles for the menu icon colours (connect, mark, contact, share, block, delete).
+- **Rows carry role-coloured icons**, and “Reset everything to defaults” is a red pill.
+- Section order and fold state are part of the UI preferences, so they travel with an export.
+
+### Packaging
+
+- The menu, drawer, button and settings-row components live in the shared module (`shared/ui/whitebear`) under Material's own names and are picked up by import, so menus added later get the look the same way.
+
+## 1.0.57+008 — 2026-11-15
+
+Base: Episteme Android v1.0.57 (oss). Reader link fixes and the black-yellow button and switch look, on top of `1.0.57+003`. Builds `+004` to `+007` were test builds and are all contained here.
+
+### Reader
+
+- **Backlinks and in-book links land on the exact spot.** Tapping a note's backlink used to open the chapter at its start, and later a page too early or too late. Two causes, both fixed:
+  - **The target was not found.** A long chapter is loaded in chunks, and the page only searched the chunks it already held. The chunk holding the target is now resolved from the chapter itself, so a link into the far end of a chapter works.
+  - **The jump was a single scroll on a fixed timer.** Chunks not yet loaded are placeholders with an estimated height, and fonts and styles settle after the page loads, so the text kept moving after the scroll. Every fragment jump — backlinks, in-book links and table-of-contents entries — now goes through one routine: it waits for the target element, puts its line at the top of the text area, and keeps it there until the layout has stopped moving (or the screen is touched). In 縦書き it works on the horizontal axis, where the old jump could not be right at all.
+- **The marker flashes after a link jump**, with an outline ring for a second and a half, so the small superscript is easy to find on its line. Table-of-contents jumps do not flash.
+- **A link tap no longer brings up the bars.** Android confirms a single tap about 300 ms after the touch; by then the link had already jumped, nothing link-like was under the finger any more, and the tap was taken for a centre tap. Taps arriving within 800 ms of an internal link jump are now ignored.
+- **The top bar's buttons can be tapped in the Sync and Hidden system-bar modes.** The bar used to slide under the status bar there, which made its ⋮ button unreachable. It now keeps the status-bar height clear.
+
+### UI & theming
+
+- **Every button is an outlined pill, everywhere in the app.** Never filled: the main action of a dialog or panel has a thick 3 dp frame and bold text, every other action — including what used to be bare-text buttons such as Cancel — a thin 1.25 dp frame. This covers upstream's screens as well as the fork's own.
+- **Every switch is an outlined pill with a solid dot** — right and accent-coloured when on, left and a darker yellow when off. Nothing is filled, and both states share one shape.
+- **白い熊 書籍閲覧 UI page reworked.**
+  - Rows that do something when tapped (Export / Import…, Reset, Add external font…, Grant All-files access…) are pills as wide as their label, with › when they open something and their explanation beneath.
+  - An **App settings** pill leads the page. Opened from Settings it goes back there; opened from the reader, library or home screen it opens Settings over the page, so Back returns.
+  - Rows with an explanation have a bold label, a dim-gold description and a thin dim-gold rule down their left edge; the automation token is shown as a monospace tag line.
+  - Rows are only as tall as their content.
+- **Two new colour roles** under Colors → Notes & switches: the dim gold of explanations (`#C8C800`) and the colour of a switch that is off (`#8C8C00`).
+
+### Packaging
+
+- The pill and switch components live in the shared module (`shared/ui/whitebear`) and are picked up by import, so screens added later get them the same way.
+
 ## 1.0.57+003 — 2026-10-16
 
 Base: Episteme Android v1.0.57 (oss). One fix on top of `1.0.57+002`.
