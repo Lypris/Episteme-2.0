@@ -139,8 +139,8 @@ class AppLanguageOptionsTest {
     }
 
     @Test
-    fun `pro manifest does not declare reserved Play installer check activity`() {
-        val reservedActivity = readProAndroidManifest()
+    fun `release offline manifest does not declare reserved Play installer check activity`() {
+        val reservedActivity = readReleaseOfflineAndroidManifest()
             .getElementsByTagName("activity")
             .asElements()
             .singleOrNull {
@@ -173,10 +173,10 @@ class AppLanguageOptionsTest {
         }
     }
 
-    private fun readProAndroidManifest(): org.w3c.dom.Document {
+    private fun readReleaseOfflineAndroidManifest(): org.w3c.dom.Document {
         val manifest = listOf(
-            File("src/pro/AndroidManifest.xml"),
-            File("app/src/pro/AndroidManifest.xml")
+            File("src/releaseOffline/AndroidManifest.xml"),
+            File("app/src/releaseOffline/AndroidManifest.xml")
         ).first { it.isFile }
         return DocumentBuilderFactory.newInstance()
             .apply { isNamespaceAware = true }

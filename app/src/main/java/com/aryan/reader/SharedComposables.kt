@@ -676,7 +676,7 @@ fun FileInfoDialog(
     }
     val hasOriginalMetadata = item.hasOriginalMetadata()
     val hasMetadataChanges = item.hasMetadataChanges()
-    // Episteme UI: PDFs carry editable metadata too (info dictionary), not just EPUBs.
+    // Episteme 2.0: PDFs carry editable metadata too (info dictionary), not just EPUBs.
     val canEditEmbeddedMetadata = (item.type == FileType.EPUB || item.type == FileType.PDF) &&
         !isOpdsStream && item.uriString != null
     val isPdf = item.type == FileType.PDF
@@ -823,8 +823,8 @@ fun FileInfoDialog(
         onRestore = { onRestoreMetadata() },
     )
 
-    // Episteme UI: guarded delete — Cancel (left, filled) is the preselected action; Delete
-    // (right) is the plain destructive one. The dialog carries the yellow frame.
+    // Episteme 2.0: guarded delete — Cancel (left, filled) is the preselected action; Delete
+    // (right) is the plain destructive one. The dialog follows the active theme.
     if (showDeleteConfirmation && onDeleteBook != null) {
         val wbFrame = remember { com.aryan.reader.whitebear.WhiteBearUiState.get(context) }
         AlertDialog(
@@ -1750,7 +1750,7 @@ fun FileTypeBadge(
     overlay: Boolean = false,
     compact: Boolean = false
 ) {
-    // Episteme UI: overlay pills follow the theme — black pill, yellow text and frame.
+    // Episteme 2.0: overlay pills follow the active color scheme.
     val containerColor = if (overlay) MaterialTheme.colorScheme.surface.copy(alpha = 0.85f) else MaterialTheme.colorScheme.secondaryContainer
     val contentColor = if (overlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer
 
@@ -1991,7 +1991,7 @@ fun RecentFileItem.cardAuthor(): String {
 }
 
 /**
- * Episteme UI: the author exactly as the library author filter keys it — trimmed, and null
+ * Episteme 2.0: the author exactly as the library author filter keys it — trimmed, and null
  * when the book has nothing worth filtering by. The filter row, the tap-the-author-name
  * shortcut and the visible-books predicate all go through this so they cannot drift apart.
  */
@@ -2178,7 +2178,21 @@ fun TagSelectionBottomSheet(
         if (searchQuery.isBlank()) allTags else allTags.filter { it.name.contains(searchQuery, ignoreCase = true) }
     }
 
-    val exactMatch = allTags.any { it.name.equals(searchQuery.trim(), ignoreCase = true) }
+    val exactMatch = remember(allTags, searchQuery) {
+        allTags.any { it.name.equals(searchQuery.trim(), ignoreCase = true) }
+    }
+
+    // Membership precomputed once per selection/library change: the per-row
+    // loop below used to run an O(selectedBooks * library) find for every
+    // visible row on every recomposition (scroll, keystroke).
+    val tagMembership = remember(selectedBookIds, booksWithTags) {
+        val byBookId = booksWithTags.associateBy { it.bookId }
+        selectedBookIds.mapNotNull { bookId ->
+            byBookId[bookId]?.let { book ->
+                bookId to book.tags.mapTo(mutableSetOf()) { it.id }
+            }
+        }.toMap()
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(max = 500.dp)) {
@@ -2200,10 +2214,10 @@ fun TagSelectionBottomSheet(
                 if (searchQuery.isNotBlank() && !exactMatch) {
                     item {
                         Row(
-                            modifier = Modifier.fillMaxWidth().clickable {
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).clickable {
                                 onCreateAndAssign(searchQuery)
                                 searchQuery = ""
-                            }.padding(vertical = 12.dp),
+                            },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary)
@@ -2214,11 +2228,7 @@ fun TagSelectionBottomSheet(
                 }
 
                 items(filteredTags, key = { it.id }) { tag ->
-                    var checkedCount = 0
-                    selectedBookIds.forEach { bookId ->
-                        val book = booksWithTags.find { it.bookId == bookId }
-                        if (book?.tags?.any { it.id == tag.id } == true) checkedCount++
-                    }
+                    val checkedCount = tagMembership.values.count { tag.id in it }
 
                     val state = when (checkedCount) {
                         0 -> ToggleableState.Off
@@ -2227,10 +2237,10 @@ fun TagSelectionBottomSheet(
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
                             val assign = state != ToggleableState.On
                             onToggleTag(tag.id, assign)
-                        }.padding(vertical = 4.dp),
+                        },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TriStateCheckbox(state = state, onClick = null)

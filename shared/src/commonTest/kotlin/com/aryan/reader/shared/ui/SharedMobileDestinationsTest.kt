@@ -28,8 +28,9 @@ class SharedMobileDestinationsTest {
     @Test
     fun mainPageOrderAndFallbackRemainStable() {
         assertEquals(SharedMobileMainDestination.HOME, SharedMobileMainDestination.fromPageIndex(0))
-        assertEquals(SharedMobileMainDestination.LIBRARY, SharedMobileMainDestination.fromPageIndex(1))
-        assertEquals(SharedMobileMainDestination.UNIFIED_LIBRARY, SharedMobileMainDestination.fromPageIndex(2))
+        assertEquals(SharedMobileMainDestination.SEARCH, SharedMobileMainDestination.fromPageIndex(1))
+        assertEquals(SharedMobileMainDestination.LIBRARY, SharedMobileMainDestination.fromPageIndex(2))
+        assertEquals(SharedMobileMainDestination.UNIFIED_LIBRARY, SharedMobileMainDestination.fromPageIndex(3))
         assertEquals(SharedMobileMainDestination.HOME, SharedMobileMainDestination.fromPageIndex(99))
     }
 }

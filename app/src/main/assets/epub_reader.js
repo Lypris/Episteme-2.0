@@ -1694,6 +1694,22 @@
     // the eye can follow where the text continues; it returns "moved-partial" so the app
     // skips its overlay animation. Returns "end"/"start" when already at the chapter
     // boundary so the app can flip to the neighbouring chapter.
+    // 白い熊 UI: the app's side-third tap-to-turn layer intercepts the touch before the
+    // WebView sees it, so it asks here first: if a link sits under the tap (given in
+    // WebView physical pixels), replay the tap as a click on it — the regular link /
+    // footnote handlers then run — and return "link" so the page is NOT turned.
+    window.whiteBearLinkTapAt = function (px, py) {
+        var dpr = window.devicePixelRatio || 1;
+        var x = px / dpr;
+        var y = py / dpr;
+        var el = document.elementFromPoint(x, y);
+        var anchor = el && el.closest ? el.closest('a[href]') : null;
+        if (!anchor) return "none";
+        el.dispatchEvent(new MouseEvent('click', {
+            bubbles: true, cancelable: true, view: window, clientX: x, clientY: y
+        }));
+        return "link";
+    };
     window.whiteBearTurnPage = function (direction, fraction, anim) {
         var frac = (typeof fraction === "number" && fraction > 0) ? fraction : 1.0;
         var slide = anim === "slide";
@@ -2006,11 +2022,10 @@
             }
         `;
 
-        // 白い熊 UI: in "original sizes" mode no width is forced at all — the book's own
-        // CSS (or the natural size, capped at the column) decides.
-        var wbForcedImageWidth = newImageSize === 0
+        // Episteme 2.0: limit enlarged images without forcing authored images to a new width.
+        var wbForcedImageMaxWidth = newImageSize === 0
             ? ""
-            : "width: min(100%, calc(100% * var(--reader-image-size))) !important;";
+            : "max-width: min(100%, calc(100% * var(--reader-image-size))) !important;";
         var imageCss = `
             :root {
                 --reader-image-size: ${newImageSize};
@@ -2021,7 +2036,7 @@
             body video,
             body canvas,
             body image {
-                ${wbForcedImageWidth}
+                ${wbForcedImageMaxWidth}
                 max-width: 100% !important;
                 height: auto !important;
                 display: block !important;

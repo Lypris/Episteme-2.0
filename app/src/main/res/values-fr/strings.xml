@@ -2314,7 +2314,7 @@
     <string name="stats_by_decade">Par décennie</string>
     <string name="stats_by_publisher">Par éditeur</string>
     <string name="stats_read">Lus</string>
-    <string name="stats_read_percent">% de la bibliothèque lue</string>
+    <string name="stats_read_percent">Pourcentage de la bibliothèque lue</string>
     <string name="stats_series">Séries</string>
     <string name="stats_top_series">Séries principales</string>
     <string name="stats_total_books">Albums</string>

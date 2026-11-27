@@ -36,11 +36,11 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class WishlistMigrationTest {
-    @Test fun upgradeFrom25PreservesLibraryAndWishlistSurvivesReopen() = runTest {
+    @Test fun upgradeFrom39PreservesLibraryAndCreatesWishlist() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val name = "wishlist-migration-${UUID.randomUUID()}"
         fun open() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_25_26, AppDatabase.MIGRATION_26_27).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_39_40).allowMainThreadQueries().build()
         val original = open()
         original.openHelper.writableDatabase.execSQL("""
             INSERT INTO recent_files (
@@ -52,12 +52,14 @@ class WishlistMigrationTest {
                 'epubcfi(/6/2!/4/2:12)', 42.5)
         """)
         original.close()
-        // The pre-wishlist schema is the current schema with only the new table absent.
+        // Version 39 predates the wishlist table and comic metadata columns added in version 40.
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
             it.execSQL("DROP TABLE wishlist")
-            it.execSQL("ALTER TABLE recent_files DROP COLUMN seriesNumber")
-            it.version = 25
-            it.execSQL("UPDATE room_master_table SET identity_hash = 'version-25-before-wishlist'")
+            listOf("seriesNumber", "publicationDate", "publisher", "writer", "penciller").forEach { column ->
+                it.execSQL("ALTER TABLE recent_files DROP COLUMN `$column`")
+            }
+            it.version = 39
+            it.execSQL("UPDATE room_master_table SET identity_hash = 'version-39-before-wishlist'")
         }
         val migrated = open()
         val book = requireNotNull(migrated.recentFileDao().getFileByBookId("owner-book"))

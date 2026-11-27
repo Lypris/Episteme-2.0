@@ -180,11 +180,27 @@ internal object CloudFolderAppStoragePrefs {
 
     private fun canonicalManagedFilePath(uriString: String): File? {
         val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
-        if (!uri.scheme.equals("file", ignoreCase = true) || !uri.authority.isNullOrBlank()) {
-            return null
+        if (!uri.scheme.equals("file", ignoreCase = true)) return null
+        val uriPath = uri.path?.takeIf { it.isNotBlank() }
+        val authority = uri.authority?.takeIf { it.isNotBlank() }
+        val path = when {
+            authority == null -> uriPath ?: return null
+            File.separatorChar == '\\' &&
+                authority.length >= 3 &&
+                authority[0].isLetter() &&
+                authority[1] == ':' &&
+                authority[2] in charArrayOf('\\', '/') -> authority + uriPath.orEmpty()
+            else -> return null
         }
-        val path = uri.path?.takeIf { it.isNotBlank() } ?: return null
-        return runCatching { File(path).canonicalFile }.getOrNull()
+        val nativePath = if (
+            File.separatorChar == '\\' &&
+            path.length >= 3 && path[0] == '/' && path[2] == ':'
+        ) {
+            path.drop(1)
+        } else {
+            path
+        }
+        return runCatching { File(nativePath).canonicalFile }.getOrNull()
     }
 
     private fun save(context: Context, accountId: String, entries: List<Entry>) {

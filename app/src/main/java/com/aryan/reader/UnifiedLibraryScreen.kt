@@ -104,7 +104,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -138,6 +137,7 @@ import com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerDestination
 import com.aryan.reader.shared.ui.mobileUnifiedLibraryDrawerModel
 import com.aryan.reader.shared.ui.SharedAnnotationExportFormatDialog
 import com.aryan.reader.shared.ui.sharedAnnotationExportFormatOptions
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
@@ -193,6 +193,14 @@ fun UnifiedLibraryScreen(
     var selectedShelfId by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf(UnifiedLibraryFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
+    // Filtering + sorting is O(n log n) on Main; debounce keystrokes so each
+    // character doesn't pay a full pass. The field itself stays instant —
+    // only the list lags up to 300ms behind fast typing.
+    var debouncedQuery by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(query) {
+        delay(300)
+        debouncedQuery = query
+    }
     var showLibraryControls by rememberSaveable { mutableStateOf(false) }
     // shiroikuma-custom: advanced collection filters (decade, publisher, writer, penciller).
     var decadeFilter by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -336,12 +344,22 @@ fun UnifiedLibraryScreen(
             )
         }
     }
-    val visibleBooks = remember(uiState.rawLibraryFiles, uiState.libraryFilters, filter, query, uiState.sortOrder, decadeFilter, publisherFilter, writerFilter, pencillerFilter) {
+    val visibleBooks = remember(
+        uiState.rawLibraryFiles,
+        uiState.libraryFilters,
+        filter,
+        debouncedQuery,
+        uiState.sortOrder,
+        decadeFilter,
+        publisherFilter,
+        writerFilter,
+        pencillerFilter
+    ) {
         sortFiles(
             filterUnifiedLibraryBooks(
                 applyLibraryFilters(uiState.rawLibraryFiles, uiState.libraryFilters),
                 filter,
-                query
+                debouncedQuery
             ).filter { item ->
                 (decadeFilter == null || publicationYearOf(item.publicationDate)?.toIntOrNull()?.let { it - it % 10 } == decadeFilter) &&
                     (publisherFilter == null || item.publisher?.trim()?.equals(publisherFilter, ignoreCase = true) == true) &&
@@ -364,9 +382,11 @@ fun UnifiedLibraryScreen(
         uiState.rawLibraryFiles.mapNotNull { it.penciller?.trim()?.takeIf { value -> value.isNotBlank() } }.distinct().sortedBy { it.lowercase() }
     }
     val section = UnifiedLibrarySection.fromPersisted(uiState.unifiedLibrarySection)
-    // Do not cache this: reader position writes replace the matching library item.
+    // Keyed on the list identity: recomputes when the library changes, including position writes.
     // Use the unfiltered collection so an active library filter never hides resume.
-    val continueReading = findContinueReadingBook(uiState.rawLibraryFiles)
+    val continueReading = remember(uiState.rawLibraryFiles) {
+        findContinueReadingBook(uiState.rawLibraryFiles)
+    }
     val advancedFilterCount = uiState.libraryFilters.selectedFilterCount() +
         listOf(decadeFilter, publisherFilter, writerFilter, pencillerFilter).count { it != null }
     val selectedItems = uiState.contextualActionItems
@@ -593,7 +613,7 @@ fun UnifiedLibraryScreen(
                     books = visibleBooks,
                     continueReading = continueReading,
                     filter = filter,
-                    query = query,
+                    query = debouncedQuery,
                     sortOrder = uiState.sortOrder,
                     advancedFilterCount = advancedFilterCount,
                     useListView = uiState.unifiedLibraryListView,
@@ -825,6 +845,7 @@ fun UnifiedLibraryScreen(
                 }
             },
             onDismiss = { audiobookPlayerItem = null },
+            getAuthToken = viewModel::getAuthToken,
         )
     }
     if (showAdvancedFilters) {
@@ -961,7 +982,7 @@ private fun UnifiedLibraryDrawer(
             val drawerModel = mobileUnifiedLibraryDrawerModel(
                 MobileUnifiedLibraryDrawerCapabilities(
                     catalogsAvailable = !BuildConfig.IS_OFFLINE,
-                    aiSettingsAvailable = BuildConfig.FLAVOR == "oss" && !BuildConfig.IS_OFFLINE,
+                    aiSettingsAvailable = !BuildConfig.IS_OFFLINE,
                 ),
             )
             drawerModel.destinations.forEach { destination ->
@@ -1452,9 +1473,12 @@ private fun UnifiedCreateShelfDialog(onConfirm: (String) -> Unit, onDismiss: () 
     )
 }
 
+// Hoisted: shape allocation + clip without the offscreen shadow pass the
+// scrolling continue card used to pay per recomposition.
+private val ContinueReadingCoverShape = RoundedCornerShape(18.dp)
+
 @Composable
-private fun UnifiedContinueReadingCard(item: RecentFileItem, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val progress = (item.progressPercentage ?: 0f).coerceIn(0f, 100f)
+private fun UnifiedContinueReadingCard(item: RecentFileItem, onClick: () -> Unit, modifier: Modifier = Modifier) {    val progress = (item.progressPercentage ?: 0f).coerceIn(0f, 100f)
     val appLayoutDirection = if (LocalConfiguration.current.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
         LayoutDirection.Rtl
     } else {
@@ -1476,7 +1500,7 @@ private fun UnifiedContinueReadingCard(item: RecentFileItem, onClick: () -> Unit
                         item = item,
                 modifier = coverModifier
                             .size(94.dp, 146.dp)
-                            .shadow(10.dp, RoundedCornerShape(18.dp), clip = true),
+                            .clip(ContinueReadingCoverShape),
                         contentDescription = item.displayName,
                 contentScale = ContentScale.Crop,
                     )

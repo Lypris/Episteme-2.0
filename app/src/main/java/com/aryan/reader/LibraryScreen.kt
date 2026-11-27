@@ -1174,16 +1174,16 @@ fun LibraryScreenContent(
         pageContent = { page ->
             when (page) {
                 0 -> Column(modifier = Modifier.fillMaxSize()) {
-                    // Episteme custom: cover/metadata regeneration progress banner.
+                    // Episteme 2.0: cover/metadata regeneration progress banner.
                     MetadataExtractionProgressBanner(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     PullToRefreshBox(
-                    // 白い熊: pulling down here forces the "find new books" rescan. The stock
-                    // gesture on Home only re-read metadata sidecars, which can never surface
-                    // a file that is not in the library yet.
-                    isRefreshing = isRefreshing,
-                    onRefresh = onRescanClick,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
+                        // 白い熊: pulling down here forces the "find new books" rescan. The stock
+                        // gesture on Home only re-read metadata sidecars, which can never surface
+                        // a file that is not in the library yet.
+                        isRefreshing = isRefreshing,
+                        onRefresh = onRescanClick,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                     // 白い熊 UI: the author/tag pull-downs narrow both layouts.
                     val wbVisibleFiles = remember(recentFiles, wbAuthorFilter, wbTagFilterId) {
                         recentFiles.filter { item ->

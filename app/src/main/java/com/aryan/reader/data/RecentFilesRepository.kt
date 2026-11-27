@@ -1001,7 +1001,7 @@ class RecentFilesRepository(
         }
     }
 
-    /** shiroikuma-custom: mark the given books as read (progress 100%). */
+    /** Episteme 2.0: mark the given books as read (progress 100%). */
     suspend fun markBooksAsRead(bookIds: List<String>) = withContext(Dispatchers.IO) {
         bookIds.chunked(900).forEach { chunk ->
             if (chunk.isNotEmpty()) {
@@ -1010,7 +1010,7 @@ class RecentFilesRepository(
         }
     }
 
-    /** shiroikuma-custom: mark the given books as unread (reset progress + position). */
+    /** Episteme 2.0: mark the given books as unread (reset progress + position). */
     suspend fun markBooksAsUnread(bookIds: List<String>) = withContext(Dispatchers.IO) {
         bookIds.chunked(900).forEach { chunk ->
             if (chunk.isNotEmpty()) {
@@ -1019,7 +1019,7 @@ class RecentFilesRepository(
         }
     }
 
-    /** shiroikuma-custom: clears every cached cover and the parsed-cover flag so the metadata
+    /** Episteme 2.0: clears every cached cover and the parsed-cover flag so the metadata
      *  worker regenerates all thumbnails from the source files on its next run. */
     suspend fun resetAllCoverMetadata() = withContext(Dispatchers.IO) {
         recentFileDao.resetAllCoverMetadata()

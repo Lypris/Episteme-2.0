@@ -269,7 +269,7 @@ class MetadataExtractionWorker(
                         else -> TextMetadata()
                     }
 
-                    // Episteme UI: surface the file's embedded subjects/genres as library tags.
+                    // Episteme 2.0: surface the file's embedded subjects/genres as library tags.
                     if (metadata.subjects.isNotEmpty()) {
                         recentFilesRepository.assignEmbeddedSubjectTags(item.bookId, metadata.subjects)
                     }
@@ -638,7 +638,7 @@ class MetadataExtractionWorker(
                 PdfiumEngineProvider.withPdfium {
                     PdfiumCoreProvider.core.newDocument(pfd).use { pdfDocument ->
                         val meta = pdfDocument.getDocumentMeta()
-                        // Episteme UI: PDF Keywords become library tags, Subject the summary.
+                        // Episteme 2.0: PDF Keywords become library tags, Subject the summary.
                         TextMetadata(
                             title = meta.title,
                             author = meta.author,

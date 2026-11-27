@@ -58,7 +58,7 @@ class WhiteBearPathAccessTest {
             WhiteBearPathAccess.fileForDocumentId("primary:〇/[06] 蔵書")?.path
         )
         assertEquals(
-            "/storage/1A2B-3C4D/books",
+            File("/storage/1A2B-3C4D/books").path,
             WhiteBearPathAccess.fileForDocumentId("1A2B-3C4D:books")?.path
         )
         assertEquals(externalRoot().path, WhiteBearPathAccess.fileForDocumentId("primary:")?.path)

@@ -225,7 +225,7 @@ object WhiteBearPathAccess {
                 runCatching {
                     DocumentsContract.buildDocumentUriUsingTree(
                         tree,
-                        childDocumentId(treeId, relative)
+                        childDocumentId(treeId, relative.replace(File.separatorChar, '/'))
                     )
                 }.getOrNull()
             }

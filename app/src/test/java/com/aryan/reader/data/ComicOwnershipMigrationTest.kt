@@ -37,11 +37,11 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class ComicOwnershipMigrationTest {
-    @Test fun migrationBackfillsOnlyComicTextAndPreservesOwnerData() = runTest {
+    @Test fun migrationAddsComicMetadataWithoutLosingLibraryOrWishlistData() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val name = "comic-migration-${UUID.randomUUID()}"
         fun open() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_26_27).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_39_40).allowMainThreadQueries().build()
         val original = open()
         for ((id, type) in listOf("comic" to "CBZ", "novel" to "EPUB")) {
             original.openHelper.writableDatabase.execSQL("""
@@ -58,22 +58,24 @@ class ComicOwnershipMigrationTest {
         original.wishlistDao().add(wish)
         original.close()
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
-            it.execSQL("ALTER TABLE recent_files DROP COLUMN seriesNumber")
-            it.version = 26
-            it.execSQL("UPDATE room_master_table SET identity_hash = 'version-26'")
+            listOf("seriesNumber", "publicationDate", "publisher", "writer", "penciller").forEach { column ->
+                it.execSQL("ALTER TABLE recent_files DROP COLUMN `$column`")
+            }
+            it.version = 39
+            it.execSQL("UPDATE room_master_table SET identity_hash = 'version-39'")
         }
         val db = open()
         try {
             val dao = db.recentFileDao()
             val comic = requireNotNull(dao.getFileByBookId("comic"))
-            assertFalse(comic.folderTextMetadataParsed)
+            assertTrue(comic.folderTextMetadataParsed)
             assertTrue(comic.folderCoverMetadataParsed)
             assertEquals("/cover.jpg", comic.coverImagePath)
             assertEquals(12, comic.lastPage)
             assertEquals(42.5f, comic.progressPercentage)
             assertEquals("Keep title", comic.title)
             assertTrue(dao.getFileByBookId("novel")!!.folderTextMetadataParsed)
-            assertEquals(listOf("comic"), dao.getFolderBooksNeedingTextMetadata(300).map { it.bookId })
+            assertEquals(0, dao.countFolderBooksNeedingTextMetadata())
             dao.updateExtractedMetadata("comic", null, null, null, "Embedded series", null,
                 seriesNumber = "32Pub", description = null, fileSize = 0, fileContentModifiedTimestamp = 0,
                 textMetadataParsed = true, coverMetadataParsed = true)
@@ -82,7 +84,6 @@ class ComicOwnershipMigrationTest {
             assertEquals("32Pub", saved.seriesNumber)
             assertEquals("32Pub", saved.toRecentFileItem().toRecentFileEntity().seriesNumber)
             assertEquals("32Pub", dao.getRecentFiles().first().first { it.bookId == "comic" }.toRecentFileItem().seriesNumber)
-            assertEquals(0, dao.countFolderBooksNeedingTextMetadata())
             assertEquals(wish, db.wishlistDao().observeAll().first().single())
             assertEquals(2, dao.count())
         } finally { db.close(); context.deleteDatabase(name) }

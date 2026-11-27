@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="docs/ICON.png" width="120" alt="ShiroiKuma Shoseki Etsuran icon" />
+<img src="docs/ICON.png" width="120" alt="Episteme 2.0 icon" />
 
-# ShiroiKuma Shoseki Etsuran — Episteme 2.0
+# Episteme 2.0
 
 **A comic-first e-book reader for French *bande dessinée* collections, built on Episteme.**
 
-A fork of [Episteme](https://github.com/Aryan-Raj3112/episteme) by way of ShiroiKuma Shoseki Etsuran, with **major additions**: BDthèque search and series tracking, a home page that lists the albums missing from your collections (online or offline), comic metadata from ComicInfo.xml, landscape fit-to-width, vertical-text rendering, parallel reading of up to three books, a cross-book annotation library, page-turn animations with a real paper curl, a themeable UI, and one-ZIP backup of the whole library and every setting.
+A fork of [Episteme](https://github.com/Aryan-Raj3112/episteme), with **major additions**: BDthèque search and series tracking, a home page that lists albums missing from your collections (online or offline), comic metadata from ComicInfo.xml, landscape fit-to-width, vertical-text rendering, parallel reading of up to three books, a cross-book annotation library, page-turn animations, a configurable UI, and one-ZIP backup of the library and settings.
 
 Installs **side-by-side** with Episteme (app id `shiroikuma.shosekietsuran`).
 
-**📥 Latest release: [`1.0.56+001`](https://github.com/ShiroiKuma0/shiroikuma-shosekietsuran/releases/latest)** — [all releases & APK downloads »](https://github.com/ShiroiKuma0/shiroikuma-shosekietsuran/releases)
+**📥 Latest release: [`1.0.57+003`](https://github.com/ShiroiKuma0/shiroikuma-shosekietsuran/releases/latest)** — [all releases & APK downloads »](https://github.com/ShiroiKuma0/shiroikuma-shosekietsuran/releases)
 
 </div>
 
@@ -32,7 +32,7 @@ Installs **side-by-side** with Episteme (app id `shiroikuma.shosekietsuran`).
 |---|:---:|:---:|:---:|
 | Formats, PDF tools, cloud sync, TTS, AI | ✅ | ✅ | ✅ |
 | Vertical text, parallel reading, annotation library, page curl | — | ✅ | ✅ |
-| Black×yellow themeable UI, one-ZIP backup, reading gestures | — | ✅ | ✅ |
+| Customizable UI, one-ZIP backup, reading gestures | — | ✅ | ✅ |
 | BDthèque search (title, author, series, ISBN, barcode) | — | — | ✅ |
 | Cover-grid results, one entry per album, your language first | — | — | ✅ |
 | "In your library" detection, intégrales included | — | — | ✅ |
@@ -62,31 +62,34 @@ Installs **side-by-side** with Episteme (app id `shiroikuma.shosekietsuran`).
 Vertical-writing EPUBs render as true tategaki: columns flow top-to-bottom, right-to-left, on an exact character grid with print typography — strict kinsoku line breaking, one-character paragraph indents, and a furigana-spacing toggle that either gives ruby-bearing lines their annotation gap (print style) or keeps a strictly uniform column pitch. A unified reading-mode menu offers Scroll, Vertical, native scroll, and both page-flip directions — one choice sets layout and writing direction, remembered per book.
 
 ## 📖📖 Parallel reading — up to three books at once, nine layouts
-Pick two or three books (the same novel in two languages, say), and flip between them with a one-finger swipe, each keeping its own position. Or share the screen: one book at a time, two or three side by side or stacked, and four mixed one-plus-two arrangements — with **draggable dividers**, remembered across sessions.
+Pick two or three books (the same novel in two languages, say), and flip between them with a one-finger swipe, each keeping its own position. Or share the screen: one book at a time, two or three side by side or stacked, and four mixed one-plus-two arrangements — with **draggable dividers**, remembered across sessions. Companion panes keep gesture parity and follow the same format settings live.
 
 ## 🗂️ Annotation library
 One screen gathers every text highlight and note from every book, live. Group by book, tag or color; search across highlighted text, notes, tags and titles as you type. Tap any annotation and the book opens at that exact spot.
 
 ## 📃 Page turns that behave like paper
-Five page-turn styles — instant, slide, fade, flip, and a **page curl** with fold shadows — with a speed slider and a live preview. Pages end on whole lines, so a line cut at the bottom leads the next page instead.
+Five page-turn styles — instant, slide, fade, flip, and a **page curl** with fold shadows — with a speed slider and a live preview. Pages end on whole lines, so a line cut at the bottom leads the next page instead. In side tap zones, links take precedence over page turns, including in scroll and parallel-reading modes.
 
 ## 🎨 Themeable UI
-Pure-black surfaces with yellow text, accents and borders by default — every color adjustable with RGBA pickers and live preview. Typography scale and weight, corner roundness and border thickness are sliders. All fork settings live on one page.
+The interface is themeable: colors are adjustable with RGBA pickers and live preview, while typography scale and weight, corner roundness and border thickness are sliders. All fork settings live on one page.
 
 ## 💾 Backup — the whole app in one ZIP
-One tap writes a timestamped ZIP holding every settings category and the library itself: reading positions, bookmarks, highlights, shelves, tags, annotation sidecars and custom fonts, each selectable. Import reads what the archive really holds and merges key by key. The same export can run unattended on request from a sister backup app, with an optional authorization token; every export is written to a `.part` file and only takes its real name once complete, and a long export can be cancelled cleanly.
+One tap writes a timestamped ZIP holding every settings category and the library itself: reading positions, bookmarks, highlights, shelves, tags, annotation sidecars and custom fonts, each selectable. Import reads what the archive really holds and merges key by key. The same export can run unattended on request from a sister backup app; exports are finalized only when complete and long runs can be cancelled. A separate authorized app-data backup path supports restoring the app's own data after a device wipe.
 
 ## 👆 Reading gestures
-Side-third taps turn pages in every render mode; a right-third vertical swipe changes font size and a left-third swipe changes brightness; page turns can click with one of five sounds. Every gesture has its own toggle.
+Side-third taps turn pages in every render mode; a right-third vertical swipe changes font size and a left-third swipe changes brightness; page turns can click with one of five sounds. Every gesture has its own toggle. Links in the side zones always win over page-turn taps.
+
+## 🗄️ Library tools
+The library offers a grid layout, adjustable cover and text sizes, author and tag filters, a fast scroller for large collections, and per-book actions for information, tags, sharing, parallel reading and deletion. Folder-synced files can be deleted with confirmation and the library updates immediately.
 
 ## 🔎 Rescan on demand
-A rescan button, pull-to-refresh, and **Scan this folder** on any folder card. Finding new books reads no per-book sidecars, so a 9000-book shelf answers in seconds, and new books appear while the scan is still running.
+A rescan button, pull-to-refresh, and **Scan this folder** on any folder card. Finding new books reads no per-book sidecars, so a 9000-book shelf answers in seconds, and new books appear while the scan is still running. Returning to the app triggers a rescan as well.
 
 ## 🔑 A library that does not hang on a permission
-Android grants folder access to an installation, not to your data, so a restore or reinstall hands back every book and no right to open it. With all-files access held, the whole folder pipeline runs over the path, and books keep the identities they were scanned under.
+Android grants folder access to an installation, not to your data, so a restore, reinstall or app freeze can leave the library visible but inaccessible. With all-files access held, the whole folder pipeline runs over the path, and books keep the identities they were scanned under; the app asks for folder access again only when no other route can reach the files.
 
 ## 🏷️ Metadata that round-trips into your files
-Embedded subjects (EPUB `dc:subject`, MOBI EXTH, FB2 genres, PDF Keywords) become library tags, and tag edits write back into the files. Author, title, summary and date are editable for EPUBs and PDFs.
+Embedded subjects (EPUB `dc:subject`, MOBI EXTH, FB2 genres, PDF Keywords) become library tags, and tag edits write back into the files. Author, title, summary and date are editable for EPUBs and PDFs. Publication date, publisher, language, rating and ISBN are read from supported files, and displayed metadata can be selected and copied.
 
 ## 🔠 Per-book format settings & external fonts
 Font, size, line height, margins and alignment are per book by default. Import any ttf/otf; the font picker groups families and detects variable weights.
@@ -94,7 +97,7 @@ Font, size, line height, margins and alignment are per book by default. Import a
 ---
 
 ## Built on Episteme
-A fork of [Episteme](https://github.com/Aryan-Raj3112/episteme) (app id `shiroikuma.shosekietsuran`, so it coexists with the official build), currently tracking upstream **v1.0.56**. The code namespace is kept intact for clean rebases. The code remains under AGPL-3.0.
+A fork of [Episteme](https://github.com/Aryan-Raj3112/episteme) (app id `shiroikuma.shosekietsuran`, so it coexists with the official build), currently tracking upstream **v1.0.57**. Episteme 2.0 stands on that foundation and keeps the original code namespace intact for clean rebases. The code remains under AGPL-3.0.
 
 ## Building
 ```bash

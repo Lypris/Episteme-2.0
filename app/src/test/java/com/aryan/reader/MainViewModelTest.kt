@@ -657,9 +657,9 @@ class MainViewModelTest {
 
         viewModel.setMainScreenPage(99)
 
-        val state = viewModel.uiState.first { it.mainScreenStartPage == 2 }
-        assertEquals(2, state.mainScreenStartPage)
-        verify { mockEditor.putInt(KEY_MAIN_SCREEN_START_PAGE, 2) }
+        val state = viewModel.uiState.first { it.mainScreenStartPage == 3 }
+        assertEquals(3, state.mainScreenStartPage)
+        verify { mockEditor.putInt(KEY_MAIN_SCREEN_START_PAGE, 3) }
     }
 
     @Test
@@ -674,9 +674,9 @@ class MainViewModelTest {
 
         viewModel.onRecentItemLongPress(homeBook)
         viewModel.uiState.first { it.contextualActionItems.map { item -> item.bookId }.toSet() == setOf("home") }
-        viewModel.setMainScreenPage(1)
+        viewModel.setMainScreenPage(3)
         val libraryState = viewModel.uiState.first {
-            it.mainScreenStartPage == 1 && it.contextualActionItems.isEmpty()
+            it.mainScreenStartPage == 3 && it.contextualActionItems.isEmpty()
         }
         assertTrue(libraryState.contextualActionItems.isEmpty())
 
@@ -1182,7 +1182,7 @@ class MainViewModelTest {
 
         viewModel.onShelfClick(manualShelf)
         val state = viewModel.uiState.first {
-            it.viewingShelfId == "manual" && it.mainScreenStartPage == 1 && it.libraryScreenStartPage == 1
+            it.viewingShelfId == "manual" && it.mainScreenStartPage == 2 && it.libraryScreenStartPage == 1
         }
 
         assertEquals("manual", state.viewingShelfId)
@@ -1198,7 +1198,7 @@ class MainViewModelTest {
 
         viewModel.navigateToShelf("manual")
         val shelfState = viewModel.uiState.first {
-            it.viewingShelfId == "manual" && it.mainScreenStartPage == 1 && it.libraryScreenStartPage == 1
+            it.viewingShelfId == "manual" && it.mainScreenStartPage == 2 && it.libraryScreenStartPage == 1
         }
         assertEquals("manual", shelfState.viewingShelfId)
 

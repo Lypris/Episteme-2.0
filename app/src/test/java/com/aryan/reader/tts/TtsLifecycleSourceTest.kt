@@ -17,7 +17,9 @@ class TtsLifecycleSourceTest {
 
     @Test
     fun `direct local engine initializes only when speech is requested`() {
-        val source = sourceFile("com/aryan/reader/tts/DirectLocalTtsPlayer.kt").readText()
+        val source = sourceFile("com/aryan/reader/tts/DirectLocalTtsPlayer.kt")
+            .readText()
+            .replace("\r\n", "\n")
 
         assertFalse(source.contains("init {\n        initialize()"))
         assertTrue(source.contains("if (!initialized) {\n            initialize()"))

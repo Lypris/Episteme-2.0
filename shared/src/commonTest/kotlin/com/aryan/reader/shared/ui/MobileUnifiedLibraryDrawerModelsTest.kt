@@ -20,6 +20,7 @@ class MobileUnifiedLibraryDrawerModelsTest {
                 MobileUnifiedLibraryDrawerDestination.SHELVES,
                 MobileUnifiedLibraryDrawerDestination.FOLDERS,
                 MobileUnifiedLibraryDrawerDestination.CATALOGS,
+                MobileUnifiedLibraryDrawerDestination.COLLECTION,
             ),
             model.destinations,
         )
@@ -30,6 +31,7 @@ class MobileUnifiedLibraryDrawerModelsTest {
                 MobileUnifiedLibraryDrawerLabel.SHELVES,
                 MobileUnifiedLibraryDrawerLabel.FOLDERS,
                 MobileUnifiedLibraryDrawerLabel.CATALOGS,
+                MobileUnifiedLibraryDrawerLabel.COLLECTION,
             ),
             model.destinations.map { it.label },
         )
@@ -58,6 +60,7 @@ class MobileUnifiedLibraryDrawerModelsTest {
                 MobileUnifiedLibraryDrawerDestination.AUDIOBOOKS,
                 MobileUnifiedLibraryDrawerDestination.SHELVES,
                 MobileUnifiedLibraryDrawerDestination.FOLDERS,
+                MobileUnifiedLibraryDrawerDestination.COLLECTION,
             ),
             noOptionalFeatures.destinations,
         )
@@ -76,7 +79,7 @@ class MobileUnifiedLibraryDrawerModelsTest {
                 aiSettingsAvailable = false,
             ),
         )
-        assertEquals(5, catalogsOnly.destinations.size)
+        assertEquals(6, catalogsOnly.destinations.size)
         assertEquals(3, catalogsOnly.appearance.size)
     }
 }

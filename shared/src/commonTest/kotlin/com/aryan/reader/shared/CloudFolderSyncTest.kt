@@ -411,15 +411,16 @@ class CloudFolderSyncTest {
 
     @Test
     fun `sidecar conflicts never create a generic keep both copy`() {
-        val original = file("EpistemeSyncData/.book_abc.json", hash = "a".repeat(64), size = 10L, revision = 1L)
-        val base = manifest(revision = 1L, nodes = listOf(directory("EpistemeSyncData"), original))
+        val sidecarDirectory = LOCAL_FOLDER_SYNC_DATA_DIR
+        val original = file("$sidecarDirectory/.book_abc.json", hash = "a".repeat(64), size = 10L, revision = 1L)
+        val base = manifest(revision = 1L, nodes = listOf(directory(sidecarDirectory), original))
         val local = base.copy(
             revision = 2L,
-            nodes = listOf(directory("EpistemeSyncData"), original.copy(contentHash = "b".repeat(64), sizeBytes = 11L, revision = 2L)),
+            nodes = listOf(directory(sidecarDirectory), original.copy(contentHash = "b".repeat(64), sizeBytes = 11L, revision = 2L)),
         )
         val remote = base.copy(
             revision = 3L,
-            nodes = listOf(directory("EpistemeSyncData"), original.copy(contentHash = "c".repeat(64), sizeBytes = 12L, revision = 3L)),
+            nodes = listOf(directory(sidecarDirectory), original.copy(contentHash = "c".repeat(64), sizeBytes = 12L, revision = 3L)),
         )
 
         val plan = planCloudFolderSync(base, local, remote)
@@ -875,7 +876,7 @@ class CloudFolderSyncTest {
     @Test
     fun `stabilized metadata leaves sidecars and directories untouched`() {
         val committedSidecar = file(
-            path = "EpistemeSyncData/.book_abc123def456.json",
+            path = "$LOCAL_FOLDER_SYNC_DATA_DIR/.book_abc123def456.json",
             hash = "sha256:${"a".repeat(64)}",
             size = 10L,
         ).copy(
@@ -886,7 +887,7 @@ class CloudFolderSyncTest {
             mimeType = null,
             fileModifiedAt = 999L,
         )
-        val committedDirectory = directory(path = "EpistemeSyncData")
+        val committedDirectory = directory(path = LOCAL_FOLDER_SYNC_DATA_DIR)
         val scannedDirectory = committedDirectory.copy(fileModifiedAt = 999L)
 
         assertEquals(

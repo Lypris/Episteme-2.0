@@ -35,7 +35,7 @@ import com.aryan.reader.whitebear.WhiteBearGestureState
 import com.aryan.reader.whitebear.WhiteBearPageTurnAnimation
 
 /**
- * Episteme UI: the second book of a parallel set, rendered in its own vertical-scroll pane
+ * Episteme 2.0: the second book of a parallel set, rendered in its own vertical-scroll pane
  * for the same-screen split modes, with the SAME gestures as the primary reader:
  * side-third taps turn pages, centre tap toggles the toolbars, right-third vertical swipe
  * changes this pane's font size, left-third changes brightness, one-finger horizontal
@@ -135,7 +135,10 @@ fun WhiteBearCompanionPane(
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if (!change.pressed) {
                     val quickTap = (change.uptimeMillis - down.uptimeMillis) < 350L
-                    if (!verticalDrag && !bailed && quickTap) {
+                    // A link under the finger always wins over page turn / chrome toggle.
+                    val onLink = com.aryan.reader.paginatedreader.ReaderLinkPressTracker
+                        .isLinkPress(down.id)
+                    if (!onLink && !verticalDrag && !bailed && quickTap) {
                         if (zone != 0 && gestures.enabled && gestures.tapToTurnPages) {
                             change.consume()
                             turnPage(if (zone < 0) -1 else 1)

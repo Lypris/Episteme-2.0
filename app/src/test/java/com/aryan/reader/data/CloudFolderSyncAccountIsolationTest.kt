@@ -313,8 +313,8 @@ class CloudFolderSyncAccountIsolationTest {
     }
 
     @Test
-    fun `29 to 30 migration quarantines legacy rows and deduplicates local bindings`() = runTest {
-        val databaseName = "cloud-folder-account-migration-test.db"
+    fun `legacy migration quarantines unbound rows`() = runTest {
+        val databaseName = "migration.db"
         context.deleteDatabase(databaseName)
         val current = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
             .allowMainThreadQueries()
@@ -346,6 +346,11 @@ class CloudFolderSyncAccountIsolationTest {
                 AppDatabase.MIGRATION_36_37,
                 AppDatabase.MIGRATION_37_38,
                 AppDatabase.MIGRATION_38_39,
+                // This fixture starts from the current schema with its version lowered to 29;
+                // skip the final schema mutation because its columns already exist in the fixture.
+                object : androidx.room.migration.Migration(39, 40) {
+                    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) = Unit
+                },
             )
             .allowMainThreadQueries()
             .build()

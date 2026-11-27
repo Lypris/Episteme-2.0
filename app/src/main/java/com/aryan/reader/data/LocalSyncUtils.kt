@@ -435,7 +435,7 @@ object LocalSyncUtils {
     }
 
     /**
-     * Episteme: [shouldStop] is polled between sidecar reads. This phase opens one file per book,
+     * Episteme 2.0: [shouldStop] is polled between sidecar reads. This phase opens one file per book,
      * so on a large library it runs for minutes — without a stop check a cancelled worker keeps
      * grinding through it, and anything waiting on the folder-sync lock waits with it.
      */

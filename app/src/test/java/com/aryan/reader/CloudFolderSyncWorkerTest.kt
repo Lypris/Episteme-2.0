@@ -364,12 +364,19 @@ class CloudFolderSyncWorkerTest {
             // "file:/..." while Uri.fromFile emits "file:///..."; a mismatch
             // silently drops every URI-keyed Room write (position on close).
             val folderUri = entry.toSyncedFolder(context.filesDir).uriString
+            val parsedFolderUri = Uri.parse(folderUri)
+            assertEquals(
+                "uri=$folderUri authority=${parsedFolderUri.authority} path=${parsedFolderUri.path}",
+                rootId,
+                CloudFolderAppStoragePrefs.rootIdForUri(context, accountId, folderUri),
+            )
             assertEquals(Uri.fromFile(root).toString(), folderUri)
 
             // A scanned file URI from that folder must round-trip through the
             // managed-file resolver used by the reader's open path.
             val scannedPath = Uri.fromFile(file).toString()
             assertEquals(
+                "uri=$scannedPath",
                 file.canonicalFile,
                 CloudFolderAppStoragePrefs.resolveManagedFile(
                     context = context,
@@ -480,17 +487,18 @@ class CloudFolderSyncWorkerTest {
             ),
         )
 
+        val syncDataDirectory = com.aryan.reader.shared.LOCAL_FOLDER_SYNC_DATA_DIR
         val epubMetadata = com.aryan.reader.shared.cloudFolderPathKey(
-            "EpistemeSyncData/${com.aryan.reader.shared.localFolderSyncMetadataFileName("epub-book")}",
+            "$syncDataDirectory/${com.aryan.reader.shared.localFolderSyncMetadataFileName("epub-book")}",
         )
         val pdfMetadata = com.aryan.reader.shared.cloudFolderPathKey(
-            "EpistemeSyncData/${com.aryan.reader.shared.localFolderSyncMetadataFileName("pdf-book")}",
+            "$syncDataDirectory/${com.aryan.reader.shared.localFolderSyncMetadataFileName("pdf-book")}",
         )
         val pdfAnnotations = com.aryan.reader.shared.cloudFolderPathKey(
-            "EpistemeSyncData/${com.aryan.reader.shared.localFolderSyncAnnotationFileName("pdf-book")}",
+            "$syncDataDirectory/${com.aryan.reader.shared.localFolderSyncAnnotationFileName("pdf-book")}",
         )
         val epubAnnotations = com.aryan.reader.shared.cloudFolderPathKey(
-            "EpistemeSyncData/${com.aryan.reader.shared.localFolderSyncAnnotationFileName("epub-book")}",
+            "$syncDataDirectory/${com.aryan.reader.shared.localFolderSyncAnnotationFileName("epub-book")}",
         )
         assertTrue(epubMetadata in targetPaths)
         assertTrue(pdfMetadata in targetPaths)

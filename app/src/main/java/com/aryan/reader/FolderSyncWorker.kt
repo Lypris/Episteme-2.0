@@ -65,6 +65,17 @@ class FolderSyncWorker(
     private val pendingAnnotationExports =
         com.aryan.reader.data.AppDatabase.getDatabase(appContext).pendingFolderAnnotationExportDao()
 
+    /**
+     * Run-scoped set of linked folder URIs, built once in [doWork] from the
+     * already-decoded folder list. The in-loop still-linked guards (per
+     * directory / per 100 files / per book) used to re-read SharedPreferences
+     * + re-parse the folder JSON (+ a second prefs file on miss) on every
+     * check; now they are O(1) set lookups. Freshness trade: an unlink that
+     * lands mid-run is honored at the next per-folder gate (which stays a
+     * fresh read before any DB write) or the next run at the latest.
+     */
+    @Volatile
+    private var linkedUriSnapshot: Set<String>? = null
     // Entries walked across every folder this run, reported back in the worker's output data.
     private var filesSeenTotal = 0
 
@@ -80,6 +91,7 @@ class FolderSyncWorker(
         const val KEY_TARGET_FOLDER_URI = "key_target_folder_uri"
         private const val KEY_CLOUD_ACCOUNT_ID = "key_cloud_account_id"
         private const val CLOUD_INDEX_WORK_PREFIX = "FolderSyncWorker_CloudIndex"
+        private const val WORK_RETRY_BACKOFF_SECONDS = 30L
 
         // Fork: "find new files only" mode — walks the folder tree and inserts the books the
         // library does not have yet, skipping every per-book sidecar read. On a 9000-book
@@ -109,7 +121,7 @@ class FolderSyncWorker(
         private const val DISCOVER_FLUSH_SIZE = 200
         private const val PROGRESS_REPORT_INTERVAL = 100
 
-        // Episteme: the full reconciliation reads every per-book sidecar and takes minutes on a
+        // Episteme 2.0: the full reconciliation reads every per-book sidecar and takes minutes on a
         // large library. Chaining it behind every discovery pass meant the next rescan blocked
         // on syncMutex until it finished — 25 s of spinner before the walk could even start.
         // It now runs at most this often; a manual "Scan All" still forces one at any time.
@@ -141,6 +153,13 @@ class FolderSyncWorker(
                         .putString(KEY_TARGET_FOLDER_URI, targetUri)
                         .putString(KEY_CLOUD_ACCOUNT_ID, normalizedAccount)
                         .build()
+                )
+                // Retry timing only: no constraints, because local SAF
+                // indexing is explicitly offline-capable.
+                .setBackoffCriteria(
+                    BackoffPolicy.EXPONENTIAL,
+                    WORK_RETRY_BACKOFF_SECONDS,
+                    TimeUnit.SECONDS
                 )
                 .build()
             SafeWorkManager.enqueueUniqueWork(
@@ -223,6 +242,11 @@ class FolderSyncWorker(
                 .map { it.toSyncedFolder(appContext.filesDir) }
         }.orEmpty()
         val folders = configuredFolders + appManagedFolders
+        // Snapshot for the in-loop guards below (app-managed entries resolve
+        // localSyncEnabled=true, so one enabled-filter covers both kinds).
+        linkedUriSnapshot = folders
+            .filter { it.localSyncEnabled }
+            .mapTo(mutableSetOf()) { it.uriString }
 
         if (folders.isEmpty()) {
             cloudFolderLogD(
@@ -354,7 +378,7 @@ class FolderSyncWorker(
         }
 
         return withContext(Dispatchers.IO) {
-            // Episteme: a discovery pass deliberately runs OUTSIDE syncMutex. It only inserts books
+            // Episteme 2.0: a discovery pass deliberately runs OUTSIDE syncMutex. It only inserts books
             // the folder does not have yet, and a concurrent reconciliation computes its removals
             // from a snapshot taken before those rows existed, so it cannot delete them. Taking
             // the lock only made the rescan button wait out whatever slow pass held it.
@@ -1502,7 +1526,10 @@ class FolderSyncWorker(
     }
 
     private fun isFolderStillLinked(folder: SyncedFolder): Boolean {
-        if (!folder.isAppManaged) return isFolderStillLinked(folder.uriString)
+        // Per-folder gates (before scans / before DB writes) stay exact:
+        // unlinking cancels the run via isStopped, and this fresh read is the
+        // backstop, so it must never serve a stale snapshot.
+        if (!folder.isAppManaged) return isFolderStillLinked(folder.uriString, useSnapshot = false)
         val accountId = AuthRepository(appContext).getSignedInUser()?.uid?.trim()
             ?.takeIf { it.isNotBlank() }
             ?: return false
@@ -1514,7 +1541,13 @@ class FolderSyncWorker(
         return isFolderStillLinked(folderUriString)
     }
 
-    private fun isFolderStillLinked(folderUriString: String): Boolean {
+    private fun isFolderStillLinked(folderUriString: String, useSnapshot: Boolean = true): Boolean {
+        // Fast path for the in-loop guards (per directory / per 100 files /
+        // per book): O(1) against the run snapshot instead of a prefs read +
+        // JSON parse (+ a second prefs file on miss) per check.
+        if (useSnapshot) {
+            linkedUriSnapshot?.let { return folderUriString in it }
+        }
         val prefs = appContext.getSharedPreferences("reader_user_prefs", Context.MODE_PRIVATE)
         if (SyncedFolderPrefs.isLocalSyncEnabled(
             jsonString = prefs.getString(SyncedFolderPrefs.KEY_SYNCED_FOLDERS_JSON, null),

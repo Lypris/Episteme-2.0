@@ -11,7 +11,9 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import android.content.Context
+import android.content.ContextWrapper
 import android.database.Cursor
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import timber.log.Timber
@@ -229,13 +231,45 @@ abstract class CloudFolderPrivateDatabase : RoomDatabase() {
         fun getDatabase(context: Context): CloudFolderPrivateDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
+                    CloudFolderPrivateDatabaseContext(context.applicationContext),
                     CloudFolderPrivateDatabase::class.java,
-                    File(context.applicationContext.noBackupFilesDir, DATABASE_FILE_NAME).absolutePath,
+                    DATABASE_FILE_NAME,
                 ).build().also { INSTANCE = it }
             }
         }
     }
+}
+
+private class CloudFolderPrivateDatabaseContext(context: Context) : ContextWrapper(context) {
+    override fun getApplicationContext(): Context = this
+
+    override fun getDatabasePath(name: String): File = File(noBackupFilesDir, name)
+
+    @Suppress("DEPRECATION")
+    override fun openOrCreateDatabase(
+        name: String,
+        mode: Int,
+        factory: SQLiteDatabase.CursorFactory?,
+    ): SQLiteDatabase {
+        val file = getDatabasePath(name)
+        file.parentFile?.mkdirs()
+        return SQLiteDatabase.openOrCreateDatabase(file, factory)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun openOrCreateDatabase(
+        name: String,
+        mode: Int,
+        factory: SQLiteDatabase.CursorFactory?,
+        errorHandler: DatabaseErrorHandler?,
+    ): SQLiteDatabase {
+        val file = getDatabasePath(name)
+        file.parentFile?.mkdirs()
+        return SQLiteDatabase.openOrCreateDatabase(file.absolutePath, factory, errorHandler)
+    }
+
+    override fun deleteDatabase(name: String): Boolean =
+        SQLiteDatabase.deleteDatabase(getDatabasePath(name))
 }
 
 internal fun CloudFolderMigrationRecoveryEntity.toModel(): CloudFolderMigrationRecovery =

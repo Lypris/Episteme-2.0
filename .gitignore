@@ -63,3 +63,7 @@ _bmad-output
 .github
 .codex
 graphify-out/
+.freebuff/
+
+# shiroikuma fork
+.claude/settings.local.json
