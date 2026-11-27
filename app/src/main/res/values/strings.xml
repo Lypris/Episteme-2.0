@@ -2996,4 +2996,6 @@
     <string name="fork_set_exim_cannot_read_that_file">Cannot read that file: %1$s</string>
     <string name="fork_set_exim_importing">Importing…</string>
     <string name="fork_set_exim_restart_hint">Restart the app so every imported setting takes effect.</string>
+    <string name="reader_next_album">Next title</string>
+    <string name="dashboard_resume">Resume</string>
 </resources>

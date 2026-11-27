@@ -2319,4 +2319,6 @@
     <string name="stats_top_series">Séries principales</string>
     <string name="stats_total_books">Albums</string>
     <string name="stats_volumes_read">%1$d/%2$d lus</string>
+    <string name="reader_next_album">Titre suivant</string>
+    <string name="dashboard_resume">Reprendre</string>
 </resources>

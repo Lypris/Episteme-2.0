@@ -8408,7 +8408,15 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun onRecentFileClicked(item: RecentFileItem) {
+    fun onRecentFileClicked(item: RecentFileItem) = openLibraryBook(item, startPage = null)
+
+    /** shiroikuma-custom: the comic reader's "next title"; a finished album restarts at its first page. */
+    fun openNextAlbum(item: RecentFileItem) {
+        showBanner("▶ ${item.cardTitle(false)}")
+        openLibraryBook(item, startPage = if ((item.progressPercentage ?: 0f) >= 100f) 0 else null)
+    }
+
+    private fun openLibraryBook(item: RecentFileItem, startPage: Int?) {
         ReaderPerfLog.d("FileOpen click bookId=${item.bookId} name=${item.displayName}")
         if (item.type in PDF_VIEWER_FILE_TYPES) {
             Timber.tag(PDF_RENAME_TRACE_TAG).i(
@@ -8470,7 +8478,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
 
                     Timber.d("Recent file clicked (opening): ${item.displayName}")
                     if (item.isAvailable) {
-                        openBook(location.uri, item.bookId, item.type, item.displayName)
+                        openBook(location.uri, item.bookId, item.type, item.displayName,
+                            initialPageOverride = startPage, isInitialPageExplicit = startPage != null)
                     } else {
                         downloadBook(item, openWhenComplete = true)
                     }
@@ -8481,7 +8490,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             Timber.d("Recent file clicked (opening): ${item.displayName}")
             if (item.isAvailable) {
                 item.getOpenableUri(appContext)?.let { uri ->
-                    openBook(uri, item.bookId, item.type, item.displayName)
+                    openBook(uri, item.bookId, item.type, item.displayName,
+                        initialPageOverride = startPage, isInitialPageExplicit = startPage != null)
                 } ?: run {
                     _internalState.update { it.copy(errorMessage = appContext.getString(R.string.error_file_location_not_found)) }
                     return

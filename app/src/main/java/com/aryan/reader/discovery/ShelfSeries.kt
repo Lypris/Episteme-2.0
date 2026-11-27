@@ -63,7 +63,7 @@ internal fun shelfSeries(shelf: Shelf): List<ShelfSeries> {
         }
 }
 
-private fun seriesOf(book: RecentFileItem): String? = book.seriesName?.takeIf(String::isNotBlank)
+internal fun seriesOf(book: RecentFileItem): String? = book.seriesName?.takeIf(String::isNotBlank)
     ?: ComicOwnershipIndex.filename(book)?.series
 
 /**

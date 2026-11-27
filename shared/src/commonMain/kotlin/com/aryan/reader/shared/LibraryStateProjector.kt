@@ -367,7 +367,7 @@ fun applyLibraryFilters(books: List<BookItem>, filters: LibraryFilters): List<Bo
     return books.filter { book ->
         val matchType = filters.fileTypes.isEmpty() || book.type in filters.fileTypes
         val matchFolder = book.matchesSourceFolders(filters.sourceFolders)
-        val progress = book.progressPercentage ?: 0f
+        val progress = readingStatusProgress(book.type, book.progressPercentage)
         val matchStatus = when (filters.readStatus) {
             ReadStatusFilter.ALL -> true
             ReadStatusFilter.UNREAD -> progress == 0f
@@ -394,8 +394,8 @@ fun sortBooks(books: List<BookItem>, sortOrder: SortOrder): List<BookItem> {
             ) { it.seriesName?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 .thenBy { it.seriesIndex ?: Double.MAX_VALUE }
         )
-        SortOrder.PERCENT_ASC -> books.sortedBy { it.progressPercentage ?: 0f }
-        SortOrder.PERCENT_DESC -> books.sortedByDescending { it.progressPercentage ?: 0f }
+        SortOrder.PERCENT_ASC -> books.sortedBy { readingStatusProgress(it.type, it.progressPercentage) }
+        SortOrder.PERCENT_DESC -> books.sortedByDescending { readingStatusProgress(it.type, it.progressPercentage) }
         SortOrder.SIZE_ASC -> books.sortedBy { it.fileSize }
         SortOrder.SIZE_DESC -> books.sortedByDescending { it.fileSize }
     }
