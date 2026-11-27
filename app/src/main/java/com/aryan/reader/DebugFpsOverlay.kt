@@ -60,7 +60,8 @@ object DebugFpsPrefs {
     fun isEnabled(context: Context): Boolean {
         if (!BuildConfig.DEBUG) return false
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_FPS_OVERLAY, true)
+            // Off by default: this fork ships debug builds, and its switch is on the unused old home screen.
+            .getBoolean(KEY_FPS_OVERLAY, false)
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {

@@ -101,16 +101,6 @@ android {
             abiFilters += "arm64-v8a"
         }
 
-        // shiroikuma fork: keep upstream's literals above untouched (rebase-friendly);
-        // derive our real version from them: "<upstream>+NNN" / <upstream> * 10000 + N.
-        versionName = "$versionName+$forkBuildNumberPadded"
-        versionCode = versionCode!! * 10000 + forkBuildNumber
-
-        // shiroikuma fork: single-ABI build (matches the shiroikuma-shosekietsuran_*_arm64-v8a.apk name).
-        ndk {
-            abiFilters += "arm64-v8a"
-        }
-
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
             cmake {
