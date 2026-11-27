@@ -109,6 +109,19 @@ class SeriesGapsTest {
     }
 
     // Label lists are the site's /ajax/series answers (2026-10-19) for the library's names.
+    @Test fun aCheckSavedUnderTheOldKeyOfAMidNameArticleIsStillUsed() {
+        val name = "Triangle Secret (Le) - Rectificando"
+        val checks = mutableMapOf("triangle secret le rectificando" to "old answer")
+        val usable = { value: String -> value != "failed" }
+        assertEquals("old answer", storedCheck(checks, seriesKey(name), name, usable))
+        // A failed new check keeps the old answer; a new answer replaces it.
+        checks[seriesKey(name)] = "failed"
+        assertEquals("old answer", storedCheck(checks, seriesKey(name), name, usable))
+        checks[seriesKey(name)] = "new answer"
+        assertEquals("new answer", storedCheck(checks, seriesKey(name), name, usable))
+        assertNull(storedCheck(emptyMap<String, String>(), seriesKey(name), name, usable))
+    }
+
     @Test fun aSeriesIsChosenOnlyWhenOneLabelNamesIt() {
         val blacksad = listOf("Blacksad", "Blacksad (en allemand)", "Blacksad (en anglais, Dark Horse)")
         assertEquals("Blacksad", matchSeries("Blacksad", blacksad))

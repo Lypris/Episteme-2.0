@@ -51,7 +51,7 @@ internal fun dashboardCaption(book: RecentFileItem): DashboardCaption {
         val tome = when {
             isOmnibus(book, series) -> listOfNotNull("INT", number).joinToString(" ")
             number != null -> "T$number"
-            else -> fromName?.tome
+            else -> fromName?.tome?.let { if (it.all(Char::isDigit)) "T$it" else it }
         }
         // An unparsed title is the file name again: leave it out.
         val album = fromName?.title ?: book.title?.takeIf {

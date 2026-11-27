@@ -67,6 +67,14 @@ internal fun seriesGaps(albums: List<ComicAlbum>, ownedTomes: Set<String>, today
 }
 
 /**
+ * The check kept for the series [name] under [key] ([seriesKey]), else the one saved under its
+ * plain [normalizedSeries] before an article inside the name ("Tueur (Le) - Affaires d'État")
+ * moved in the key: it stays usable while the site cannot be asked again.
+ */
+internal fun <T : Any> storedCheck(checks: Map<String, T>, key: String, name: String, answered: (T) -> Boolean): T? =
+    checks[key]?.takeIf(answered) ?: checks[normalizedSeries(name)]?.takeIf(answered) ?: checks[key]
+
+/**
  * Whether a library series name and a bedetheque.com series label are the same series, also
  * when one moved its article or prefix to the end: "Les Nombrils" / "Nombrils (Les)",
  * "Affaires D'État - Extrême Droite" / "Affaires d'État - Extrême droite".

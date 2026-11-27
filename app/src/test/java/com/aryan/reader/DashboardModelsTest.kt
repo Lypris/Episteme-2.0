@@ -59,11 +59,12 @@ class DashboardModelsTest {
             dashboardCaption(book(file, series = "Largo Winch", index = 1.0, title = file.removeSuffix(".cbz"))),
         )
         assertEquals(DashboardCaption("Alpha", "T3"), dashboardCaption(book("x.cbz", series = "Alpha", index = 3.0)))
+        assertEquals(DashboardCaption("Trilogie", "T2"), dashboardCaption(book("Trilogie - Tome 2.cbz")))
         // Without a series or a title, the file name is shown without its extension.
-        assertEquals(DashboardCaption("Trilogie - Tome 2", ""), dashboardCaption(book("Trilogie - Tome 2.cbz")))
+        assertEquals(DashboardCaption("Album seul", ""), dashboardCaption(book("Album seul.cbz")))
         assertEquals(
-            DashboardCaption("Trilogie - Tome 2", ""),
-            dashboardCaption(book("Trilogie - Tome 2.cbz", title = "Trilogie - Tome 2.cbz")),
+            DashboardCaption("Album seul", ""),
+            dashboardCaption(book("Album seul.cbz", title = "Album seul.cbz")),
         )
         assertEquals(
             DashboardCaption("Fondation", "Asimov"),

@@ -191,14 +191,15 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
         // The check starts once connected (at once, or when the network comes back). Collecting
         // `online` here also keeps its network callback alive while the collection is shown.
         val connected = online.onEach { if (it) checkSeries(series) }
-        return combine(catalogs.map { it[key] }.distinctUntilChanged(), ownership, connected, restored) { catalog, index, isOnline, ready ->
+        val stored = catalogs.map { checks -> storedCheck(checks, key, series) { it is Catalog.Loaded } }
+        return combine(stored.distinctUntilChanged(), ownership, connected, restored) { catalog, index, isOnline, ready ->
             when (catalog) {
                 // Until the stored checks are read, "never checked" may not be true yet.
                 null -> if (!ready || isOnline) SeriesCompletion.Pending else SeriesCompletion.Offline
                 Catalog.Loading -> SeriesCompletion.Pending
                 Catalog.Failed -> SeriesCompletion.Failed
                 is Catalog.Loaded -> catalog.albums
-                    ?.let { seriesGaps(it, index.ownedSeries[key].orEmpty(), YearMonth.now(), omnibus = key in index.omnibusSeries) }
+                    ?.let { seriesGaps(it, index.ownedTomes(key, it), YearMonth.now(), omnibus = key in index.omnibusSeries) }
                     ?.let { SeriesCompletion.Known(it, catalog.checkedAt, offline = !isOnline) } ?: SeriesCompletion.Unknown
             }
         }.distinctUntilChanged()
@@ -253,10 +254,10 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
         var checked = 0
         var oldest = Long.MAX_VALUE
         val bySeries = index.comicSeriesNames.mapNotNull { (key, name) ->
-            val catalog = map[key] as? Catalog.Loaded ?: return@mapNotNull null
+            val catalog = storedCheck(map, key, name) { it is Catalog.Loaded } as? Catalog.Loaded ?: return@mapNotNull null
             checked++
             oldest = minOf(oldest, catalog.checkedAt)
-            val gaps = catalog.albums?.let { seriesGaps(it, index.ownedSeries[key].orEmpty(), today, key in index.omnibusSeries) }
+            val gaps = catalog.albums?.let { seriesGaps(it, index.ownedTomes(key, it), today, key in index.omnibusSeries) }
             gaps?.gaps?.takeIf { it.isNotEmpty() }?.map { LibraryGap(name, it) }
         }
         // Two library spellings can resolve to one site series: list its volumes once.

@@ -131,6 +131,97 @@ class ComicOwnershipIndexTest {
         assertEquals(mapOf("affaires d etat" to "Affaires d'État"), index.comicSeriesNames)
     }
 
+    @Test fun volumeWordFileNamesWithoutATitleAreOwned() {
+        // The tablet's second Berlin trilogy volume: no ComicInfo, listed as missing and "new".
+        val second = book(null, null, "La Trilogie Berlinoise - Tome 2.cbz")
+        val first = book("La trilogie berlinoise", "1", "La trilogie berlinoise - T01 - L'été de cristal.cbz")
+        val index = ComicOwnershipIndex.build(listOf(first, second))
+        assertTrue(index.isOwned(album("Trilogie berlinoise (La)", "2", "La pâle figure")))
+        assertEquals(setOf("1", "2"), index.ownedSeries["la trilogie berlinoise"])
+        for (name in listOf("Alpha - T3.cbz", "Alpha Tome 3.cbz", "Alpha - Tome 3 - Titre.cbz",
+            "Alpha - T03 (Mythic) (Dargaud).cbz")) {
+            assertTrue(name, ComicOwnershipIndex.build(listOf(book(null, null, name))).isOwned(album("Alpha", "3")))
+        }
+        // A bare number is still not a volume.
+        assertFalse(ComicOwnershipIndex.build(listOf(book(null, null, "Fahrenheit 451.cbz"))).isOwned(album("Fahrenheit", "451")))
+    }
+
+    @Test fun numberedOmnibusNamesWithATomePrefixAreIntCodes() {
+        val index = ComicOwnershipIndex.build(listOf(
+            book(null, null, "Alix Senator - INT T01 - Le cycle des rapaces (N&B) (Casterman).cbz"),
+            book(null, null, "Dan Cooper - INT T02 (Weinberg) (Le Lombard).cbz"),
+        ))
+        assertTrue(index.isOwned(album("Alix Senator", "INT1", "Le cycle des rapaces")))
+        assertTrue(index.isOwned(album("Dan Cooper", "INT2", "Intégrale 2")))
+        assertFalse(index.isOwned(album("Dan Cooper", "2", "Tome 2")))
+    }
+
+    @Test fun anUnnumberedAlbumIsOwnedByItsSeriesAndTitle() {
+        val index = ComicOwnershipIndex.build(listOf(
+            book(null, null, "La Sagesse des Mythes - Antigone (Auteur inconnu) (Ferry) (Glénat).cbz"),
+            book(null, null, "James Bond - Casino Royale (Delcourt).cbz"),
+        ))
+        assertTrue(index.isOwned(album("Sagesse des Mythes (La)", "7", "Antigone")))
+        assertTrue(index.isOwned(album("James Bond", "", "Casino Royale")))
+        assertFalse(index.isOwned(album("James Bond", "2", "Vargr")))
+        assertFalse(index.isOwned(album("Autre série", "1", "Antigone")))
+        assertEquals(setOf("7"), index.ownedTomes("la sagesse des mythes",
+            listOf(album("Sagesse des Mythes (La)", "7", "Antigone"), album("Sagesse des Mythes (La)", "8", "Apollon"))))
+    }
+
+    @Test fun aNumberedBookIsNotMatchedByItsTitleAlone() {
+        val index = ComicOwnershipIndex.build(listOf(book(null, null, "Alpha - T01 - Retour.cbz")))
+        assertFalse(index.isOwned(album("Alpha", "9", "Retour")))
+    }
+
+    @Test fun aMovedArticleIsTheSameSeriesInMetadataAndFileNames() {
+        // The tablet's "Grandes batailles navales (Les)" metadata beside "Les Grandes …" file names.
+        val navale = book("Grandes batailles navales (Les)", null, "Les Grandes Batailles Navales - T23 - Tchesmé.cbz")
+        assertTrue(ComicOwnershipIndex.build(listOf(navale)).isOwned(album("Les grandes batailles navales", "23")))
+        // The article can sit before a sub-series: one series, not two.
+        val index = ComicOwnershipIndex.build(listOf(
+            book("Le tueur - Affaires d'état", "1", id = "a"),
+            book("Tueur (Le) - Affaires D'État", "5", id = "b"),
+        ))
+        assertEquals(setOf("1", "5"), index.ownedSeries[seriesKey("Le Tueur - Affaires d'État")])
+        assertEquals(1, index.comicSeriesNames.size)
+    }
+
+    @Test fun theSameVolumeUnderAnotherSpellingOfTheSeriesIsOwned() {
+        val index = ComicOwnershipIndex.build(listOf(
+            book("Michel Vaillant - Saison 2", null,
+                "Michel Vaillant - Saison 2 - T13 - Rédemption, la légende des 500 miles (Dupuis).cbz")
+                .copy(seriesIndex = 13.0),
+        ))
+        assertTrue(index.isOwned(album("Michel Vaillant - Nouvelle saison", "13", "Rédemption")))
+        // Another number, another title or another series stays missing.
+        assertFalse(index.isOwned(album("Michel Vaillant - Nouvelle saison", "14", "Rédemption")))
+        assertFalse(index.isOwned(album("Michel Vaillant - Nouvelle saison", "13", "Remparts")))
+        assertFalse(index.isOwned(album("Michel Strogoff", "13", "Rédemption")))
+    }
+
+    @Test fun aFileNumberStillCountsForItsOwnSeriesWhenTheMetadataNamesAnother() {
+        val index = ComicOwnershipIndex.build(listOf(
+            book("Michel Vaillant", null, "Michel Vaillant - Saison 2 - T01 - Au nom du fils (Dupuis).cbz"),
+        ))
+        assertTrue(index.isOwned(album("Michel Vaillant - Nouvelle saison", "1", "Au nom du fils")))
+        // It is not tome 1 of the original series.
+        assertFalse(index.isOwned(album("Michel Vaillant", "1", "Le grand défi")))
+    }
+
+    @Test fun aTitleListedOnceIsOwnedWhateverItsNumberInTheLibrary() {
+        val series = "Lefranc (Les voyages de/Les reportages de)"
+        val index = ComicOwnershipIndex.build(listOf(
+            book(series, null, "Les reportages de Lefranc - T09 - Versailles (Casterman).cbz").copy(seriesIndex = 9.0),
+        ))
+        val key = seriesKey(series)
+        val once = listOf(album(series, "9", "La Rome antique"), album(series, "11", "Versailles"))
+        assertEquals(setOf("9", "11"), index.ownedTomes(key, once))
+        // A title the list gives twice says nothing about which one it is.
+        val twice = listOf(album(series, "11", "Versailles"), album(series, "12", "Versailles"))
+        assertEquals(setOf("9"), index.ownedTomes(key, twice))
+    }
+
     @Test fun integralLegacySeriesIndexSupportedButFractionsAreNot() {
         assertTrue(ComicOwnershipIndex.build(listOf(book(number = null).copy(seriesIndex = 1.0))).isOwned(album()))
         assertFalse(ComicOwnershipIndex.build(listOf(book(number = null).copy(seriesIndex = 1.5))).isOwned(album()))
