@@ -2811,6 +2811,8 @@
     <string name="label_comic_genre">Genre</string>
     <string name="label_comic_page_count">Pages</string>
     <string name="label_comic_penciller">Penciller</string>
+    <string name="label_comic_resolution">Resolution</string>
+    <string name="comic_resolution_measuring">Measuring…</string>
     <string name="label_comic_writer">Writer</string>
     <string name="mark_as_read">Mark as read</string>
     <string name="mark_as_unread">Mark as unread</string>

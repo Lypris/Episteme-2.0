@@ -896,6 +896,9 @@ fun RecentFileCard(
                         }
                     }
         },
+        topEndBadge = { compact ->
+            com.aryan.reader.whitebear.ComicResolutionBadge(item = item, overlay = true, compact = compact)
+        },
     )
 }
 

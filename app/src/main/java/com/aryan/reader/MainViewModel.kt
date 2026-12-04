@@ -199,6 +199,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -1858,6 +1859,16 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             FolderAnnotationExportWorker.scheduleAllPending(appContext)
         }
         backfillEmbeddedSubjectTags()
+        // shiroikuma-custom: measure the scan resolution of the comic archives in the
+        // background (cover badges and details dialog); only new or changed files are read.
+        launchPostLibraryReady(delayMillis = 5000) {
+            libraryFlow
+                .map { (files, _, _) -> files.filter(com.aryan.reader.whitebear.ComicResolutions::isComic) }
+                .distinctUntilChangedBy { comics ->
+                    comics.map { listOf(it.bookId, it.uriString, it.fileSize, it.fileContentModifiedTimestamp, it.isAvailable) }
+                }
+                .collectLatest { comics -> com.aryan.reader.whitebear.ComicResolutions.scan(appContext, comics) }
+        }
         // Resume text-only backfills even when the foreground folder discovery throttles
         // its full sync. Room migration has already marked only comic text as pending.
         viewModelScope.launch(Dispatchers.IO) {
@@ -9751,6 +9762,9 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             val uri = item.uriString?.toUri()
                 ?: return@withContext com.aryan.reader.whitebear.WhiteBearExtraMetadata()
             if (item.type in setOf(FileType.CBZ, FileType.CBR, FileType.CB7, FileType.CBT)) {
+                // shiroikuma-custom: the dialog's resolution row reads the store, filled here
+                // when the background scan has not reached this book yet.
+                viewModelScope.launch { com.aryan.reader.whitebear.ComicResolutions.ensureMeasured(appContext, item) }
                 val comic = ComicInfoExtractor.extract(uri, appContext)
                     ?: return@withContext com.aryan.reader.whitebear.WhiteBearExtraMetadata()
                 return@withContext com.aryan.reader.whitebear.WhiteBearExtraMetadata(

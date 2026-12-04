@@ -708,8 +708,22 @@ fun FileInfoDialog(
         embeddedEditLabel = "Edit metadata",
         // 白い熊: publication date / publisher / language / rating / ISBN read live from
         // the file, shown under Series.
-        extraInfoRows = extraMetadata?.let { extra ->
+        extraInfoRows = (extraMetadata ?: com.aryan.reader.whitebear.WhiteBearExtraMetadata().takeIf {
+            com.aryan.reader.whitebear.ComicResolutions.isComic(item)
+        })?.let { extra ->
             {
+                // shiroikuma-custom: scan resolution of comic archives.
+                if (com.aryan.reader.whitebear.ComicResolutions.isComic(item)) {
+                    val resolution = com.aryan.reader.whitebear.rememberComicResolution(item.bookId)
+                    SharedInfoRowDetailed(
+                        stringResource(R.string.label_comic_resolution),
+                        when {
+                            resolution?.isKnown == true -> "${resolution.dimensionsLabel} · ${resolution.tier?.label}"
+                            resolution == null && item.isAvailable -> stringResource(R.string.comic_resolution_measuring)
+                            else -> "—"
+                        }
+                    )
+                }
                 extra.publicationDate?.takeIf { it.isNotBlank() }?.let {
                     SharedInfoRowDetailed(stringResource(R.string.label_publication_date), it)
                 }

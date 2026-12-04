@@ -2198,6 +2198,14 @@ private fun WhiteBearLibraryGridItem(
                         .padding(4.dp)
                 )
             }
+            com.aryan.reader.whitebear.ComicResolutionBadge(
+                item = item,
+                overlay = true,
+                compact = true,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+            )
             if (menuActions != null) {
                 WhiteBearBookCoverMenu(
                     item = item,
@@ -2340,6 +2348,7 @@ internal fun LibraryListItem(
         },
         metadata = {
             FileTypeBadge(type = item.type, overlay = false)
+            com.aryan.reader.whitebear.ComicResolutionBadge(item = item)
             if (item.tags.isNotEmpty()) {
                 BookTagChipsRow(
                     tags = item.tags,

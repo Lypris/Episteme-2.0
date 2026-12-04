@@ -490,7 +490,10 @@ fun SharedBookInfoDialog(
                         // shiroikuma fork: the whole read-only body is selectable, so every
                         // value — title, author, series, publisher, file name, tags — can be
                         // long-pressed and copied, not just the two rows with copy buttons.
+                        // SelectionContainer stacks its children like a Box: the cards need
+                        // their own Column, or they are all drawn over one another.
                         SelectionContainer {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         SharedBookMetadataInfoContent(
                             extraInfoRows = extraInfoRows,
                             book = book,
@@ -519,6 +522,7 @@ fun SharedBookInfoDialog(
                             },
                             clipboardErrorMessage = clipboardErrorMessage,
                         )
+                        }
                         }
                     }
                 }

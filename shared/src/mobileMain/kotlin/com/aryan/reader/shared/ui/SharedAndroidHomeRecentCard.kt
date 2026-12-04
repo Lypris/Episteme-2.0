@@ -62,6 +62,8 @@ fun SharedAndroidHomeRecentCard(
     statusBadges: @Composable (Modifier) -> Unit,
     fileTypeBadge: @Composable (compact: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /** shiroikuma-custom: optional pill in the cover's top-end corner (comic scan resolution). */
+    topEndBadge: (@Composable (compact: Boolean) -> Unit)? = null,
 ) {
     ElevatedCard(
         modifier = modifier
@@ -92,6 +94,9 @@ fun SharedAndroidHomeRecentCard(
                     )
                 }
                 if (showStatusBadges) statusBadges(Modifier.align(Alignment.TopStart).padding(10.dp))
+                if (topEndBadge != null) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(badgePadding)) { topEndBadge(compact) }
+                }
                 if (!isAvailable) {
                     Box(
                         Modifier.matchParentSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f)),
