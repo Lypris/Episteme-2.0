@@ -40,12 +40,15 @@
 ## [ ] Scrap de données via API et autres sources
 - Scrap des données via API et autres sources : **Bright Data**, **BDFuge**, **BDVore**, …
 
-## [ ] Support du format JPEG XL dans les archives BD (CBZ / CBR / CB7)
+## [x] Support du format JPEG XL dans les archives BD (CBZ / CBR / CB7)
 - Aujourd'hui, les pages `.jxl` sont ignorées : une archive ne contenant que du JPEG XL s'ouvre comme un livre vide.
 - Le filtre d'extensions est codé en dur dans `ArchiveDocumentWrapper` (`app/.../pdf/UniversalDocument.kt`, lignes 633 et 671), et `BitmapRegionDecoder` / `BitmapFactory` ne savent pas décoder le JXL (minSdk 26).
 - Piste : décodeur JNI `awxkee/jxl-coder` (libjxl) enregistré dans Coil, puis ajout de `jxl` aux filtres, au mapping MIME et au générateur de miniatures.
 - Tests : fixture `.jxl` pré-encodée ; CBZ 100 % JXL, CBZ mixte JPEG + JXL (ordre des pages), CBR et CB7 avec une page JXL, fichier `.jxl` corrompu (seule la page échoue).
 - Estimation : 1 à 1,5 jour (Android uniquement). Vérifier le poids ajouté à l'APK arm64 (environ 1 à 2 Mo).
+  - Fait : `jxl-coder` 2.6.1 ; une page est reconnue à sa signature (`whitebear/JxlImages.kt`), décodée entière (libjxl n'a pas de décodage par région) et gardée tant qu'elle est ouverte ; les miniatures la décodent en petit. Pas besoin de Coil : couvertures, badges de résolution et flux OPDS passent par le même chemin.
+  - Les `libbrotli*.so` exclues par l'amont sont réintégrées (libjxl en dépend). Poids : environ 5,5 Mo de `.so` arm64 non compressées (brotli compris).
+  - Vérifié sur la tablette : CBZ 100 % JXL, CBZ mixte (ordre conservé), CBT, CBR, page corrompue (page blanche, le reste s'affiche). CB7 non testé (aucun outil 7z ici ; même chemin libarchive que CBR / CBT).
 
 ## [x] Bouton « Titre suivant » dans le lecteur BD
 - Dans la vue de lecture d'une BD, ajouter un bouton pour passer directement à l'album suivant de la collection en cours (ex. : Tome 1 → Tome 2).

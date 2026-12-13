@@ -630,7 +630,7 @@ class ArchiveDocumentWrapper(private val file: File) : ReaderDocument {
             val entries = zf.entries()
             while (entries.hasMoreElements()) {
                 val entry = entries.nextElement()
-                if (!entry.isDirectory && entry.name.matches(Regex(".*\\.(jpg|jpeg|png|webp|bmp)$", RegexOption.IGNORE_CASE))) {
+                if (!entry.isDirectory && entry.name.matches(Regex(".*\\.(jpg|jpeg|png|webp|bmp|jxl)$", RegexOption.IGNORE_CASE))) {
                     imageEntries.add(entry.name)
                 }
             }
@@ -668,7 +668,7 @@ class ArchiveDocumentWrapper(private val file: File) : ReaderDocument {
                     if (entry == 0L) break
 
                     val path = ArchiveEntry.pathnameUtf8(entry)
-                    if (path != null && path.matches(Regex(".*\\.(jpg|jpeg|png|webp|bmp)$", RegexOption.IGNORE_CASE))) {
+                    if (path != null && path.matches(Regex(".*\\.(jpg|jpeg|png|webp|bmp|jxl)$", RegexOption.IGNORE_CASE))) {
                         val extractedFile = File(extractedDir, UUID.randomUUID().toString() + ".img")
                         tempEntries.add(Pair(path, extractedFile))
 
@@ -723,7 +723,7 @@ class ArchiveDocumentWrapper(private val file: File) : ReaderDocument {
             }
         }
 
-        if (imageBytes != null && imageBytes!!.isNotEmpty()) ArchivePageWrapper(imageBytes!!) else null
+        if (imageBytes != null && imageBytes!!.isNotEmpty()) com.aryan.reader.whitebear.comicPageFor(imageBytes!!) else null
     }
 
     override suspend fun getTableOfContents() = emptyList<Bookmark>()
@@ -886,7 +886,7 @@ class OpdsStreamDocumentWrapper(
         val cachedFile = File(cacheDir, "page_$pageIndex.jpg")
         if (cachedFile.exists() && cachedFile.length() > 0) {
             try {
-                return@withContext ArchivePageWrapper(cachedFile.readBytes())
+                return@withContext com.aryan.reader.whitebear.comicPageFor(cachedFile.readBytes())
             } catch (e: Exception) {
                 Timber.e(e, "Failed to read cached stream page")
             }
@@ -921,7 +921,7 @@ class OpdsStreamDocumentWrapper(
                 val bytes = response.body?.bytes()
                 if (bytes != null && bytes.isNotEmpty()) {
                     cachedFile.writeBytes(bytes)
-                    return@withContext ArchivePageWrapper(bytes)
+                    return@withContext com.aryan.reader.whitebear.comicPageFor(bytes)
                 }
             } else {
                 Timber.e("Stream page failed with HTTP ${response.code}")

@@ -6,3 +6,6 @@
 # crashes on startup (seen with AGP 9.0.0 on build 1.0.51+30). Shrinking and
 # obfuscation stay on; only the optimizer is disabled.
 -dontoptimize
+
+# JPEG XL (awxkee/jxl-coder): the native decoder looks its exception and enum classes up by name.
+-keep class com.awxkee.jxlcoder.** { *; }

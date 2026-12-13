@@ -139,6 +139,9 @@ android {
             excludes += "composeResources/**"
         }
     }
+    // shiroikuma fork: libjxl (JPEG XL comic pages, see jxl-coder below) links against brotli,
+    // which upstream drops; without it the JXL decoder can't load.
+    packaging.jniLibs.excludes.removeAll { it.contains("libbrotli") }
 
     signingConfigs {
         create("release") {
@@ -353,6 +356,11 @@ dependencies {
     implementation("io.legere:pdfiumandroid:2.0.0")
     // 白い熊 UI: PDF metadata WRITING (document info dictionary); pdfium is read-only.
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    // shiroikuma fork: JPEG XL comic pages (libjxl). Material Components (Views) is a template
+    // leftover of the library, unused by its decoder.
+    implementation("io.github.awxkee:jxl-coder:2.6.1") {
+        exclude(group = "com.google.android.material", module = "material")
+    }
     implementation("org.zwobble.mammoth:mammoth:1.4.2")
 
     implementation("com.materialkolor:material-kolor:5.0.0-alpha07")

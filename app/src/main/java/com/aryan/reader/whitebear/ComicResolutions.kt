@@ -78,7 +78,7 @@ object ComicResolutions {
     private const val TAG = "ComicResolution"
     private const val SAMPLE_PAGES = 7
     private val COMIC_TYPES = setOf(FileType.CBZ, FileType.CBR, FileType.CB7, FileType.CBT)
-    private val IMAGE_NAME = Regex(""".*\.(jpe?g|png|webp|bmp|gif|avif|heic|heif)$""", RegexOption.IGNORE_CASE)
+    private val IMAGE_NAME = Regex(""".*\.(jpe?g|png|webp|bmp|gif|avif|heic|heif|jxl)$""", RegexOption.IGNORE_CASE)
     private val json = Json { ignoreUnknownKeys = true }
 
     private val _state = MutableStateFlow<Map<String, ComicResolution>>(emptyMap())
@@ -266,10 +266,21 @@ object ComicResolutions {
         return sizes
     }
 
-    /** Reads only the image header. */
+    /** Reads only the image header (the whole page for JPEG XL, which BitmapFactory can't read). */
     private fun decodeBounds(input: InputStream): Pair<Int, Int>? {
+        val buffered = input.buffered(64 * 1024)
+        buffered.mark(JxlImages.SIGNATURE_LENGTH)
+        val head = ByteArray(JxlImages.SIGNATURE_LENGTH)
+        var read = 0
+        while (read < head.size) {
+            val n = buffered.read(head, read, head.size - read)
+            if (n < 0) break
+            read += n
+        }
+        buffered.reset()
+        if (JxlImages.isJxl(head, read)) return JxlImages.size(buffered.readBytes())
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeStream(input.buffered(64 * 1024), null, options)
+        BitmapFactory.decodeStream(buffered, null, options)
         return if (options.outWidth > 0 && options.outHeight > 0) options.outWidth to options.outHeight else null
     }
 }
