@@ -84,6 +84,13 @@ object ComicResolutions {
     private val _state = MutableStateFlow<Map<String, ComicResolution>>(emptyMap())
     val state: StateFlow<Map<String, ComicResolution>> = _state
 
+    init {
+        // The library's "Resolution" sort orders read the measured long side from here.
+        com.aryan.reader.shared.BookResolutionSort.longSideOf = { bookId ->
+            _state.value[bookId]?.takeIf { it.isKnown }?.let { maxOf(it.width, it.height) }
+        }
+    }
+
     private val loadLock = Mutex()
     private val measureLock = Mutex()
     @Volatile private var loaded = false
@@ -91,6 +98,9 @@ object ComicResolutions {
     fun isComic(item: RecentFileItem): Boolean = item.type in COMIC_TYPES
 
     private fun storeFile(context: Context) = File(context.filesDir, "whitebear/comic-resolutions.json")
+
+    /** Loads the stored results at startup, so badges and sorting have them at once. */
+    suspend fun preload(context: Context) = ensureLoaded(context)
 
     private suspend fun ensureLoaded(context: Context) {
         if (loaded) return

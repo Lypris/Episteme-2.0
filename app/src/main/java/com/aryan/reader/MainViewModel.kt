@@ -197,6 +197,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
@@ -865,9 +869,20 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         ::Pair
     )
 
+    // shiroikuma-custom: while a resolution sort is on, re-sort as new scan resolutions are
+    // measured (at most every 2 s during a library scan); otherwise this never fires.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
+    private val resolutionSortTick = _internalState
+        .map { com.aryan.reader.shared.BookResolutionSort.isResolutionOrder(it.sortOrder) }
+        .distinctUntilChanged()
+        .flatMapLatest { active ->
+            if (active) com.aryan.reader.whitebear.ComicResolutions.state.sample(2_000L) else emptyFlow()
+        }
+        .onStart { emit(emptyMap()) }
+
     open val uiState: StateFlow<ReaderScreenState> = combine(
-        _internalState, libraryFlow, tagFlow
-    ) { internalState, (recentFilesFromDb, dbShelves, shelfRefs), (dbTags, tagRefs) ->
+        _internalState, libraryFlow, tagFlow, resolutionSortTick
+    ) { internalState, (recentFilesFromDb, dbShelves, shelfRefs), (dbTags, tagRefs), _ ->
         withContext(Dispatchers.Default) {
             libraryStateProjector.project(
                 LibraryProjectionInput(
@@ -1860,7 +1875,11 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
         backfillEmbeddedSubjectTags()
         // shiroikuma-custom: measure the scan resolution of the comic archives in the
-        // background (cover badges and details dialog); only new or changed files are read.
+        // background (cover badges, details dialog, resolution sort); only new or changed
+        // files are read. The stored results load straight away.
+        viewModelScope.launch(Dispatchers.IO) {
+            com.aryan.reader.whitebear.ComicResolutions.preload(appContext)
+        }
         launchPostLibraryReady(delayMillis = 5000) {
             libraryFlow
                 .map { (files, _, _) -> files.filter(com.aryan.reader.whitebear.ComicResolutions::isComic) }

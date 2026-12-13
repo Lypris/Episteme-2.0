@@ -1189,6 +1189,8 @@ internal fun SortOrder.label(): String {
         SortOrder.PERCENT_DESC -> readerString("sort_percent_desc", "Progress high")
         SortOrder.SIZE_ASC -> readerString("sort_size_smallest", "Size small")
         SortOrder.SIZE_DESC -> readerString("sort_size_biggest", "Size large")
+        SortOrder.RESOLUTION_DESC -> readerString("sort_resolution_best", "Resolution high")
+        SortOrder.RESOLUTION_ASC -> readerString("sort_resolution_lowest", "Resolution low")
         SortOrder.SERIES_ASC -> readerString("sort_series", "Series")
     }
 }

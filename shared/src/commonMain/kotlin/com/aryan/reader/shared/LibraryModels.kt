@@ -40,7 +40,32 @@ enum class SortOrder {
     PERCENT_ASC,
     PERCENT_DESC,
     SIZE_ASC,
-    SIZE_DESC
+    SIZE_DESC,
+    // shiroikuma-custom: comic scan resolution, from [BookResolutionSort].
+    RESOLUTION_DESC,
+    RESOLUTION_ASC
+}
+
+/**
+ * shiroikuma-custom: the platform's scan resolution of a book (long side of a typical page, in
+ * pixels), or null when unknown. Books without one go last in both resolution orders; equal
+ * resolutions, and the books without one, are ordered by title.
+ */
+object BookResolutionSort {
+    @Volatile
+    var longSideOf: (bookId: String) -> Int? = { null }
+
+    fun isResolutionOrder(order: SortOrder): Boolean =
+        order == SortOrder.RESOLUTION_DESC || order == SortOrder.RESOLUTION_ASC
+
+    internal fun <T> sort(books: List<T>, id: (T) -> String, title: (T) -> String, descending: Boolean): List<T> {
+        val keys = books.associateWith { longSideOf(id(it)) }
+        val (known, unknown) = books.partition { keys[it] != null }
+        val byTitle = compareBy<T> { title(it) }
+        val byResolution = compareBy<T> { keys[it]!! }
+        val sorted = known.sortedWith((if (descending) byResolution.reversed() else byResolution).then(byTitle))
+        return sorted + unknown.sortedWith(byTitle)
+    }
 }
 
 enum class ReadStatusFilter {

@@ -398,6 +398,8 @@ fun sortBooks(books: List<BookItem>, sortOrder: SortOrder): List<BookItem> {
         SortOrder.PERCENT_DESC -> books.sortedByDescending { readingStatusProgress(it.type, it.progressPercentage) }
         SortOrder.SIZE_ASC -> books.sortedBy { it.fileSize }
         SortOrder.SIZE_DESC -> books.sortedByDescending { it.fileSize }
+        SortOrder.RESOLUTION_DESC -> BookResolutionSort.sort(books, { it.id }, { it.titleSortKey?.lowercase() ?: it.title?.lowercase() ?: it.displayName.lowercase() }, descending = true)
+        SortOrder.RESOLUTION_ASC -> BookResolutionSort.sort(books, { it.id }, { it.titleSortKey?.lowercase() ?: it.title?.lowercase() ?: it.displayName.lowercase() }, descending = false)
     }
 }
 

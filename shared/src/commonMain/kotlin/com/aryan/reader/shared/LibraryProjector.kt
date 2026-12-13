@@ -76,6 +76,8 @@ class LibraryProjector {
             SortOrder.PERCENT_DESC -> books.sortedByDescending { it.progressPercentage ?: 0f }
             SortOrder.SIZE_ASC -> books.sortedBy { it.fileSize }
             SortOrder.SIZE_DESC -> books.sortedByDescending { it.fileSize }
+            SortOrder.RESOLUTION_DESC -> BookResolutionSort.sort(books, { it.id }, { it.title?.lowercase() ?: it.displayName.lowercase() }, descending = true)
+            SortOrder.RESOLUTION_ASC -> BookResolutionSort.sort(books, { it.id }, { it.title?.lowercase() ?: it.displayName.lowercase() }, descending = false)
         }
     }
 

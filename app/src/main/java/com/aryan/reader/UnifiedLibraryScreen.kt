@@ -344,9 +344,13 @@ fun UnifiedLibraryScreen(
             )
         }
     }
+    // shiroikuma-custom: a resolution sort follows the measurements as they come in.
+    val resolutionsForSort = com.aryan.reader.whitebear.ComicResolutions.state.collectAsStateWithLifecycle().value
+        .takeIf { com.aryan.reader.shared.BookResolutionSort.isResolutionOrder(uiState.sortOrder) }
     val visibleBooks = remember(
         uiState.rawLibraryFiles,
         uiState.libraryFilters,
+        resolutionsForSort,
         filter,
         debouncedQuery,
         uiState.sortOrder,

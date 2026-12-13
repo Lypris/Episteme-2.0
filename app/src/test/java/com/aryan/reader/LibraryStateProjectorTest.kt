@@ -152,6 +152,45 @@ class LibraryStateProjectorTest {
     }
 
     @Test
+    fun `resolution sorts keep books without a measured resolution last`() {
+        val files = listOf(
+            recentFile("pdf"),
+            recentFile("fhd"),
+            recentFile("uhd"),
+            recentFile("hd")
+        )
+        val sizes = mapOf("fhd" to 2300, "uhd" to 4200, "hd" to 1500)
+        val previous = com.aryan.reader.shared.BookResolutionSort.longSideOf
+        com.aryan.reader.shared.BookResolutionSort.longSideOf = { sizes[it] }
+        try {
+            assertEquals(listOf("uhd", "fhd", "hd", "pdf"), sortFiles(files, SortOrder.RESOLUTION_DESC).ids())
+            assertEquals(listOf("hd", "fhd", "uhd", "pdf"), sortFiles(files, SortOrder.RESOLUTION_ASC).ids())
+        } finally {
+            com.aryan.reader.shared.BookResolutionSort.longSideOf = previous
+        }
+    }
+
+    @Test
+    fun `resolution sorts order equal resolutions and unmeasured books by title`() {
+        val files = listOf(
+            recentFile("t2", title = "Tome 2"),
+            recentFile("pdf-b", title = "Bravo"),
+            recentFile("t1", title = "Tome 1"),
+            recentFile("pdf-a", title = "Alpha"),
+            recentFile("t3", title = "Tome 3")
+        )
+        val sizes = mapOf("t1" to 2300, "t2" to 2300, "t3" to 3000)
+        val previous = com.aryan.reader.shared.BookResolutionSort.longSideOf
+        com.aryan.reader.shared.BookResolutionSort.longSideOf = { sizes[it] }
+        try {
+            assertEquals(listOf("t3", "t1", "t2", "pdf-a", "pdf-b"), sortFiles(files, SortOrder.RESOLUTION_DESC).ids())
+            assertEquals(listOf("t1", "t2", "t3", "pdf-a", "pdf-b"), sortFiles(files, SortOrder.RESOLUTION_ASC).ids())
+        } finally {
+            com.aryan.reader.shared.BookResolutionSort.longSideOf = previous
+        }
+    }
+
+    @Test
     fun `title sort uses a user renamed book name instead of stale embedded metadata`() {
         val files = listOf(
             recentFile("one", title = "C", customName = "01"),

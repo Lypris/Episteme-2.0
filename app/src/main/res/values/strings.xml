@@ -1626,6 +1626,8 @@
     <string name="sort_percent_desc">Percent complete 100–0</string>
     <string name="sort_size_smallest">Size (Smallest)</string>
     <string name="sort_size_biggest">Size (Biggest)</string>
+    <string name="sort_resolution_best">Resolution (Highest)</string>
+    <string name="sort_resolution_lowest">Resolution (Lowest)</string>
     <string name="sort_series">Series</string>
     <string name="read_status_all">All</string>
     <string name="read_status_unread">Unread</string>

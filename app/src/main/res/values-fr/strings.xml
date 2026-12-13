@@ -860,6 +860,8 @@
     <string name="sort_percent_desc">Pourcentage terminé 100-0</string>
     <string name="sort_size_smallest">Taille (la plus petite)</string>
     <string name="sort_size_biggest">Taille (la plus grande)</string>
+    <string name="sort_resolution_best">Résolution (la plus haute)</string>
+    <string name="sort_resolution_lowest">Résolution (la plus basse)</string>
     <string name="read_status_all">Tout</string>
     <string name="read_status_unread">Non lu</string>
     <string name="read_status_in_progress">En cours</string>

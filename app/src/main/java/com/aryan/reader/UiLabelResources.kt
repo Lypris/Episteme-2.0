@@ -94,6 +94,8 @@ val SortOrder.labelRes: Int
         SortOrder.PERCENT_DESC -> R.string.sort_percent_desc
         SortOrder.SIZE_ASC -> R.string.sort_size_smallest
         SortOrder.SIZE_DESC -> R.string.sort_size_biggest
+        SortOrder.RESOLUTION_DESC -> R.string.sort_resolution_best
+        SortOrder.RESOLUTION_ASC -> R.string.sort_resolution_lowest
     }
 
 val ReadStatusFilter.labelRes: Int
