@@ -2219,4 +2219,6 @@
     <string name="wb_ann_expand">Erweitern</string>
     <string name="wb_up_page_added">Seite bei %1$d eingefügt</string>
     <string name="wb_ann_group_color">Farbe</string>
+    <string name="reader_mark_as_read">Als gelesen markieren</string>
+    <string name="banner_marked_as_read_single">Als gelesen markiert</string>
 </resources>

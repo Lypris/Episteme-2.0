@@ -2215,4 +2215,6 @@
     <string name="wb_ann_expand">फैलाएं</string>
     <string name="wb_up_page_added">पेज %1$d पर जोड़ा गया</string>
     <string name="wb_ann_group_color">रंग</string>
+    <string name="reader_mark_as_read">पढ़ा हुआ चिह्नित करें</string>
+    <string name="banner_marked_as_read_single">पढ़ा हुआ चिह्नित किया गया</string>
 </resources>

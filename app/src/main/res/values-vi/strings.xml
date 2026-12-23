@@ -2216,4 +2216,6 @@
     <string name="wb_ann_expand">Mở rộng</string>
     <string name="wb_up_page_added">Đã thêm trang tại %1$d</string>
     <string name="wb_ann_group_color">Màu</string>
+    <string name="reader_mark_as_read">Đánh dấu đã đọc</string>
+    <string name="banner_marked_as_read_single">Đã đánh dấu đã đọc</string>
 </resources>

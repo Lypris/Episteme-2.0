@@ -70,6 +70,24 @@ class RecentFilesRepositoryReadingPositionWriteTest {
     }
 
     @Test
+    fun `marking the open comic as read keeps its page and survives the mirror`() = runTest {
+        books.insertOrUpdateFile(book())
+        repository.updatePdfReadingPosition("book-1", page = 21, progress = 91.7f)
+
+        repository.markBookAsReadFromReader("book-1")
+        books.mirrorNewerReadingProgress()
+
+        val marked = repository.getFileByBookId("book-1")!!
+        assertEquals(100f, marked.progressPercentage)
+        assertEquals(21, marked.lastPage)
+
+        repository.updatePdfReadingPosition("book-1", page = 22, progress = 100f)
+        books.mirrorNewerReadingProgress()
+        assertEquals(100f, repository.getFileByBookId("book-1")!!.progressPercentage)
+        assertEquals(22, repository.getFileByBookId("book-1")!!.lastPage)
+    }
+
+    @Test
     fun `opening a comic keeps its ComicInfo fields`() = runTest {
         books.insertOrUpdateFile(
             book().copy(

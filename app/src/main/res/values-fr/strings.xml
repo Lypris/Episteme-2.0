@@ -3319,4 +3319,6 @@
     <string name="wb_up_ai_providers_desc">Ajoutez tout fournisseur dont vous avez une clé. Les modèles sont listés par le fournisseur quand il le permet.</string>
     <string name="wb_up_ai_max_completion_tokens_desc">Les deux champs limitent seulement la longueur de la réponse. Les API récentes de type OpenAI ont renommé max_tokens en max_completion_tokens ; les plus anciennes et les serveurs auto-hébergés refusent le nouveau nom. N\'activez ceci que si le fournisseur se plaint de max_tokens.</string>
     <string name="wb_up_ai_remove_provider_desc">Retire le fournisseur et sa clé enregistrée. Les modèles déjà choisis pour une fonction sont effacés.</string>
+    <string name="reader_mark_as_read">Marquer comme lu</string>
+    <string name="banner_marked_as_read_single">Marqué comme lu</string>
 </resources>

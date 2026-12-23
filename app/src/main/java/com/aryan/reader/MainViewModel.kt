@@ -4421,6 +4421,22 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /**
+     * shiroikuma-custom: the comic reader's "mark as read", offered from
+     * [com.aryan.reader.shared.MARK_AS_READ_MIN_PERCENT]: the open book becomes finished (100%) at its
+     * current page, exactly as if read to the last page. Waits behind the reader's pending position saves.
+     */
+    fun markOpenBookAsRead(bookId: String, readerUri: Uri?) {
+        // Chained on the reader's own save queue (keyed by its URI), after the position saves already sent.
+        enqueueReaderStateSave(readerUri?.toString() ?: "mark-as-read:$bookId") {
+            val book = bookStore.getFileByBookId(bookId) ?: return@enqueueReaderStateSave
+            if ((book.progressPercentage ?: 0f) >= com.aryan.reader.shared.READ_COMPLETE_PERCENT) return@enqueueReaderStateSave
+            recentFilesRepository.markBookAsReadFromReader(bookId)
+            queueCloudMetadataUpload(bookId, reason = "mark_as_read")
+            showBanner(appContext.getString(R.string.banner_marked_as_read_single))
+        }
+    }
+
     /** shiroikuma-custom: mark the currently selected books as unread (reset progress + position). */
     fun markSelectedAsUnread() {
         val itemsToMark = _internalState.value.contextualActionItems
@@ -9296,6 +9312,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             // same canonical file before giving up.
             val existing = bookRowForReaderUri(uri)
             existing?.let { book ->
+                // shiroikuma-custom: a book marked as read at 90%+ stays read on its last pages.
+                val progress = com.aryan.reader.shared.progressKeepingFinished(book.progressPercentage, progress)
                 logCloudSyncTrace {
                     "android.reader.pdf_position_save_start book=${book.bookId} beforeTs=${book.lastModifiedTimestamp} " +
                         "beforeReadTs=${book.effectiveReadingPositionModifiedTimestamp()} page=$page progress=$progress"

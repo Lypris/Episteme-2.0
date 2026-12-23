@@ -70,4 +70,6 @@
     <string name="wb_up_source_opds">ഉറവിടം: OPDS സ്ട്രീം</string>
     <string name="wb_up_select_all">എല്ലാം തിരഞ്ഞെടുക്കുക</string>
     <string name="wb_up_author">രചയിതാവ്</string>
+    <string name="reader_mark_as_read">വായിച്ചതായി അടയാളപ്പെടുത്തുക</string>
+    <string name="banner_marked_as_read_single">വായിച്ചതായി അടയാളപ്പെടുത്തി</string>
 </resources>

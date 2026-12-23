@@ -283,6 +283,11 @@ interface RecentFileDao {
     @Query("UPDATE recent_files SET progressPercentage = 100, lastModifiedTimestamp = :timestamp WHERE bookId IN (:bookIds)")
     suspend fun markBooksAsRead(bookIds: List<String>, timestamp: Long)
 
+    // shiroikuma-custom: the comic reader's "mark as read" (from 90%) — keeps the page, and bumps the
+    // reading-position timestamp so a sync carries the finished state instead of reverting it.
+    @Query("UPDATE recent_files SET progressPercentage = 100, lastModifiedTimestamp = :timestamp, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId")
+    suspend fun markBookAsReadFromReader(bookId: String, timestamp: Long)
+
     // shiroikuma-custom: bulk mark-as-unread — reset progress and clear the reading position.
     @Query("UPDATE recent_files SET progressPercentage = 0, lastPage = NULL, lastChapterIndex = NULL, lastPositionCfi = NULL, locatorBlockIndex = NULL, locatorCharOffset = NULL, readingPositionModifiedTimestamp = 0, lastModifiedTimestamp = :timestamp WHERE bookId IN (:bookIds)")
     suspend fun markBooksAsUnread(bookIds: List<String>, timestamp: Long)
