@@ -1,6 +1,7 @@
 package com.aryan.reader
 
 import android.content.Context
+import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -33,22 +34,20 @@ object DebugMarketingThemePrefs {
 }
 
 /**
- * Keeps the status/navigation bar icons light while the forced dark palette is on.
+ * Draws the status/navigation bar icons for the theme shown by the app ([dark] or light).
  *
- * `enableEdgeToEdge()` otherwise resolves the icon style from the *system* dark
- * setting, so a light-mode device would draw dark icons over the Night Shift
- * page background. Screens that call `enableEdgeToEdge()` again use this helper
- * so they cannot reset the override mid-session.
+ * `enableEdgeToEdge()` otherwise resolves the icon style from the *system* dark setting, so a
+ * light-mode device would draw dark icons over a dark theme's page background, and the reverse.
+ * The scrims are androidx's own defaults, seen only behind three-button navigation.
  */
-fun ComponentActivity.applyDebugMarketingSystemBars(enabled: Boolean) {
-    if (enabled) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
-    } else {
-        enableEdgeToEdge()
-    }
+fun ComponentActivity.applyThemeSystemBars(dark: Boolean) {
+    enableEdgeToEdge(
+        statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+        navigationBarStyle = SystemBarStyle.auto(
+            Color.argb(0xe6, 0xFF, 0xFF, 0xFF),
+            Color.argb(0x80, 0x1b, 0x1b, 0x1b),
+        ) { dark },
+    )
 }
 
 object DebugMarketingThemeStore {

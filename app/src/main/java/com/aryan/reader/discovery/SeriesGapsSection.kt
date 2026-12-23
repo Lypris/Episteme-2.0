@@ -128,13 +128,16 @@ internal fun OfflineNote(checkedAt: Long, modifier: Modifier = Modifier) {
 @Composable
 internal fun GapCard(gap: SeriesGap, series: String? = null, onClick: () -> Unit) {
     val album = gap.album
-    Column(Modifier.width(112.dp).clip(MaterialTheme.shapes.small)
+    // No clip: the winter theme's settling snow stands above the cover.
+    Column(Modifier.width(112.dp)
         .clickable(role = Role.Button, onClick = onClick).padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
             // Dimmed: not on the device. The label says so too, for those who can't see the dimming.
-            AsyncImage(album.coverUrl, null, Modifier.size(112.dp, 156.dp).clip(MaterialTheme.shapes.small).alpha(0.55f),
-                contentScale = ContentScale.Crop)
+            com.aryan.reader.shared.ui.whitebear.WhiteBearWinterFrost(album.title.hashCode(), shape = MaterialTheme.shapes.small) {
+                AsyncImage(album.coverUrl, null, Modifier.size(112.dp, 156.dp).clip(MaterialTheme.shapes.small).alpha(0.55f),
+                    contentScale = ContentScale.Crop)
+            }
             GapLabel(gap.kind, Modifier.padding(6.dp))
         }
         if (series != null) Text(series, style = MaterialTheme.typography.labelMedium,

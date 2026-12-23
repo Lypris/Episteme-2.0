@@ -373,6 +373,8 @@ internal fun UnifiedLibraryHome(
             onSortOrder = onWhiteBearSortOrder,
             onBookClick = onBookClick,
             onBookLongClick = onBookLongClick,
+            winterThemeEnabled = winterThemeEnabled,
+            winterReduceMotion = winterReduceMotion,
         )
         return
     }

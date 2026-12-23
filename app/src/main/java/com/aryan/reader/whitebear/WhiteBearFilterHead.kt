@@ -157,9 +157,15 @@ private class Measures(s: WhiteBearUiState) {
 @Composable
 private fun measures(): Measures = Measures(WhiteBearUiState.get(LocalContext.current))
 
-/** A role of the section “Filters” (or any other) as a colour. */
+/**
+ * A role of the section “Filters” (or any other) as a colour: the settable palette while the
+ * black-yellow theme is on, else the matching colour of the theme chosen in the app.
+ */
 @Composable
-fun wbFilterRole(slot: WhiteBearSlot): Color = Color(WhiteBearUiState.get(LocalContext.current).color(slot))
+fun wbFilterRole(slot: WhiteBearSlot): Color {
+    val state = WhiteBearUiState.get(LocalContext.current)
+    return if (state.enabled) Color(state.color(slot)) else whiteBearThemeColor(slot, MaterialTheme.colorScheme)
+}
 
 @Composable
 private fun role(slot: WhiteBearSlot): Color = wbFilterRole(slot)
@@ -179,7 +185,9 @@ private fun Modifier.glow(color: Color, on: Boolean, corner: Dp, strength: Float
     }
 }
 
-private fun dim(color: Color, factor: Float) = Color(color.red * factor, color.green * factor, color.blue * factor, color.alpha)
+@Composable
+private fun dim(color: Color, factor: Float) =
+    androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.background, color, factor)
 
 // ------------------------------------------------------------------------------------------------
 // The head's state: the fold-under, the layout, and a drag in progress
