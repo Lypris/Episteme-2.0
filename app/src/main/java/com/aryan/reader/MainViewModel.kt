@@ -22,8 +22,10 @@
 
 package com.aryan.reader
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import com.aryan.reader.agent.AndroidAgentHost
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.SharedPreferences
@@ -31,6 +33,7 @@ import android.database.Cursor
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import com.aryan.reader.audiobook.NowListeningHost
 import android.os.Environment
 import android.os.Process
 import com.aryan.reader.tts.TtsController
@@ -95,12 +98,22 @@ import com.aryan.reader.epub.EpubParser
 import com.aryan.reader.epub.ImportedFileCache
 import com.aryan.reader.epub.MobiParser
 import com.aryan.reader.epub.SingleFileImporter
+import com.aryan.reader.search.GlobalSearchIndexRequest
+import com.aryan.reader.search.GlobalSearchIndexer
+import com.aryan.reader.search.GlobalSearchLog
+import com.aryan.reader.search.brief
+import com.aryan.reader.search.GlobalSearchSession
+import com.aryan.reader.shared.search.SharedGlobalSearchBookResult
+import com.aryan.reader.shared.search.SharedGlobalSearchPolicy
+import com.aryan.reader.shared.search.SharedLibrarySearchDeepLink
+import java.util.concurrent.atomic.AtomicInteger
 import com.aryan.reader.epub.hasReadableExtractedContent
 import com.aryan.reader.ml.ISpeechBubbleDetector
 import com.aryan.reader.ml.SpeechBubble
 import com.aryan.reader.ml.SpeechBubbleDetector
 import com.aryan.reader.paginatedreader.Locator
 import com.aryan.reader.paginatedreader.data.BookCacheDatabase
+import com.aryan.reader.shared.search.SharedGlobalSearchHit
 import com.aryan.reader.paginatedreader.data.BookProcessingWorker
 import com.aryan.reader.pdf.PdfCoverGenerator
 import com.aryan.reader.pdf.PDF_BLANK_PAGE_PERSISTENCE_TAG
@@ -110,6 +123,8 @@ import com.aryan.reader.pdf.toSharedPdfHighlightAnnotation
 import com.aryan.reader.pdf.PdfiumCoreProvider
 import com.aryan.reader.pdf.PdfiumEngineProvider
 import com.aryan.reader.pdf.PdfiumAnnotationExporter
+import com.aryan.reader.data.AndroidBookArtifactPaths
+import com.aryan.reader.pdf.PdfToHtmlGenerator
 import com.aryan.reader.pdf.ReflowWorker
 import com.aryan.reader.pdf.pdfLayoutDebugSummary
 import com.aryan.reader.pdf.remapPdfAnnotationsForLayoutChange
@@ -129,6 +144,8 @@ import com.aryan.reader.shared.AnnotationExportFormatter
 import com.aryan.reader.shared.AndroidShareArtifactManager
 import com.aryan.reader.shared.CloudBookTombstone
 import com.aryan.reader.shared.CloudFolderDeviceBinding
+import com.aryan.reader.shared.compareNatural
+import com.aryan.reader.shared.keepNonEmptyJson
 import com.aryan.reader.shared.CloudFolderConflictResolution
 import com.aryan.reader.shared.CloudFolderConflictUiItem
 import com.aryan.reader.shared.CloudFolderIncomingChoice
@@ -145,15 +162,27 @@ import com.aryan.reader.shared.CloudMaintenanceIntent
 import com.aryan.reader.shared.CloudMaintenanceResult
 import com.aryan.reader.shared.EpubAnnotationSerializer
 import com.aryan.reader.shared.SharedFileCapabilities
+import com.aryan.reader.shared.SharedGoogleFontsDownloadOutcome
+import com.aryan.reader.shared.googleFontCatalogEntry
+import com.aryan.reader.shared.googleFontDownloadExtension
+import com.aryan.reader.shared.googleFontDownloadUrlFromCss
 import com.aryan.reader.shared.SharedLibraryEditor
 import com.aryan.reader.shared.SharedImportOutcomeCounts
 import com.aryan.reader.shared.SharedImportPlanner
+import com.aryan.reader.shared.MobileStartupBehavior
+import com.aryan.reader.shared.mobileStartupBehaviorAllowsReaderRestore
 import com.aryan.reader.shared.MobileImportOutcome
 import com.aryan.reader.shared.record
 import com.aryan.reader.shared.MobileExternalFileCloseAction
 import com.aryan.reader.shared.mobileExternalFileCloseAction
 import com.aryan.reader.shared.MobileReaderSessionRestoreAction
 import com.aryan.reader.shared.MAX_SYNCED_FOLDER_COUNT
+import com.aryan.reader.shared.AppTabGroup
+import com.aryan.reader.shared.MAX_OPEN_TABS_PER_KIND
+import com.aryan.reader.shared.ReaderTabKind
+import com.aryan.reader.shared.canOpenMobileTab
+import com.aryan.reader.shared.isDerivedReflowBookId
+import com.aryan.reader.shared.readerTabKind
 import com.aryan.reader.shared.SyncedFolderAddDecision
 import com.aryan.reader.shared.AppShelfAction
 import com.aryan.reader.shared.AppReaderSessionAction
@@ -179,6 +208,7 @@ import com.aryan.reader.shared.shouldUploadLocalCloudBookMetadataUpdate
 import com.aryan.reader.shared.sharedCloudBookContentFileName
 import com.aryan.reader.shared.AppAction as SharedAppAction
 import com.aryan.reader.shared.LibraryAction as SharedLibraryAction
+import com.aryan.reader.shared.LibraryTagPolicy
 import com.aryan.reader.shared.NavigationEvent
 import com.aryan.reader.shared.reduce
 import kotlinx.coroutines.CompletableDeferred
@@ -210,9 +240,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -222,6 +255,7 @@ import timber.log.Timber
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import android.os.Bundle
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors.newSingleThreadExecutor
@@ -254,6 +288,53 @@ private data class FolderBookLocation(
 private const val BANNER_AUTO_DISMISS_MILLIS = 3_000L
 private const val CLOUD_CONTENT_RETRY_DELAY_MILLIS = 10_000L
 private const val CLOUD_METADATA_UPLOAD_DEBOUNCE_MILLIS = 1_500L
+
+/**
+ * Reading position is written to Room on every page change; that local row is
+ * the durable source of truth and is what a crash recovers from. Pushing it to
+ * the cloud on every write produced one Firestore write plus one fan-out push
+ * to every other device per page turn, which was the dominant sync cost.
+ *
+ * Remote flushes are therefore rare and deliberate: on reader close, on app
+ * background, on this slow interval while reading is still active, and — for a
+ * process killed without any of those — by the startup merge, which already
+ * uploads whenever the local row is newer than the remote one.
+ */
+internal const val CLOUD_READING_POSITION_FLUSH_INTERVAL_MILLIS = 2L * 60L * 1_000L
+
+/**
+ * Whether one book's local record should be flushed after its position changed.
+ *
+ * A folder book keeps its record in the `EpistemeSyncData` sidecar beside the
+ * file, which is the only copy a reader without an account has. That makes the
+ * write local bookkeeping, so it must never wait on the cloud sync switch: the
+ * OSS builds cannot even turn that switch on, and gating it there silently
+ * stopped writing anything beside the books. Library books have no local copy
+ * beyond Room, so they still follow the switch.
+ */
+internal fun shouldFlushBookMetadataToCloud(isFolderBook: Boolean, isSyncEnabled: Boolean): Boolean =
+    isFolderBook || isSyncEnabled
+
+/**
+ * Captures a remote read failure so the caller's `try`/`catch` still sees it.
+ *
+ * `async` children that fail cancel their `coroutineScope`, and that failure is
+ * then rethrown at the scope boundary - after a `try`/`catch` placed inside the
+ * scope body. A rejected Firestore read (for example PERMISSION_DENIED while a
+ * sign-out races a running sync) therefore escaped as an uncaught
+ * `FirebaseFirestoreException` and crashed the process. Keeping the failure in
+ * a `Result` leaves the throw on the caller's stack, where normal error handling
+ * applies. Cancellation is never captured.
+ */
+internal suspend fun <T> captureRemoteFailure(block: suspend () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
 private const val LOCAL_FOLDER_INVENTORY_REFRESH_MILLIS = 5L * 60L * 1_000L
 private const val LOCAL_FOLDER_INVENTORY_RETRY_MILLIS = 30L * 1_000L
 private const val LOCAL_FOLDER_INVENTORY_STALE_MILLIS = 60L * 1_000L
@@ -299,6 +380,15 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     )
     private val firestoreRepository = appGraph.firestoreRepository
     private val googleDriveRepository = appGraph.googleDriveRepository
+
+    /**
+     * Bounds how many book uploads run at once. A library-wide sync queues one upload per
+     * book; unbounded, every in-flight upload keeps a resumable-upload buffer alive and
+     * `uploadingBookIds` (an immutable set copied on every change) grows with the library,
+     * which is how #194 died at <1% heap on a 256 MB device.
+     */
+    private val bookContentUploadGate = Semaphore(MAX_CONCURRENT_BOOK_CONTENT_UPLOADS)
+
     private val billingClientWrapper =
         BillingClientWrapper(appContext, viewModelScope) { purchase ->
             verifyPurchaseWithBackend(purchase)
@@ -320,6 +410,13 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     private var feedbackListener: Any? = null
     private val importMutex = Mutex()
     private val epubRecoveryMutex = Mutex()
+    /** In-memory content index for library-wide inside-files search. */
+    private val globalSearchSession = GlobalSearchSession(appContext.filesDir)
+    private val globalSearchQueryGeneration = AtomicInteger(0)
+
+    /** (bookId, hash) set the index was last reconciled against; null = dirty. */
+    @Volatile
+    private var globalSearchLibrarySignature: String? = null
     private val _navigationEvent = Channel<NavigationEvent>(Channel.BUFFERED)
     @Suppress("unused")
     val navigationEvent = _navigationEvent.receiveAsFlow()
@@ -332,6 +429,17 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     private var temporaryExternalSessionBookId: String? = null
     private var cloudContentRetryJob: Job? = null
     private val cloudMetadataUploadJobs = ConcurrentHashMap<String, Job>()
+    /**
+     * Books whose local reading position changed but has not yet reached the
+     * cloud. Drained by [flushPendingReadingPositions] on a slow interval, on
+     * reader close, and on app background. A process killed before any of
+     * those is still covered: the startup merge uploads any local row that is
+     * newer than its remote counterpart.
+     */
+    private val pendingReadingPositionFlushes = ConcurrentHashMap.newKeySet<String>()
+    private var readingPositionFlushJob: Job? = null
+    private val readingPositionFlushLock = Mutex()
+    private var startedActivityCountForFlush = 0
     /**
      * Reader callbacks are intentionally fire-and-forget, but closing a
      * reader must take a durable snapshot only after the final Room write has
@@ -477,7 +585,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             try { // <--- We now wrap the WHOLE thing in a Throwable catch
                 val modelFile = File(context.getExternalFilesDir(null), "manga_speech_bubble_v3.ort")
                 if (!modelFile.exists()) {
-                    withContext(Dispatchers.Main) { showBanner("ONNX Model not found", isError = true) }
+                    withContext(Dispatchers.Main) { showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_onnx_missing), isError = true) }
                     return@launch
                 }
 
@@ -485,7 +593,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     ?: uiState.value.allRecentFiles.firstOrNull { it.type == FileType.CBZ }
 
                 if (cbzItem == null) {
-                    withContext(Dispatchers.Main) { showBanner("No CBZ found in Library.", isError = true) }
+                    withContext(Dispatchers.Main) { showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_no_cbz), isError = true) }
                     return@launch
                 }
 
@@ -496,7 +604,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 try {
                     Timber.d("Initializing Speech Bubble Detector...")
                     val detector = getOrInitSpeechBubbleDetector(context) ?: run {
-                        withContext(Dispatchers.Main) { showBanner("ONNX Model could not be loaded", isError = true) }
+                        withContext(Dispatchers.Main) { showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_onnx_load_failed), isError = true) }
                         return@launch
                     }
                     Timber.d("Detector successfully initialized. Copying CBZ to cache...")
@@ -532,7 +640,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                                 Timber.d(">>> [BUBBLE] $logLine")
 
                                 withContext(Dispatchers.Main) {
-                                    showBanner("Bubble Test Complete! $logLine")
+                                    showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_bubble_test_done, logLine))
                                 }
                                 bitmap.recycle()
                             }
@@ -541,7 +649,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     } else {
                         Timber.e("Page $targetIndex out of bounds")
                         withContext(Dispatchers.Main) {
-                            showBanner("CBZ does not have a 3rd page.", isError = true)
+                            showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_cbz_no_third_page), isError = true)
                         }
                     }
                     archiveDoc.close()
@@ -635,9 +743,9 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             speechBubbleModelDownloadProgress.value = null
             withContext(Dispatchers.Main) {
                 if (success) {
-                    showBanner("Bubble Zoom model downloaded successfully!")
+                    showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_bubble_model_done))
                 } else {
-                    showBanner("Download failed. Please keep the app open during download.", isError = true)
+                    showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_download_failed), isError = true)
                 }
             }
         }
@@ -654,6 +762,15 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     // Connecting creates TtsService. Keep it lazy so browsing the app never starts
     // the user's system TTS engine; TtsController.start() connects on demand.
     val ttsController by lazy { TtsController(appContext) }
+
+    // The listen surfaces the reader has to keep audible and quiet read-aloud around. Owned by the
+    // ViewModel, not a composable: a configuration change (theme, locale, font scale) recreates the
+    // activity, and a remembered host would come back with a disconnected controller while the
+    // media service keeps playing, leaving the reader with no bar and no gate.
+    private val nowListeningHostDelegate = lazy {
+        NowListeningHost(appContext) { getAuthToken() }
+    }
+    val nowListeningHost by nowListeningHostDelegate
 
     private var backgroundTtsBook: EpubBook? = null
     private var backgroundTtsBookId: String? = null
@@ -697,10 +814,13 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     KEY_LIBRARY_SCREEN_START_PAGE,
                     0,
                 ).coerceIn(0, if (BuildConfig.IS_OFFLINE) 2 else 3),
-                recentLimit = prefs.getInt(KEY_RECENT_FILES_LIMIT, 0),
+                searchInsideFiles = prefs.getBoolean(KEY_SEARCH_INSIDE_FILES, false),
             ),
             shelfState = AppShelfState(
-                viewingShelfId = prefs.getString(KEY_LAST_VIEWING_SHELF_ID, null),
+                // Library Beta navigates shelves inside its own section, so a shelf id
+                // persisted by a release that still had the standalone Library screen
+                // must not be restored — there is no longer a screen to restore it into.
+                viewingShelfId = null,
                 isAddingBooks = prefs.getBoolean(KEY_LAST_ADDING_BOOKS_TO_SHELF, false),
                 addBooksSource = try {
                     val savedSourceName = prefs.getString(
@@ -713,8 +833,9 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             ),
             mainScreenStartPage = migratedMainScreenPage(),
             unifiedLibrarySection = prefs.getInt(KEY_UNIFIED_LIBRARY_SECTION, 0)
-                .coerceIn(0, 4),
+                .coerceIn(0, com.aryan.reader.shared.ui.MobileUnifiedLibrarySection.MAX_PERSISTED_VALUE),
             unifiedLibraryListView = prefs.getBoolean(KEY_UNIFIED_LIBRARY_LIST_VIEW, false),
+            unifiedShelfListView = prefs.getBoolean(KEY_UNIFIED_LIBRARY_SHELF_LIST_VIEW, true),
             pdfSplitWorkspace = restoredPdfSplitWorkspace,
             currentUser = authRepository.getSignedInUser(),
             isSyncEnabled = prefs.getBoolean(KEY_SYNC_ENABLED, false),
@@ -730,15 +851,19 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             ),
             tabState = AppTabState(
                 isEnabled = prefs.getBoolean(KEY_TABS_ENABLED, true),
-                openBookIds = prefs.getString(KEY_OPEN_TAB_IDS, null)?.let {
-                    try {
-                        val arr = JSONArray(it)
-                        List(arr.length()) { i -> arr.getString(i) }
-                    } catch(_: Exception) { emptyList() }
-                } ?: emptyList(),
-                activeBookId = prefs.getString(KEY_ACTIVE_TAB, null),
+                fixedLayout = AppTabGroup(
+                    openBookIds = readPersistedTabIds(KEY_OPEN_TAB_IDS),
+                    activeBookId = prefs.getString(KEY_ACTIVE_TAB, null),
+                ),
+                text = AppTabGroup(
+                    openBookIds = readPersistedTabIds(KEY_OPEN_TEXT_TAB_IDS),
+                    activeBookId = prefs.getString(KEY_ACTIVE_TEXT_TAB, null),
+                ),
             ),
             externalFileBehavior = prefs.getString(KEY_EXTERNAL_FILE_BEHAVIOR, "ASK") ?: "ASK",
+            startupBehavior = MobileStartupBehavior.fromPersisted(
+                prefs.getString(KEY_STARTUP_BEHAVIOR, null),
+            ),
             useStrictFileFilter = prefs.getBoolean(KEY_USE_STRICT_FILE_FILTER, false),
             usePdfFileNameAsDisplayName = prefs.getBoolean(KEY_USE_PDF_FILE_NAME_AS_DISPLAY_NAME, false),
             isScreenCaptureProtectionEnabled = prefs.getBoolean(KEY_SCREEN_CAPTURE_PROTECTION, false),
@@ -752,6 +877,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 textDimFactorLight = prefs.getFloat(KEY_APP_TEXT_DIM_FACTOR_LIGHT, prefs.getFloat(KEY_APP_TEXT_DIM_FACTOR, 1.0f)),
                 textDimFactorDark = prefs.getFloat(KEY_APP_TEXT_DIM_FACTOR_DARK, prefs.getFloat(KEY_APP_TEXT_DIM_FACTOR, 1.0f)),
                 seedColor = if (prefs.contains(KEY_APP_SEED_COLOR)) androidx.compose.ui.graphics.Color(prefs.getInt(KEY_APP_SEED_COLOR, 0)) else null,
+                // 白い熊: upstream turns the snow on by default; here it is off until switched on.
+                winterThemeEnabled = prefs.getBoolean(KEY_APP_WINTER_THEME_ENABLED, false),
                 fontPreference = loadAppFontPreference(prefs),
                 customThemes = loadCustomAppThemes(prefs),
             )
@@ -799,7 +926,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     val incomingCloudFolderPrompt: StateFlow<CloudFolderIncomingFolderPrompt?> =
         _incomingCloudFolderPrompt.asStateFlow()
 
-    private suspend fun prepareBookForImport(externalUri: Uri): AndroidPreparedImport? = withContext(Dispatchers.IO) {
+    private suspend fun prepareBookForImport(externalUri: Uri): PreparedImport = withContext(Dispatchers.IO) {
         val displayName = getFileNameFromUri(externalUri, appContext)
         var type = getFileTypeFromUri(externalUri, appContext)
 
@@ -808,7 +935,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (hash == null) {
             Timber.e("Failed to process file hash for $externalUri")
-            return@withContext null
+            return@withContext PreparedImport.Unusable
         }
 
         val existingItem = bookStore.getFileByBookId(hash)
@@ -821,7 +948,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             } else {
                 Timber.i("Book with ID: $hash already exists. Skipping import.")
-                return@withContext null
+                return@withContext PreparedImport.Duplicate(bookId = hash)
             }
         }
 
@@ -832,27 +959,32 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             Timber.d("MainViewModel: Calibre processZip returned: $bundleResult")
 
             if (bundleResult != null) {
-                return@withContext AndroidPreparedImport(
-                    internalUri = bundleResult.internalBookUri,
-                    result = com.aryan.reader.shared.ImportResult(
-                        uriString = bundleResult.internalBookUri.toString(),
-                        bookId = hash,
-                        type = bundleResult.type,
-                    ),
-                    bundleResult = bundleResult
+                return@withContext PreparedImport.Ready(
+                    AndroidPreparedImport(
+                        internalUri = bundleResult.internalBookUri,
+                        result = com.aryan.reader.shared.ImportResult(
+                            uriString = bundleResult.internalBookUri.toString(),
+                            bookId = hash,
+                            type = bundleResult.type,
+                        ),
+                        bundleResult = bundleResult
+                    )
                 )
             }
             if (type == null) type = FileType.CBZ
         }
 
-        if (type == null) return@withContext null
+        if (type == null) return@withContext PreparedImport.Unusable
 
         Timber.i("Importing new book with ID: $hash")
-        val internalFile = bookImporter.importBook(externalUri) ?: return@withContext null
+        val internalFile = bookImporter.importBook(externalUri)
+            ?: return@withContext PreparedImport.Unusable
         val internalUri = internalFile.toUri()
-        return@withContext AndroidPreparedImport(
-            internalUri = internalUri,
-            result = com.aryan.reader.shared.ImportResult(internalUri.toString(), hash, type),
+        return@withContext PreparedImport.Ready(
+            AndroidPreparedImport(
+                internalUri = internalUri,
+                result = com.aryan.reader.shared.ImportResult(internalUri.toString(), hash, type),
+            )
         )
     }
 
@@ -940,15 +1072,34 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setTabsEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_TABS_ENABLED, enabled) }
-        _internalState.update {
-            setTabsEnabled(
-                current = it,
-                enabled = enabled
-            )
-        }
-        if (!enabled) {
-            persistTabState(_internalState.value.openTabIds, _internalState.value.activeTabBookId)
-        }
+        applyTabState(setTabsEnabled(current = _internalState.value, enabled = enabled).tabState)
+    }
+
+    /**
+     * The tab set a book belongs to, resolved from the library row. Callers that only know a book id
+     * (Home rows, the library strip, a tab strip close button) do not need to know which reader owns it.
+     */
+    private fun resolveTabKind(state: ReaderScreenState, bookId: String): ReaderTabKind? {
+        val fromLibrary = state.rawLibraryFiles.firstOrNull { it.bookId == bookId }?.type?.readerTabKind()
+        if (fromLibrary != null) return fromLibrary
+        return ReaderTabKind.entries.firstOrNull { bookId in state.tabState.group(it).openBookIds }
+    }
+
+    /** Persists both tab sets and publishes them; the only writer of tab state. */
+    private fun applyTabState(state: AppTabState) {
+        persistTabState(state)
+        _internalState.update { it.copy(tabState = state) }
+    }
+
+    /**
+     * Applies the tab order a finished drag in the library switcher produced. The order is shared
+     * tab state, so the reader's own tab strip lists the same sequence.
+     */
+    fun reorderTabs(kind: ReaderTabKind, orderedBookIds: List<String>) {
+        val current = _internalState.value.tabState
+        val reordered = current.reduce(SharedAppAction.BookTabsReordered(kind, orderedBookIds))
+        if (reordered == current) return
+        applyTabState(reordered)
     }
 
     fun switchTab(bookId: String) {
@@ -957,84 +1108,177 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             Timber.tag("PdfTabSync").e("ViewModel: switchTab FAILED - BookId $bookId not found in library")
             return
         }
+        val kind = item.type.readerTabKind() ?: return
 
         val projectedState = uiState.value
         val availableBookIds = projectedState.rawLibraryFiles.mapTo(mutableSetOf()) { it.bookId }
         val currentState = reconcileTabState(_internalState.value, availableBookIds)
-        if (bookId !in currentState.openTabIds) {
-            if (currentState.openTabIds.size >= MAX_OPEN_PDF_TABS) {
-                viewModelScope.launch(Dispatchers.Main) {
-                    showBanner("Maximum of 20 tabs allowed. Please close a tab first.", isError = true)
-                }
-                return
+        if (!canOpenMobileTab(currentState.tabState.openBookIdsFor(kind), bookId)) {
+            viewModelScope.launch(Dispatchers.Main) {
+                showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_max_tabs, MAX_OPEN_TABS_PER_KIND), isError = true)
             }
+            return
         }
         val tabState = openBookTab(
             current = currentState,
             availableBookIds = availableBookIds,
+            kind = kind,
             bookId = bookId
         )
 
-        persistTabState(tabState.openTabIds, tabState.activeTabBookId)
+        persistTabState(tabState.tabState)
 
         val uri = item.getOpenableUri(appContext)
-        Timber.tag("PdfTabSync").d("ViewModel: ActiveTab updated to $bookId. URI found: ${uri != null}")
+        Timber.tag("PdfTabSync").d("ViewModel: ActiveTab updated to $bookId ($kind). URI found: ${uri != null}")
 
-        uri?.let {
-            persistReaderSession(bookId, item.type)
-            Timber.tag(PDF_RENAME_TRACE_TAG).i(
-                "viewModel.switchTab bookId=$bookId type=${item.type} uri=$it " +
-                    "displayName=${item.displayName} title=${item.title} customName=${item.customName} " +
-                    "usePdfFileName=${_internalState.value.usePdfFileNameAsDisplayName}"
+        if (uri == null) {
+            applyTabState(tabState.tabState)
+            return
+        }
+
+        persistReaderSession(bookId, item.type)
+        Timber.tag(PDF_RENAME_TRACE_TAG).i(
+            "viewModel.switchTab bookId=$bookId type=${item.type} kind=$kind uri=$uri " +
+                "displayName=${item.displayName} title=${item.title} customName=${item.customName} " +
+                "usePdfFileName=${_internalState.value.usePdfFileNameAsDisplayName}"
+        )
+
+        when (kind) {
+            ReaderTabKind.FIXED_LAYOUT -> switchFixedLayoutTab(uri, bookId, item, tabState.tabState)
+            // The reflow renderer reloads its document, so its tab switch is a reopen at the
+            // persisted position through the normal open path: extraction is cached per book, so
+            // this is the cheap operation, and the locator/Cfi restore is the library-open one.
+            ReaderTabKind.TEXT -> viewModelScope.launch {
+                // The reader captures its live position when the tab is tapped and the save is
+                // queued per-URI; openBook would read the stored row on a worker thread and could
+                // beat that write. Awaiting the queue first is what makes the capture durable:
+                // the reopen restores the position the reader was left at, not the older one the
+                // row still held when the tap happened.
+                awaitAllPendingReaderStateWrites()
+                _internalState.update { state ->
+                    state.copy(tabState = tabState.tabState, selectedEpubBook = null)
+                }
+                openBook(
+                    uri = uri,
+                    bookId = bookId,
+                    type = item.type,
+                    originalDisplayName = item.displayName,
+                    suppressNavigation = true,
+                )
+            }
+        }
+    }
+
+    /**
+     * A fixed-layout tab switch swaps the page renderer's document in place: the summary row already
+     * carries the saved page, so this deliberately skips the metadata/extraction path a library open
+     * takes and keeps the switch frame-cheap.
+     */
+    private fun switchFixedLayoutTab(
+        uri: Uri,
+        bookId: String,
+        item: RecentFileItem,
+        tabState: AppTabState,
+    ) {
+        _internalState.update { state ->
+            markReaderSessionReady(
+                startReaderSession(state, bookId, item.type),
+                bookId,
+            ).copy(
+                tabState = tabState,
+                selectedPdfUri = uri,
+                initialPageInBook = item.lastPage,
+                initialPageInBookIsExplicit = false,
+                isOpeningFromTtsNotification = false,
+                // Summary-projected items never carry bookmarks/highlights;
+                // the backfill below fills them from the full row.
+                initialBookmarksJson = null,
+                initialHighlightsJson = null,
             )
-            Timber.tag("PdfTabSync").d("ViewModel: Setting new URI directly: $it")
+        }
+        backfillReaderSidecarSnapshot(bookId, expectedUriString = uri.toString())
+
+        viewModelScope.launch {
+            addFileToRecent(
+                uri,
+                item.type,
+                bookId,
+                customDisplayName = item.displayName,
+                isRecent = true,
+                sourceFolderUri = item.sourceFolderUri
+            )
+        }
+    }
+
+    /**
+     * Full row for [bookId], including the heavy bookmarks/highlights JSON
+     * columns that the summary projection omits. Used by readers and split
+     * panes that were opened from a summary-projected item and need the real
+     * snapshot. Returns null when the book is unknown.
+     */
+    suspend fun getRecentFileSnapshot(bookId: String): RecentFileItem? =
+        runCatching { bookStore.getFileByBookId(bookId) }.getOrNull()
+
+    /**
+     * Patches reader state with the full row's bookmarks/highlights after an
+     * open that only had a summary-projected item (tab switch, split-pane
+     * activation). The summary deliberately omits the heavy JSON columns, so
+     * those opens set `initialBookmarksJson`/`initialHighlightsJson` to null;
+     * this fetches the full row and patches state, and the reader applies
+     * the late snapshot guarded against user edits (#556). No-op when the
+     * requested book is no longer the selected one (another open raced us).
+     *
+     * The fetched values replace the state unconditionally: this state was just
+     * reset to null for the requested book, so a null column ("this book has no
+     * bookmarks/highlights") must clear any value left over from a previously
+     * selected book rather than be masked by it.
+     */
+    private fun backfillReaderSidecarSnapshot(bookId: String, expectedUriString: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val full = runCatching { bookStore.getFileByBookId(bookId) }.getOrNull() ?: return@launch
             _internalState.update { state ->
-                markReaderSessionReady(
-                    startReaderSession(state, bookId, item.type),
-                    bookId,
-                ).copy(
-                    tabState = tabState.tabState,
-                    selectedPdfUri = it,
-                    initialPageInBook = item.lastPage,
-                    initialPageInBookIsExplicit = false,
-                    isOpeningFromTtsNotification = false,
-                    initialBookmarksJson = item.bookmarksJson,
-                )
-            }
-
-            viewModelScope.launch {
-                addFileToRecent(
-                    it,
-                    item.type,
-                    bookId,
-                    customDisplayName = item.displayName,
-                    isRecent = true,
-                    sourceFolderUri = item.sourceFolderUri
-                )
-            }
-        } ?: run {
-            _internalState.update {
-                it.copy(
-                    tabState = tabState.tabState,
-                )
+                val stillActive = state.selectedBookId == bookId &&
+                    (expectedUriString == null ||
+                        state.selectedPdfUri?.toString() == expectedUriString ||
+                        state.selectedEpubUri?.toString() == expectedUriString)
+                if (!stillActive) {
+                    state
+                } else {
+                    state.copy(
+                        initialBookmarksJson = full.bookmarksJson,
+                        initialHighlightsJson = full.highlightsJson,
+                    )
+                }
             }
         }
     }
 
-    private fun persistTabState(openTabIds: List<String>, activeTabBookId: String?) {
+    private fun persistTabState(state: AppTabState) {
         prefs.edit {
-            if (openTabIds.isEmpty()) {
-                remove(KEY_OPEN_TAB_IDS)
-            } else {
-                putString(KEY_OPEN_TAB_IDS, JSONArray(openTabIds).toString())
-            }
-            if (activeTabBookId == null) {
-                remove(KEY_ACTIVE_TAB)
-            } else {
-                putString(KEY_ACTIVE_TAB, activeTabBookId)
-            }
+            putString(KEY_OPEN_TAB_IDS, JSONArray(state.fixedLayout.openBookIds).toString())
+            if (state.fixedLayout.openBookIds.isEmpty()) remove(KEY_OPEN_TAB_IDS)
+            putString(KEY_OPEN_TEXT_TAB_IDS, JSONArray(state.text.openBookIds).toString())
+            if (state.text.openBookIds.isEmpty()) remove(KEY_OPEN_TEXT_TAB_IDS)
+
+            state.fixedLayout.activeBookId
+                ?.let { putString(KEY_ACTIVE_TAB, it) }
+                ?: remove(KEY_ACTIVE_TAB)
+            state.text.activeBookId
+                ?.let { putString(KEY_ACTIVE_TEXT_TAB, it) }
+                ?: remove(KEY_ACTIVE_TEXT_TAB)
         }
     }
+
+    /** Tab ids are one JSON array per reader engine; a malformed array degrades to no tabs. */
+    private fun readPersistedTabIds(key: String): List<String> =
+        prefs.getString(key, null)?.let { raw ->
+            try {
+                val arr = JSONArray(raw)
+                List(arr.length()) { index -> arr.getString(index) }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } ?: emptyList()
 
     private fun reconcilePdfSplitWorkspace(libraryFiles: List<RecentFileItem>) {
         val snapshot = _internalState.value.pdfSplitWorkspace
@@ -1357,11 +1601,14 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedEpubBook = null,
                 initialPageInBook = item.lastPage,
                 initialPageInBookIsExplicit = false,
-                initialBookmarksJson = item.bookmarksJson,
+                // Summary-projected items never carry bookmarks/highlights;
+                // the backfill below fills them from the full row.
+                initialBookmarksJson = null,
                 initialHighlightsJson = null,
                 isOpeningFromTtsNotification = false,
             )
         }
+        backfillReaderSidecarSnapshot(item.bookId, expectedUriString = uri.toString())
     }
 
     private fun persistPdfSplitWorkspace(workspace: PdfSplitWorkspaceState) {
@@ -1452,13 +1699,11 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     }
     private fun buildDefaultTags(): List<TagEntity> {
         val now = System.currentTimeMillis()
-        return listOf(
-            TagEntity(id = "default_to_read", name = "To Read", color = 0xFF64B5F6.toInt(), createdAt = now),
-            TagEntity(id = "default_reading", name = "Reading", color = 0xFF81C784.toInt(), createdAt = now + 1),
-            TagEntity(id = "default_finished", name = "Finished", color = 0xFFFFB74D.toInt(), createdAt = now + 2),
-            TagEntity(id = "default_favorites", name = "Favorites", color = 0xFFF06292.toInt(), createdAt = now + 3),
-            TagEntity(id = "default_reference", name = "Reference", color = 0xFF9575CD.toInt(), createdAt = now + 4)
-        )
+        // Shared with iOS (`LibraryTagPolicy.DEFAULT_TAGS`) so a fresh install seeds the
+        // same ids, names and colours on both platforms.
+        return LibraryTagPolicy.DEFAULT_TAGS.mapIndexed { index, tag ->
+            tag.toTagEntity(createdAt = now + index)
+        }
     }
 
     private var googleFontsCache: List<String> = emptyList()
@@ -1481,107 +1726,123 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         return googleFontsCache
     }
 
-    fun downloadGoogleFont(fontName: String, onComplete: () -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val encodedName = java.net.URLEncoder.encode(fontName, "UTF-8")
-                val url = java.net.URL("https://fonts.googleapis.com/css?family=$encodedName")
-                val connection = url.openConnection() as java.net.HttpURLConnection
-
-                // CRITICAL: We spoof an old Safari User-Agent. This forces Google to return the raw .ttf file instead of .woff2
-                connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Macintosh; U; Intel Mac OS X 10_6_8; en-us) AppleWebKit/533.21.1 (KHTML, like Gecko) Version/5.0.5 Safari/533.21.1")
-
-                if (connection.responseCode != 200) {
-                    withContext(Dispatchers.Main) { showBanner("Font '$fontName' not found on server.", isError = true) }
-                    return@launch
-                }
-
-                val css = connection.inputStream.bufferedReader().readText()
-
-                val regex = """url\((https://[^)]+)\)""".toRegex()
-                val match = regex.find(css)
-
-                if (match != null) {
-                    val fontUrl = match.groupValues[1]
-                    val ext = fontUrl.substringAfterLast(".", "ttf").lowercase()
-
-                    // Strict format validation
-                    if (ext != "ttf" && ext != "otf") {
-                        withContext(Dispatchers.Main) { showBanner("Unsupported format ($ext) returned for $fontName", isError = true) }
-                        return@launch
-                    }
-
-                    val fontConnection = java.net.URL(fontUrl).openConnection() as java.net.HttpURLConnection
-                    val tempFile = File(appContext.cacheDir, "$fontName.$ext")
-
-                    fontConnection.inputStream.use { input ->
-                        tempFile.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-
-                    val result = fontsRepository.importFont(Uri.fromFile(tempFile))
-                    result.onSuccess { font ->
-                        if (uiState.value.isSyncEnabled) {
-                            uploadNewFont(font)
-                        }
-                        withContext(Dispatchers.Main) { showBanner("$fontName downloaded successfully!") }
-                    }.onFailure {
-                        withContext(Dispatchers.Main) {
-                            showBanner(appContext.getString(R.string.error_import_font, it.message), isError = true)
-                        }
-                    }
-                    tempFile.delete()
-                } else {
-                    withContext(Dispatchers.Main) { showBanner("Could not parse download link for $fontName", isError = true) }
-                }
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to download Google Font: $fontName")
-                withContext(Dispatchers.Main) { showBanner("Failed to download $fontName: ${e.localizedMessage}", isError = true) }
-            } finally {
-                withContext(Dispatchers.Main) { onComplete() }
-            }
+    fun downloadGoogleFont(
+        fontName: String,
+        onComplete: (SharedGoogleFontsDownloadOutcome) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) { downloadGoogleFontFile(fontName) }
+            onComplete(outcome)
         }
     }
 
-    fun closeTab(bookId: String) {
-        Timber.tag("PdfTabSync").i("ViewModel: closeTab called for $bookId")
+    /** Fetches one family from Google Fonts and imports the returned face. */
+    private suspend fun downloadGoogleFontFile(fontName: String): SharedGoogleFontsDownloadOutcome {
+        return try {
+            // Bundled catalog entries may carry a `:face` suffix for families
+            // without a Regular 400 face (e.g. "Buda:300").
+            val catalog = googleFontsCache.ifEmpty { loadGoogleFontsList(appContext) }
+            val cssFamily = googleFontCatalogEntry(fontName, catalog)
+            val encodedName = java.net.URLEncoder.encode(cssFamily, "UTF-8")
+            val connection = java.net.URL("https://fonts.googleapis.com/css?family=$encodedName")
+                .openConnection() as java.net.HttpURLConnection
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+
+            // CRITICAL: We spoof an old Safari User-Agent. This forces Google to return the raw .ttf file instead of .woff2
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Macintosh; U; Intel Mac OS X 10_6_8; en-us) AppleWebKit/533.21.1 (KHTML, like Gecko) Version/5.0.5 Safari/533.21.1")
+
+            if (connection.responseCode != 200) {
+                return SharedGoogleFontsDownloadOutcome(
+                    errorMessage = com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_gf_unavailable, fontName)
+                )
+            }
+
+            val css = connection.inputStream.bufferedReader().readText()
+            val fontUrl = googleFontDownloadUrlFromCss(css)
+                ?: return SharedGoogleFontsDownloadOutcome(
+                    errorMessage = com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_gf_no_link, fontName)
+                )
+
+            val ext = googleFontDownloadExtension(fontUrl)
+            if (ext != "ttf" && ext != "otf") {
+                return SharedGoogleFontsDownloadOutcome(
+                    errorMessage = com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_gf_bad_format, ext, fontName)
+                )
+            }
+
+            val fontConnection = java.net.URL(fontUrl).openConnection() as java.net.HttpURLConnection
+            fontConnection.connectTimeout = 15_000
+            fontConnection.readTimeout = 30_000
+            val tempFile = File(appContext.cacheDir, "$fontName.$ext")
+            try {
+                fontConnection.inputStream.use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                val imported = fontsRepository.importFont(Uri.fromFile(tempFile))
+                imported.fold(
+                    onSuccess = { font ->
+                        if (uiState.value.isSyncEnabled) uploadNewFont(font)
+                        SharedGoogleFontsDownloadOutcome()
+                    },
+                    onFailure = { error ->
+                        SharedGoogleFontsDownloadOutcome(
+                            errorMessage = appContext.getString(R.string.error_import_font, error.message)
+                        )
+                    },
+                )
+            } finally {
+                tempFile.delete()
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to download Google Font: $fontName")
+            SharedGoogleFontsDownloadOutcome(
+                errorMessage = com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_gf_failed, fontName, e.localizedMessage)
+            )
+        }
+    }
+
+    fun closeTab(bookId: String) = closeTab(bookId, openReplacement = true)
+
+    /**
+     * Closes a tab from the library's tab switcher. The library is what is on screen, so the next
+     * tab is promoted in state and nothing is opened; switching readers from the panel goes
+     * through [switchTab] instead.
+     */
+    fun closeTabFromLibrary(bookId: String) = closeTab(bookId, openReplacement = false)
+
+    /**
+     * [openReplacement] reopens the promoted tab in the reader. That is only right when the closed
+     * tab belonged to the reader on screen; from the library it would pull the user into a book.
+     */
+    private fun closeTab(bookId: String, openReplacement: Boolean) {
+        Timber.tag("PdfTabSync").i("ViewModel: closeTab called for $bookId (openReplacement=$openReplacement)")
         val projectedState = uiState.value
         val availableBookIds = projectedState.rawLibraryFiles.mapTo(mutableSetOf()) { it.bookId }
         val currentState = reconcileTabState(_internalState.value, availableBookIds)
-        val tabState = closeBookTab(
+        val kind = resolveTabKind(currentState, bookId) ?: return
+        // Closing a tab of one reader never disturbs the other: only the closed tab's own set and,
+        // when that set is what is on screen, the reader are touched.
+        val readerKind = currentState.selectedFileType?.readerTabKind()
+        val kindTabs = closeBookTab(
             current = currentState,
             availableBookIds = availableBookIds,
-            bookId = bookId
-        )
+            kind = kind,
+            bookId = bookId,
+        ).tabState.group(kind)
 
-        if (tabState.openTabIds.isEmpty()) {
-            persistTabState(tabState.openTabIds, tabState.activeTabBookId)
-            _internalState.update {
-                it.copy(
-                    tabState = tabState.tabState,
-                )
-            }
-            clearSelectedFile()
+        if (kindTabs.openBookIds.isEmpty()) {
+            applyTabState(currentState.tabState.withGroup(kind, kindTabs))
+            if (readerKind == kind) clearSelectedFile()
+            return
+        }
+
+        if (openReplacement && readerKind == kind && currentState.selectedBookId == bookId) {
+            val nextTabId = kindTabs.activeBookId ?: kindTabs.openBookIds.last()
+            applyTabState(currentState.tabState.withGroup(kind, kindTabs.copy(activeBookId = nextTabId)))
+            switchTab(nextTabId)
         } else {
-            val activeTab = currentState.activeTabBookId
-            if (activeTab == bookId) {
-                val nextTabId = tabState.activeTabBookId ?: tabState.openTabIds.last()
-                persistTabState(tabState.openTabIds, nextTabId)
-                _internalState.update {
-                    it.copy(
-                        tabState = tabState.tabState.copy(activeBookId = nextTabId),
-                    )
-                }
-                switchTab(nextTabId)
-            } else {
-                persistTabState(tabState.openTabIds, tabState.activeTabBookId)
-                _internalState.update {
-                    it.copy(
-                        tabState = tabState.tabState,
-                    )
-                }
-            }
+            applyTabState(currentState.tabState.withGroup(kind, kindTabs))
         }
     }
 
@@ -1633,7 +1894,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 ids.forEach { bookId ->
                     cleanupBookDataLocally(bookId)
                     try {
-                        val cacheDir = File(appContext.cacheDir, "opds_stream_${bookId.hashCode()}")
+                        val cacheDir = File(appContext.cacheDir, "$OPDS_STREAM_CACHE_PREFIX${bookId.hashCode()}")
                         if (cacheDir.exists()) cacheDir.deleteRecursively()
                     } catch (e: Exception) {
                         Timber.e(e, "Failed to clean stream cache for $bookId")
@@ -1691,11 +1952,23 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             annotations = currentAnnotations
         )
 
+        // A page operation must remap the persisted bookmarks, not an empty
+        // in-memory snapshot: if the reader handed us nothing (the async
+        // snapshot never landed), fall back to the DB row so page ops cannot
+        // silently drop every bookmark. Deliberate trade-off: if the DB row still
+        // holds a delete-all that has not committed yet, the remap can resurrect
+        // entries; surviving an accidental wipe is the priority here.
+        val persistedBookmarksJson = runCatching {
+            bookStore.getFileByBookId(bookId)?.bookmarksJson
+        }.getOrNull()
+        val remapBookmarksInput =
+            keepNonEmptyJson(currentBookmarksJson, persistedBookmarksJson) ?: currentBookmarksJson
+
         val newBookmarksJson = try {
             remapPdfBookmarksJsonForLayoutChange(
                 currentLayout = currentLayout,
                 updatedLayout = newLayout,
-                currentBookmarksJson = currentBookmarksJson
+                currentBookmarksJson = remapBookmarksInput
             )
         } catch (e: Exception) {
             Timber.e(e, "Error shifting bookmarks")
@@ -1743,11 +2016,23 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             annotations = currentAnnotations
         )
 
+        // A page operation must remap the persisted bookmarks, not an empty
+        // in-memory snapshot: if the reader handed us nothing (the async
+        // snapshot never landed), fall back to the DB row so page ops cannot
+        // silently drop every bookmark. Deliberate trade-off: if the DB row still
+        // holds a delete-all that has not committed yet, the remap can resurrect
+        // entries; surviving an accidental wipe is the priority here.
+        val persistedBookmarksJson = runCatching {
+            bookStore.getFileByBookId(bookId)?.bookmarksJson
+        }.getOrNull()
+        val remapBookmarksInput =
+            keepNonEmptyJson(currentBookmarksJson, persistedBookmarksJson) ?: currentBookmarksJson
+
         val newBookmarksJson = try {
             remapPdfBookmarksJsonForLayoutChange(
                 currentLayout = currentLayout,
                 updatedLayout = newLayout,
-                currentBookmarksJson = currentBookmarksJson
+                currentBookmarksJson = remapBookmarksInput
             )
         } catch (e: Exception) {
             Timber.e(e, "Error shifting bookmarks")
@@ -1772,6 +2057,10 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     private fun backfillEmbeddedSubjectTags() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                // Same-named tags left by earlier builds are folded into one on every start.
+                runCatching { recentFilesRepository.mergeDuplicateTags() }
+                    .onSuccess { if (it > 0) Timber.tag("WhiteBearTags").i("Merged $it duplicate tag(s)") }
+                    .onFailure { Timber.tag("WhiteBearTags").e(it, "Merging duplicate tags failed") }
                 val tagPrefs = appContext.getSharedPreferences("whitebear_tags_prefs", Context.MODE_PRIVATE)
                 val processed = (tagPrefs.getStringSet("wb_subject_tagged_books", emptySet()) ?: emptySet())
                     .toMutableSet()
@@ -1837,6 +2126,9 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     init {
         Timber.d("ViewModel instance created.")
 
+        // The agent endpoint reports the reader this screen is showing.
+        AndroidAgentHost.attach(this)
+
         // Library readiness drives the splash gate and defers heavy startup
         // work. Timeout guarantees the gate passes even on a slow DB.
         viewModelScope.launch(Dispatchers.IO) {
@@ -1900,6 +2192,20 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
+        // Content index reconcile: books added while "search inside files"
+        // was off, or before the feature existed, have no payload and would
+        // stay invisible until something re-indexes them.
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryFlow
+                .map { it.first }
+                .distinctUntilChanged()
+                .collectLatest {
+                    if (_internalState.value.libraryState.searchInsideFiles) {
+                        reconcileGlobalSearchIndex()
+                    }
+                }
+        }
+
         // BookCacheDatabase opens on first access; defer it to the collector
         // thread (IO) instead of the init (Main) thread.
         val locatorConverter by lazy {
@@ -1913,14 +2219,18 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         // TTS controller init (prefs read + engine setup) happens on first
         // ttsState access; collect on IO so browsing never pays for it on Main.
         viewModelScope.launch(Dispatchers.IO) {
-            var wasSessionFinished = false
+            // Completion is a monotonic event counter (see TtsPlaybackManager.TtsState), so a
+            // background hand-off cannot be lost to a coalesced emission the way an edge on
+            // `sessionFinished` could.
+            var handledCompletionCount = ttsController.ttsState.value.completionCount
             ttsController.ttsState.collect { state ->
-                val isPlaying = state.isPlaying
-                val sessionFinished = state.sessionFinished
                 val isReaderSource = state.playbackSource == "READER"
+                val completionCount = state.completionCount
+                if (completionCount < handledCompletionCount) handledCompletionCount = completionCount
 
                 if (isReaderSource) {
-                    if (sessionFinished && !wasSessionFinished) {
+                    if (completionCount > handledCompletionCount) {
+                        handledCompletionCount = completionCount
                         if (_internalState.value.selectedEpubBook == null) {
                             Timber.tag("TTS_BG_ADVANCE").i("Reader is closed. Handling auto-advance in background.")
                             advanceTtsChapterInBackground(state, locatorConverter)
@@ -1932,7 +2242,6 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                         backgroundTtsCoverPath = null
                     }
                 }
-                wasSessionFinished = sessionFinished
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -2005,6 +2314,38 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     scheduleBannerAutoDismiss(banner)
                 }
         }
+
+        // Push-independent safety net for cloud folders. The FCM fan-out is the
+        // fast path; this bounds staleness when a push is missed, which would
+        // otherwise leave a device stale until the user next opened the app.
+        // Eligibility changes re-arm or cancel it.
+        viewModelScope.launch {
+            _internalState
+                .map { state ->
+                    Triple(
+                        state.currentUser?.uid?.trim()?.takeIf { it.isNotBlank() },
+                        state.isProUser,
+                        state.isSyncEnabled,
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { (accountId, isPro, syncEnabled) ->
+                    if (accountId != null && isPro && syncEnabled) {
+                        CloudFolderSyncWorker.enqueuePeriodicReconcile(appContext, accountId)
+                    } else {
+                        accountId?.let {
+                            runCatching {
+                                CloudFolderSyncWorker.cancelPeriodicReconcile(appContext, it)
+                            }
+                        }
+                    }
+                }
+        }
+
+        // Flush a pending reading position when the app leaves the foreground.
+        // Without this, a process killed from the background would keep the
+        // position only in Room until the next startup merge.
+        installReadingPositionFlushOnBackground()
 
         if (_internalState.value.syncedFolders.any { it.localSyncEnabled }) {
             // SAF tree enumeration storms ContentResolver; run after first
@@ -2292,6 +2633,11 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun restoreReaderSessionIfNeeded() {
         val currentState = _internalState.value
+        // The persisted session is left untouched when startup should stop at the library, so
+        // choosing "open last book" later still resumes what was being read.
+        if (!mobileStartupBehaviorAllowsReaderRestore(currentState.startupBehavior)) {
+            return
+        }
         val readerSession = readerSessionState(currentState)
         if (!readerSession.canRestorePersistedReader || currentState.selectedPdfUri != null || currentState.selectedEpubUri != null) {
             return
@@ -2468,7 +2814,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     isFlat = type == FileType.FODT
                 )
 
-                FileType.MD, FileType.TXT, FileType.HTML, FileType.DOCX -> singleFileImporter.importSingleFile(
+                FileType.MD, FileType.TXT, FileType.HTML, FileType.DOCX, FileType.DOC -> singleFileImporter.importSingleFile(
                     inputStream = inputStream,
                     type = type,
                     originalBookNameHint = displayName,
@@ -2549,7 +2895,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun getDisplayPathFromUri(context: Context, uriString: String): String {
         val uri = uriString.toUri()
-        val fallbackName = WhiteBearPathAccess.documentTree(context, uri)?.name ?: "Unknown Folder"
+        val fallbackName = WhiteBearPathAccess.documentTree(context, uri)?.name ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_unknown_directory)
         if (DocumentsContract.isTreeUri(uri) && DocumentsContract.getTreeDocumentId(uri)
                 .isNotEmpty()
         ) {
@@ -2715,7 +3061,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 recentFilesRepository.deleteFilePermanently(listOf(bookId))
             }
 
-            showBanner("Deleted: $deletedPath")
+            showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_deleted_path, deletedPath))
             withContext(Dispatchers.Main) {
                 onDeleted()
             }
@@ -2749,15 +3095,38 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun getInstallationId(): String {
-        var installationId = prefs.getString(KEY_INSTALLATION_ID, null)
-        if (installationId == null) {
-            installationId = UUID.randomUUID().toString()
-            prefs.edit { putString(KEY_INSTALLATION_ID, installationId) }
-            Timber.d("Generated new stable installation ID: $installationId")
-        }
-        return installationId
-    }
+    private fun getInstallationId(): String = CloudInstallationId.get(appContext)
+
+    /**
+     * Shared-tag record of a library-side sync decision. Emitted next to the
+     * full trace so one `logcat -s EpistemeCloudSync` line answers "which side
+     * won, and did anything actually move?".
+     */
+    private fun logLibrarySyncDecision(
+        dir: String,
+        event: String,
+        result: String,
+        bookId: String,
+        local: RecentFileItem?,
+        // Accepts either representation: the merge loop compares against a
+        // RecentFileItem, the upload path against a BookMetadata.
+        remote: Any?,
+        details: String = "",
+    ) = cloudSyncEvent(
+        plane = CloudSyncPlaneLibrary,
+        dir = dir,
+        event = event,
+        result = result,
+        scope = cloudFolderSafeId(bookId),
+        device = syncDeviceLogLabel(),
+        local = local?.cloudSyncTraceSummary("local"),
+        remote = when (remote) {
+            is com.aryan.reader.data.BookMetadata -> remote.cloudSyncTraceSummary("remote")
+            is RecentFileItem -> remote.cloudSyncTraceSummary("remote")
+            else -> null
+        },
+        details = details,
+    )
 
     private fun getDeviceName(): String {
         val manufacturer = Build.MANUFACTURER
@@ -3139,6 +3508,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             FileType.HTML,
             FileType.FB2,
             FileType.DOCX,
+            FileType.DOC,
             FileType.ODT,
             FileType.FODT,
             FileType.PPTX -> AnnotationExportFormatter.fromEpubHighlights(
@@ -3336,6 +3706,197 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         queueCloudMetadataUpload(bookId, reason = "pdf_sidecar")
     }
 
+    // ---------------------------------------------------------------------
+    // Reading position: local-first, cloud-on-a-cadence.
+    //
+    // Every page change already writes Room (updateEpubReadingPosition /
+    // updatePdfReadingPosition), so nothing is lost by not pushing each of
+    // those writes. These helpers decide *when* the cloud copy catches up.
+    // ---------------------------------------------------------------------
+
+    /**
+     * Record that [bookId]'s local reading position needs a cloud flush and
+     * make sure the slow interval ticker is running. Deliberately does not
+     * touch the network: the Room row written just before this call is the
+     * durable record.
+     */
+    private fun scheduleReadingPositionFlush(bookId: String, reason: String) {
+        if (!uiState.value.isSyncEnabled) return
+        pendingReadingPositionFlushes.add(bookId)
+        logCloudSyncTrace {
+            "android.position.pending book=$bookId trigger=$reason pending=${pendingReadingPositionFlushes.size}"
+        }
+        // Local-only by design: this marks the book for a later cloud flush and
+        // never touches the network. Logged so "position saved but nothing
+        // reached the cloud" is explainable from one tag.
+        cloudSyncEvent(
+            plane = CloudSyncPlaneLibrary,
+            dir = CloudSyncDirNone,
+            event = "position_local_write",
+            scope = cloudFolderSafeId(bookId),
+            device = syncDeviceLogLabel(),
+            details = "trigger=$reason pending=${pendingReadingPositionFlushes.size} target=room",
+        )
+        if (readingPositionFlushJob?.isActive == true) return
+        readingPositionFlushJob = viewModelScope.launch {
+            // Leading-edge ticker: while reading continues this fires every
+            // CLOUD_READING_POSITION_FLUSH_INTERVAL_MILLIS, and the loop exits
+            // once nothing is pending, so an idle app holds no timer.
+            while (isActive && pendingReadingPositionFlushes.isNotEmpty()) {
+                delay(CLOUD_READING_POSITION_FLUSH_INTERVAL_MILLIS)
+                flushPendingReadingPositions(reason = "interval")
+            }
+        }
+    }
+
+    /**
+     * Push every book whose local position changed since the last flush. A
+     * flush already in flight wins; the caller re-marks on its next save.
+     */
+    private suspend fun flushPendingReadingPositions(reason: String) {
+        if (pendingReadingPositionFlushes.isEmpty()) return
+        if (!readingPositionFlushLock.tryLock()) return
+        try {
+            val bookIds = pendingReadingPositionFlushes.toList()
+            if (bookIds.isEmpty()) return
+            pendingReadingPositionFlushes.removeAll(bookIds.toSet())
+            cloudSyncEvent(
+                plane = CloudSyncPlaneLibrary,
+                dir = CloudSyncDirPush,
+                event = "position_batch_flush",
+                scope = "batch",
+                device = syncDeviceLogLabel(),
+                details = "trigger=$reason books=${bookIds.size}",
+            )
+            for (bookId in bookIds) {
+                flushBookMetadataToCloud(bookId, reason)
+            }
+        } finally {
+            readingPositionFlushLock.unlock()
+        }
+    }
+
+    /**
+     * Single entry point for pushing one book's metadata to its remote of
+     * record.
+     *
+     * Library books go to Firestore via [uploadSingleBookMetadata]. Folder
+     * books must NOT: that function bails out with `reason=folder_book`, which
+     * is why folder reading position historically only reached Drive when the
+     * reader was closed. Their remote is the sidecar file plus the folder
+     * manifest, so they go through [folderMirrorStore] instead.
+     */
+    private suspend fun flushBookMetadataToCloud(bookId: String, reason: String) {
+        // Cloud/sidecar reads still come from the legacy library row; copy the latest progress
+        // just before reading it. This runs on the slow flush cadence, not on every page turn.
+        bookStore.mirrorReadingProgressToRecentFiles(bookId)
+        val book = bookStore.getFileByBookId(bookId)
+        val isFolderBook = book?.sourceFolderUri != null
+        if (!shouldFlushBookMetadataToCloud(isFolderBook, uiState.value.isSyncEnabled)) return
+        if (book == null) {
+            logCloudSyncTrace { "android.flush.skip reason=missing_local book=$bookId trigger=$reason" }
+            cloudSyncEvent(
+                plane = CloudSyncPlaneLibrary,
+                dir = CloudSyncDirNone,
+                event = "position_flush",
+                result = "blocked:missing_local",
+                scope = cloudFolderSafeId(bookId),
+                device = syncDeviceLogLabel(),
+                details = "trigger=$reason",
+            )
+            return
+        }
+        cloudSyncEvent(
+            plane = if (isFolderBook) CloudSyncPlaneFolder else CloudSyncPlaneLibrary,
+            dir = CloudSyncDirPush,
+            event = "position_flush_start",
+            scope = cloudFolderSafeId(bookId),
+            device = syncDeviceLogLabel(),
+            local = book.cloudSyncTraceSummary("local"),
+            details = "trigger=$reason target=${if (isFolderBook) "sidecar" else "firestore"}",
+        )
+        if (isFolderBook) {
+            logCloudSyncTrace { "android.flush.sidecar book=$bookId trigger=$reason" }
+            val saved = folderMirrorStore.syncLocalMetadataToFolder(bookId, force = true)
+            if (!saved) {
+                // Re-mark so the next flush retries instead of losing the
+                // position for this book entirely.
+                pendingReadingPositionFlushes.add(bookId)
+                Timber.tag("FolderAnnotationSync").w(
+                    "Folder metadata sidecar write failed; will retry on next flush: $bookId"
+                )
+            }
+            FolderAnnotationExportWorker.markPending(
+                context = appContext,
+                bookId = bookId,
+                reason = reason,
+                immediate = false,
+            )
+            cloudSyncEvent(
+                plane = CloudSyncPlaneFolder,
+                dir = CloudSyncDirPush,
+                event = "position_flush_end",
+                result = if (saved) "ok" else "error:sidecar_write",
+                scope = cloudFolderSafeId(bookId),
+                device = syncDeviceLogLabel(),
+                local = book.cloudSyncTraceSummary("local"),
+                details = "trigger=$reason sidecarSaved=$saved",
+            )
+            return
+        }
+        logCloudSyncTrace { "android.flush.firestore book=$bookId trigger=$reason" }
+        uploadSingleBookMetadata(book)
+        cloudSyncEvent(
+            plane = CloudSyncPlaneLibrary,
+            dir = CloudSyncDirPush,
+            event = "position_flush_end",
+            scope = cloudFolderSafeId(bookId),
+            device = syncDeviceLogLabel(),
+            local = book.cloudSyncTraceSummary("local"),
+            details = "trigger=$reason target=firestore",
+        )
+    }
+
+    /** Cached because every log line derives a label from it. */
+    private var syncDeviceLogLabelCache: String? = null
+
+    private fun syncDeviceLogLabel(): String = syncDeviceLogLabelCache
+        ?: CloudInstallationId.get(appContext)
+            .let { cloudSyncDeviceLabel(it) }
+            .also { syncDeviceLogLabelCache = it }
+
+    /**
+     * Flush on the way to the background. `onStop` counting mirrors
+     * `CloudFolderHeadListenerCoordinator`: the last activity stopping means
+     * the process may be killed shortly after, which is the last cheap moment
+     * to make the cloud copy match Room.
+     */
+    private fun installReadingPositionFlushOnBackground() {
+        val application = getApplication<Application>() as? Application ?: return
+        application.registerActivityLifecycleCallbacks(
+            object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+                override fun onActivityStarted(activity: Activity) {
+                    startedActivityCountForFlush++
+                }
+
+                override fun onActivityResumed(activity: Activity) = Unit
+                override fun onActivityPaused(activity: Activity) = Unit
+                override fun onActivityStopped(activity: Activity) {
+                    startedActivityCountForFlush--
+                    if (startedActivityCountForFlush > 0) return
+                    startedActivityCountForFlush = 0
+                    viewModelScope.launch(Dispatchers.IO) {
+                        flushPendingReadingPositions(reason = "app_background")
+                    }
+                }
+
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+                override fun onActivityDestroyed(activity: Activity) = Unit
+            }
+        )
+    }
+
     suspend fun onPdfSidecarsCommitted(bookId: String, reason: String, immediate: Boolean) {
         val book = bookStore.getFileByBookId(bookId)
         if (book?.sourceFolderUri != null) {
@@ -3444,12 +4005,14 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                             "localContentTs=${bookForMetadata.fileContentModifiedTimestamp} " +
                             "remoteContentTs=${remoteForContent?.fileContentModifiedTimestamp ?: 0L}"
                     }
-                    val uploadedFile = googleDriveRepository.uploadFile(
-                        accessToken,
-                        bookForMetadata.bookId,
-                        source,
-                        bookForMetadata.type
-                    )
+                    val uploadedFile = bookContentUploadGate.withPermit {
+                        googleDriveRepository.uploadFile(
+                            accessToken,
+                            bookForMetadata.bookId,
+                            source,
+                            bookForMetadata.type
+                        )
+                    }
                     if (uploadedFile == null) {
                         logCloudSyncTrace { "android.upload.content_guard_failed book=${bookForMetadata.bookId}" }
                         return@launch
@@ -3778,6 +4341,16 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                         readingPositionModifiedTimestamp = readingPositionTimestamp
                     )
                 )
+                logLibrarySyncDecision(
+                    dir = if (remoteReadingPositionWins) CloudSyncDirPull else CloudSyncDirPush,
+                    event = "library_metadata_publish",
+                    result = "ok",
+                    bookId = book.bookId,
+                    local = metadataBook,
+                    remote = remoteMetadata,
+                    details = "newTs=$newTimestamp readTs=$readingPositionTimestamp " +
+                        "remoteWins=${remoteMetadataWins} positionRemoteWins=$remoteReadingPositionWins",
+                )
                 logCloudAnnotationSyncTrace {
                     "android.upload.metadata_success book=${bookForMetadata.bookId} newTs=$newTimestamp " +
                         "readTs=$readingPositionTimestamp hasAnnotations=$syncedHasAnnotations " +
@@ -3932,7 +4505,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 initialLocator = null,
                 initialPageInBook = null,
                 initialPageInBookIsExplicit = false,
-                isOpeningFromTtsNotification = false
+                isOpeningFromTtsNotification = false,
+                librarySearchDeepLink = null
             )
         }
         if (!isTemporaryExternalSession) {
@@ -3988,7 +4562,13 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     "event=reader_state_wait_start operation=$closeOperation correlation=$closeCorrelation " +
                         "book=${cloudFolderSafeId(closingBookId)} source=${cloudFolderSafeUri(uriString.toUri())}",
                 )
+                // The close flush drains this book's pending entry, so a
+                // position saved moments before closing cannot be re-pushed
+                // by the interval ticker afterwards.
+                closingBookId?.let { pendingReadingPositionFlushes.remove(it) }
                 awaitReaderStateWrites(uriString, closingBookId)
+                // One library-row write per close, not one per page turn.
+                closingBookId?.let { bookStore.mirrorReadingProgressToRecentFiles(it) }
                 cloudFolderLogD(
                     "event=reader_state_wait_end operation=$closeOperation correlation=$closeCorrelation " +
                         "book=${cloudFolderSafeId(closingBookId)} result=complete",
@@ -4007,27 +4587,32 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                         logCloudSyncTrace { "android.reader.close_upload_skip reason=already_uploading ${it.cloudSyncTraceSummary()}" }
                         return@launch
                     }
-                    if (uiState.value.isSyncEnabled) {
+                    // Folder books flush even with cloud sync off: their
+                    // sidecar is local, and that is the only copy a reader
+                    // without an account has.
+                    if (uiState.value.isSyncEnabled || it.sourceFolderUri != null) {
                         logCloudSyncTrace { "android.reader.close_upload_start ${it.cloudSyncTraceSummary()}" }
                         Timber.d("Book closed, triggering metadata sync for ${it.bookId}")
-                        uploadSingleBookMetadata(it)
+                        // One entry point for both book kinds: Firestore for
+                        // library books, sidecar + folder manifest for folder
+                        // books. Previously this called uploadSingleBookMetadata
+                        // (which no-ops for folder books) and then duplicated the
+                        // folder branch inline.
+                        flushBookMetadataToCloud(it.bookId, reason = "reader_close")
                     } else {
                         logCloudSyncTrace { "android.reader.close_upload_skip reason=sync_disabled ${it.cloudSyncTraceSummary()}" }
                     }
 
                     if (it.sourceFolderUri != null) {
-                        Timber.tag("FolderAnnotationSync")
-                            .d("Book closed (Folder Linked), syncing metadata and scheduling annotations: ${it.bookId}")
-                        val metadataSaved = folderMirrorStore.syncLocalMetadataToFolder(it.bookId, force = true)
+                        // The sidecar commit itself is logged by
+                        // flushBookMetadataToCloud, which ran above.
                         cloudFolderLogD(
                             "event=reader_close_sidecar_commit operation=$closeOperation correlation=$closeCorrelation " +
-                                "book=${cloudFolderSafeId(it.bookId)} result=${if (metadataSaved) "success" else "failure"}",
+                                "book=${cloudFolderSafeId(it.bookId)} result=delegated",
                         )
-                        if (!metadataSaved) {
-                            Timber.tag("FolderAnnotationSync").w(
-                                "Book close metadata sidecar write failed; keeping local state for retry: ${it.bookId}"
-                            )
-                        }
+                        // Close is the last chance to carry annotations too, so
+                        // this one stays immediate rather than waiting for the
+                        // batched export.
                         FolderAnnotationExportWorker.markPending(
                             context = appContext,
                             bookId = it.bookId,
@@ -4092,6 +4677,10 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                             bookId = bookId,
                             chapterIndex = nextIdx,
                             totalChapters = totalChapters,
+                            // Continue the session across the chapter hand-off (Android benchmark:
+                            // KEY_CONTINUE_SESSION). Starting a fresh session here tore down and
+                            // rebuilt the engine at every chapter while listening in the background.
+                            continueSession = true,
                             ttsMode = mode,
                             playbackSource = "READER",
                             authToken = token
@@ -4104,9 +4693,9 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     if (cfi != null) {
                         val locator = locatorConverter.getLocatorFromCfi(book, nextIdx, cfi, bookId)
                         if (locator != null) {
-                            bookStore.getFileByBookId(bookId)?.uriString?.let { uriString ->
-                                bookStore.updateEpubReadingPosition(uriString, locator, cfi, 0f)
-                            }
+                            // The row id is already known here; the write addresses it directly
+                            // instead of reading the row back just to get its URI.
+                            bookStore.updateEpubReadingPosition(bookId, locator, cfi, 0f)
                         }
                     }
                     break
@@ -4224,7 +4813,12 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     // choice write (binding saved, preference write failed)
                     // so the global prompt remains retryable.
                     .filter { it.rootId in pendingRootIds }
-                    .sortedWith(compareBy({ it.name.lowercase() }, { it.rootId }))
+                    .sortedWith(
+                        Comparator { a, b ->
+                            val nameCmp = compareNatural(a.name, b.name)
+                            if (nameCmp != 0) nameCmp else a.rootId.compareTo(b.rootId)
+                        }
+                    )
                     .firstOrNull()
                 val stats = roots.associate { it.rootId to it.stats }
                 // A sign-in transition can race this refresh. Never publish
@@ -4296,7 +4890,10 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 _cloudFolderRootStats.value = stats
                 _cloudFolderLocalInventories.value = localInventories
                 _cloudFolderRoots.value = roots.sortedWith(
-                    compareBy<CloudFolderRoot> { it.name.lowercase() }.thenBy { it.rootId },
+                    Comparator { a, b ->
+                        val nameCmp = compareNatural(a.name, b.name)
+                        if (nameCmp != 0) nameCmp else a.rootId.compareTo(b.rootId)
+                    },
                 )
                 _cloudFolderBindings.value = bindings
                 _cloudFolderSyncProgress.value = syncProgress
@@ -5518,6 +6115,22 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             ?.let { accountId -> CloudFolderSyncPrefs.load(appContext, accountId) }
             ?: CloudFolderSyncSelection.Default
 
+    /**
+     * A setting changed outside the screen — an agent's write. The app's own writes already
+     * refresh the screen; this is the door the agent's come in by.
+     */
+    internal fun notifyAgentSettingsChanged() {
+        _prefsUpdateFlow.value = System.currentTimeMillis()
+    }
+
+    /**
+     * Syncs the library with the signed-in account now, the way a person's sync gesture does.
+     * Silence when there is nothing to sync to; the caller reports that before getting here.
+     */
+    fun syncLibraryWithCloud() {
+        syncWithCloud(showBanner = false)
+    }
+
     fun setCloudFolderSyncSelection(selection: CloudFolderSyncSelection) {
         val accountId = activeCloudFolderSyncAccountId() ?: run {
             Timber.w("Ignoring cloud-folder selection without an entitled Pro account")
@@ -6078,11 +6691,14 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             val deviceId = getInstallationId()
+            // A failed remote read must be reported to the catch below, not
+            // cancel this scope: an `async` failure inside `coroutineScope` is
+            // rethrown at the scope boundary, after that catch.
             val remoteBooksDeferred = async(Dispatchers.IO) {
-                firestoreRepository.getAllBooks(currentUser.uid)
+                captureRemoteFailure { firestoreRepository.getAllBooks(currentUser.uid) }
             }
             val remoteShelvesDeferred = async(Dispatchers.IO) {
-                firestoreRepository.getAllShelves(currentUser.uid)
+                captureRemoteFailure { firestoreRepository.getAllShelves(currentUser.uid) }
             }
             val localBooks = withContext(Dispatchers.IO) {
                 val allFiles = bookStore.getAllFilesForSync()
@@ -6096,9 +6712,9 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     .filterNot { it.isManualOnlyReaderFile() }
             }
 
-            val remoteBooks = remoteBooksDeferred.await()
+            val remoteBooks = remoteBooksDeferred.await().getOrThrow()
                 .filterNot { it.isManualOnlyReaderFile() }
-            val rawRemoteShelves = remoteShelvesDeferred.await()
+            val rawRemoteShelves = remoteShelvesDeferred.await().getOrThrow()
             val initialDriveFiles = withContext(Dispatchers.IO) {
                 googleDriveRepository.getFilesOrThrow(accessToken).files.associateBy { it.name }
             }
@@ -6309,11 +6925,31 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                             pendingContentDownloads += bookId
                         }
 
+                        logLibrarySyncDecision(
+                            dir = CloudSyncDirNone,
+                            event = "library_merge_decision",
+                            result = "compared",
+                            bookId = bookId,
+                            local = effectiveLocal,
+                            remote = remoteItem,
+                            details = "localTs=${effectiveLocal.lastModifiedTimestamp} " +
+                                "remoteTs=${remote.lastModifiedTimestamp} " +
+                                "localReadTs=$localReadingTimestamp remoteReadTs=$remoteReadingTimestamp",
+                        )
                         if (shouldUploadLocalCloudBookMetadataUpdate(
                                 localModifiedTimestamp = effectiveLocal.lastModifiedTimestamp,
                                 remoteModifiedTimestamp = remote.lastModifiedTimestamp
                             )
                         ) {
+                            logLibrarySyncDecision(
+                                dir = CloudSyncDirPush,
+                                event = "library_merge_decision",
+                                result = "push",
+                                bookId = bookId,
+                                local = effectiveLocal,
+                                remote = remoteItem,
+                                details = "reason=local_newer",
+                            )
                             logCloudSyncTrace {
                                 "android.full_sync.decision action=upload_local book=$bookId " +
                                     "localTs=${effectiveLocal.lastModifiedTimestamp} remoteTs=${remote.lastModifiedTimestamp} " +
@@ -6642,10 +7278,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                         "appliedAnnTs=$appliedAnnotationTimestamp rawPreview=${jsonString.take(80).replace('\n', ' ')}"
                 }
 
-                val inkFile = pdfAnnotationRepository.getAnnotationFileForSync(bookId) ?: File(
-                    appContext.filesDir, "annotations/annotation_$bookId.json"
-                )
-                val deletedInkFile = File(appContext.filesDir, "annotations/deleted_annotation_$bookId.json")
+                val inkFile = pdfAnnotationRepository.getAnnotationFilePath(bookId)
+                val deletedInkFile = pdfAnnotationRepository.getDeletedAnnotationsFilePath(bookId)
                 val richTextFile = pdfRichTextRepository.getFileForSync(bookId)
                 val layoutFile = pageLayoutRepository.getLayoutFile(bookId)
                 val textBoxFile = pdfTextBoxRepository.getFileForSync(bookId)
@@ -6808,7 +7442,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         val existingItem = bookStore.getFileByBookId(bookId)
         val displayName = customDisplayName ?: existingItem?.displayName ?: getFileNameFromUri(
             uri, appContext
-        ) ?: "Unknown File"
+        ) ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_unknown_file)
 
         var coverPath: String? = bundleResult?.coverCachePath
         var title: String? = bundleResult?.title
@@ -6906,12 +7540,33 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             seriesIndex = seriesIndex ?: finalBookMetadata.seriesIndex
             description = description ?: finalBookMetadata.description
         } else if (type in PDF_VIEWER_FILE_TYPES) {
+            if (type in COMIC_ARCHIVE_FILE_TYPES && uri.scheme != "opds-pse") {
+                // A streamed OPDS comic has no archive to read; only local files
+                // carry a ComicInfo.xml sidecar.
+                val comicMetadata = runCatching {
+                    ComicInfoArchiveReader.read(
+                        type = type,
+                        openStream = { appContext.contentResolver.openInputStream(uri) },
+                        openFileDescriptor = { appContext.contentResolver.openFileDescriptor(uri, "r") },
+                        cacheDir = appContext.cacheDir
+                    )
+                }.onFailure { Timber.w(it, "Failed to extract ComicInfo.xml for $displayName") }
+                    .getOrNull()
+
+                title = title ?: comicMetadata?.title?.takeIf { it.isNotBlank() && !it.equals("content", ignoreCase = true) }
+                author = author ?: comicMetadata?.author?.takeIf {
+                    it.isNotBlank() && !it.equals("Unknown", ignoreCase = true)
+                }
+                description = description ?: comicMetadata?.description
+                seriesName = seriesName ?: comicMetadata?.seriesName
+                seriesIndex = seriesIndex ?: comicMetadata?.seriesIndex
+            }
             title = title ?: displayName
 
             if (type == FileType.PDF) {
                 try {
                     appContext.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                        PdfiumEngineProvider.withPdfium {
+                        PdfiumEngineProvider.withPdfiumBackground {
                             PdfiumCoreProvider.core.newDocument(pfd).use { pdfDocument ->
                                 val meta = pdfDocument.getDocumentMeta()
 
@@ -6946,49 +7601,9 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                         coverPath = bookArtifactStore.saveCoverToCache(coverBitmap, uri)
                     }
                 }
-            } else if (uri.scheme != "opds-pse" && type in COMIC_ARCHIVE_FILE_TYPES) {
-                if (coverPath == null) {
-                    var cacheFile: File? = null
-                    try {
-                        cacheFile = File(appContext.cacheDir, "temp_archive_cover_${System.currentTimeMillis()}.${type.name.lowercase()}")
-                        withContext(Dispatchers.IO) {
-                            appContext.contentResolver.openInputStream(uri)?.use { input ->
-                                cacheFile.outputStream().use { output -> input.copyTo(output) }
-                            }
-                        }
-                        val archiveDoc = com.aryan.reader.pdf.ArchiveDocumentWrapper(cacheFile)
-                        if (archiveDoc.getPageCount() > 0) {
-                            val page = archiveDoc.openPage(0)
-                            if (page != null) {
-                                val w = page.getPageWidthPoint()
-                                val h = page.getPageHeightPoint()
-                                if (w > 0 && h > 0) {
-                                    val targetHeight = 800
-                                    val targetWidth = (targetHeight * (w.toFloat() / h.toFloat())).toInt()
-                                    if (targetWidth > 0) {
-                                        val bitmap = createBitmap(targetWidth, targetHeight)
-                                        page.renderPageBitmap(bitmap, 0, 0, targetWidth, targetHeight, false)
-                                        coverPath = bookArtifactStore.saveCoverToCache(bitmap, uri)
-                                    }
-                                }
-                                page.close()
-                            }
-                        }
-                        archiveDoc.close()
-                    } catch (e: Exception) {
-                        Timber.e(e, "Error generating comic archive cover")
-                    } finally {
-                        try {
-                            if (cacheFile?.exists() == true) {
-                                val deleted = cacheFile.delete()
-                                if (deleted) Timber.d("Successfully deleted temp archive file: ${cacheFile.name}")
-                            }
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to delete temp archive file")
-                        }
-                    }
-                }
             }
+            // Comic archives intentionally fall through to the generic thumbnail below: it renders
+            // page one from the CBZ stream itself instead of copying the whole archive into cache.
         }
         if (coverPath == null) {
             val thumbnailItem = RecentFileItem(
@@ -7053,14 +7668,32 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         bookStore.addRecentFile(newItem)
         Timber.i("Added/Updated $displayName ($type) to recent files via repository.")
 
+        if (_internalState.value.libraryState.searchInsideFiles) {
+            val entry = GlobalSearchSession.Entry(
+                bookId,
+                "$fileSize:$fileContentModifiedTimestamp",
+            )
+            // Without this every open re-enqueues the same hash: the worker
+            // runs only to discover the payload is already current.
+            viewModelScope.launch(Dispatchers.IO) {
+                if (globalSearchSession.isFresh(entry)) {
+                    GlobalSearchLog.d { "import index skipped bookId=$bookId fresh" }
+                    return@launch
+                }
+                GlobalSearchIndexer.enqueue(
+                    appContext,
+                    bookId,
+                    uri.toString(),
+                    type,
+                    displayName,
+                    entry.contentHash,
+                )
+            }
+        }
+
         if (isNewBook) {
             uploadNewBookAndMetadata(newItem)
         }
-    }
-
-    fun setRecentFilesLimit(limit: Int) {
-        _internalState.update { it.withSharedLibraryAction(SharedLibraryAction.RecentLimitChanged(limit)) }
-        prefs.edit { putInt(KEY_RECENT_FILES_LIMIT, limit) }
     }
 
     fun setSortOrder(sortOrder: SortOrder) {
@@ -7102,6 +7735,40 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         _internalState.update { it.copy(errorMessage = null) }
     }
 
+    /**
+     * Which library-id indexes a cache sweep has to build before it may delete anything.
+     *
+     * Both indexes cost O(library size) transient strings: one directory name per book and one
+     * `hashCode()` string per book. The cache usually holds none of the entries tested against them,
+     * so building them up front only allocates ahead of the reclaim - and on a nearly-full 256 MB heap
+     * that is the allocation that dies (a Crashlytics report caught `Integer.toString` in the middle of
+     * `sweepOrphanedCache`, before the sweep had freed a single file).
+     */
+    internal data class CacheSweepTargets(
+        val needsActiveBookDirs: Boolean,
+        val needsStreamHashes: Boolean,
+    ) {
+        /** Library row ids are only worth loading when at least one index is actually needed. */
+        val needsLibraryIds: Boolean get() = needsActiveBookDirs || needsStreamHashes
+
+        companion object {
+            fun of(entryNames: Sequence<String>): CacheSweepTargets {
+                var activeBookDirs = false
+                var streamHashes = false
+                for (name in entryNames) {
+                    if (!activeBookDirs && ImportedFileCache.isActiveBookDir(name)) {
+                        activeBookDirs = true
+                    }
+                    if (!streamHashes && name.startsWith(OPDS_STREAM_CACHE_PREFIX)) {
+                        streamHashes = true
+                    }
+                    if (activeBookDirs && streamHashes) break
+                }
+                return CacheSweepTargets(activeBookDirs, streamHashes)
+            }
+        }
+    }
+
     private fun sweepOrphanedCache() {
         viewModelScope.launch(Dispatchers.IO) {
             Timber.d("Running Cache Sweeper to clean up orphaned temporary files...")
@@ -7110,17 +7777,38 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 if (!cacheDir.exists()) return@launch
 
                 val oneHourAgo = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1)
-                val allDbIds = bookStore.getAllFilesForSync().map { it.bookId }.toSet()
-                val validStreamHashes = allDbIds.map { it.hashCode().toString() }.toSet()
-                val validActiveBookCacheDirs = allDbIds.mapTo(mutableSetOf()) {
-                    ImportedFileCache.activeBookDirName(it)
+                // Snapshot the entries once: what the cache holds decides whether the O(library)
+                // indexes below are built at all.
+                val cacheEntries = cacheDir.listFiles().orEmpty()
+                val sweepTargets = CacheSweepTargets.of(cacheEntries.asSequence().map { it.name })
+                val libraryIds = if (sweepTargets.needsLibraryIds) {
+                    bookStore.getAllBookIdsForMaintenance()
+                } else {
+                    emptySet()
+                }
+                val validStreamHashes = if (sweepTargets.needsStreamHashes) {
+                    libraryIds.mapTo(HashSet(libraryIds.size)) { it.hashCode().toString() }
+                } else {
+                    emptySet()
+                }
+                val validActiveBookCacheDirs = if (sweepTargets.needsActiveBookDirs) {
+                    libraryIds.mapTo(HashSet(libraryIds.size)) {
+                        ImportedFileCache.activeBookDirName(it)
+                    }
+                } else {
+                    emptySet()
                 }
                 ImportedFileCache.deleteStaleTemporaryBookDirs(appContext, TimeUnit.HOURS.toMillis(1))
                 AndroidShareArtifactManager.sweep(appContext).takeIf { it > 0 }?.let { deletedCount ->
                     Timber.d("Sweeper cleaned $deletedCount expired share artifacts")
                 }
+                // Cover saves delete exactly the file they replace, so this walk only collects
+                // leftovers from failed writes or imports that never committed.
+                bookArtifactStore.pruneCoverCache().takeIf { it > 0 }?.let { pruned ->
+                    Timber.d("Sweeper pruned $pruned orphaned cover files")
+                }
 
-                cacheDir.listFiles()?.forEach { file ->
+                cacheEntries.forEach { file ->
                     val name = file.name
                     if (name.startsWith("temp_") || name.startsWith("sync_bundle_")) {
                         if (file.lastModified() < oneHourAgo) {
@@ -7129,12 +7817,12 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     } else if (ImportedFileCache.isActiveBookDir(name)) {
                         val legacyBookId = name.removePrefix("imported_file_")
-                        if (name !in validActiveBookCacheDirs && legacyBookId !in allDbIds && file.lastModified() < oneHourAgo) {
+                        if (name !in validActiveBookCacheDirs && legacyBookId !in libraryIds && file.lastModified() < oneHourAgo) {
                             val deleted = file.deleteRecursively()
                             if (deleted) Timber.d("Sweeper cleaned orphaned extracted cache: $name")
                         }
-                    } else if (name.startsWith("opds_stream_")) {
-                        val bookIdHash = name.removePrefix("opds_stream_")
+                    } else if (name.startsWith(OPDS_STREAM_CACHE_PREFIX)) {
+                        val bookIdHash = name.removePrefix(OPDS_STREAM_CACHE_PREFIX)
                         if (bookIdHash !in validStreamHashes) {
                             val deleted = if (file.isDirectory) file.deleteRecursively() else file.delete()
                             if (deleted) Timber.d("Sweeper cleaned orphaned OPDS stream cache for hash: $bookIdHash")
@@ -7209,12 +7897,13 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
 
             withContext(Dispatchers.IO) {
                 for (externalUri in uris) {
-                    val importResult = prepareBookForImport(externalUri)
-                    if (importResult != null) {
+                    val prepared = prepareBookForImport(externalUri)
+                    if (prepared is PreparedImport.Ready) {
+                        val importResult = prepared.import
                         val internalUri = importResult.internalUri
                         val bookId = importResult.bookId
                         val type = importResult.type
-                        val displayName = getFileNameFromUri(externalUri, appContext) ?: "Unknown File"
+                        val displayName = getFileNameFromUri(externalUri, appContext) ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_unknown_file)
 
                         addFileToRecent(
                             uri = internalUri,
@@ -7270,6 +7959,47 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
     }
+
+    /**
+     * Files [uris] into the library and reports what happened to each, without opening any of
+     * them. [onFilesSelected] is the person's path — it adds the books and leaves the feedback
+     * to a banner; an agent asks here so it can say which files landed.
+     */
+    suspend fun importIntoLibrary(uris: List<Uri>): List<LibraryImportOutcome> =
+        withContext(Dispatchers.IO) {
+            uris.map { uri ->
+                runCatching { prepareBookForImport(uri) }
+                    .fold(
+                        onSuccess = { prepared ->
+                            val ready = when (prepared) {
+                                is PreparedImport.Ready -> prepared.import
+                                is PreparedImport.Duplicate ->
+                                    return@fold LibraryImportOutcome.AlreadyPresent(prepared.bookId)
+                                PreparedImport.Unusable ->
+                                    return@fold LibraryImportOutcome.Failed(
+                                        appContext.getString(R.string.error_import_file_failed),
+                                    )
+                            }
+                            addFileToRecent(
+                                uri = ready.internalUri,
+                                type = ready.type,
+                                bookId = ready.bookId,
+                                customDisplayName = getFileNameFromUri(uri, appContext) ?: "Unknown File",
+                                isRecent = false,
+                                sourceFolderUri = null,
+                                bundleResult = ready.bundleResult,
+                            )
+                            LibraryImportOutcome.Imported(bookId = ready.bookId)
+                        },
+                        onFailure = { error ->
+                            LibraryImportOutcome.Failed(
+                                message = error.message
+                                    ?: appContext.getString(R.string.error_import_file_failed),
+                            )
+                        },
+                    )
+            }
+        }
 
     fun onFileSelected(
         uri: Uri,
@@ -7388,9 +8118,10 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val importResult = prepareBookForImport(externalUri)
+                val prepared = prepareBookForImport(externalUri)
 
-                if (importResult != null) {
+                if (prepared is PreparedImport.Ready) {
+                    val importResult = prepared.import
                     val internalUri = importResult.internalUri
                     val bookId = importResult.bookId
                     val type = importResult.type
@@ -7401,7 +8132,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                             isTemporaryExternalIntent = isTemporaryExternalIntent
                         )
                     }
-                    val displayName = getFileNameFromUri(externalUri, appContext) ?: "Unknown File"
+                    val displayName = getFileNameFromUri(externalUri, appContext) ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_unknown_file)
                     openBook(
                         internalUri, bookId = bookId, type = type,
                         originalDisplayName = displayName, bundleResult = importResult.bundleResult
@@ -7475,7 +8206,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
-            val displayName = getFileNameFromUri(externalUri, appContext) ?: "Temporary File"
+            val displayName = getFileNameFromUri(externalUri, appContext) ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_temporary_file)
             val bookId = "temporary-${UUID.randomUUID()}"
             trackExternalOpenForClose(
                 bookId = bookId,
@@ -7494,33 +8225,31 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun saveHighlights(bookId: String, highlightsJson: String) {
         viewModelScope.launch {
-            val currentBookUri = _internalState.value.selectedPdfUri ?: _internalState.value.selectedEpubUri
-            if (currentBookUri != null) {
-                bookRowForReaderUri(currentBookUri)?.let { item ->
-                    if (annotationJsonEquivalentForNoop(item.highlightsJson, highlightsJson)) {
-                        logCloudSyncTrace {
-                            "android.reader.highlights_save_noop book=${item.bookId} highlights=${highlightsJson.cloudSyncAnnotationSummary()}"
-                        }
-                        return@launch
-                    }
-                    logCloudSyncTrace {
-                        "android.reader.highlights_save book=${item.bookId} highlights=${highlightsJson.cloudSyncAnnotationSummary()}"
-                    }
-                    bookStore.updateHighlights(item.bookId, highlightsJson)
+            // Never attribute a highlight save to whichever book happens to be
+            // selected when the write runs: the caller knows the book the
+            // highlights belong to. The URI fallback only serves callers that
+            // could not supply a book id at all.
+            val stableBookId = bookId.trim()
+            val targetBookId = stableBookId.takeIf { it.isNotBlank() }
+                ?: _internalState.value.let { state ->
+                    (state.selectedPdfUri ?: state.selectedEpubUri)
+                        ?.let { uri -> bookRowForReaderUri(uri)?.bookId }
                 }
-            } else if (bookId.isNotBlank()) {
-                val existing = bookStore.getFileByBookId(bookId)
-                if (annotationJsonEquivalentForNoop(existing?.highlightsJson, highlightsJson)) {
-                    logCloudSyncTrace {
-                        "android.reader.highlights_save_noop book=$bookId highlights=${highlightsJson.cloudSyncAnnotationSummary()}"
-                    }
-                    return@launch
-                }
-                logCloudSyncTrace {
-                    "android.reader.highlights_save book=$bookId highlights=${highlightsJson.cloudSyncAnnotationSummary()}"
-                }
-                bookStore.updateHighlights(bookId, highlightsJson)
+            if (targetBookId == null) {
+                Timber.w("saveHighlights: no book identity for write; dropping")
+                return@launch
             }
+            val existing = bookStore.getFileByBookId(targetBookId)
+            if (annotationJsonEquivalentForNoop(existing?.highlightsJson, highlightsJson)) {
+                logCloudSyncTrace {
+                    "android.reader.highlights_save_noop book=$targetBookId highlights=${highlightsJson.cloudSyncAnnotationSummary()}"
+                }
+                return@launch
+            }
+            logCloudSyncTrace {
+                "android.reader.highlights_save book=$targetBookId highlights=${highlightsJson.cloudSyncAnnotationSummary()}"
+            }
+            bookStore.updateHighlights(targetBookId, highlightsJson)
         }
     }
 
@@ -7532,12 +8261,19 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             Timber.tag("FileSwitch")
                 .d("Starting seamless switch to ${item.bookId}, position: $syncPosition")
 
+            // Callers hand us summary-projected items, which never carry
+            // bookmarks/highlights; pull the full row so the seamlessly
+            // opened reader starts with its saved state.
+            val effectiveItem = runCatching {
+                bookStore.getFileByBookId(item.bookId)
+            }.getOrNull() ?: item
+
             val stateUpdateDeferred = CompletableDeferred<Boolean>()
             pendingSwitchDeferred = stateUpdateDeferred
 
             _internalState.update { it.copy(isLoading = true, errorMessage = null) }
 
-            val uri = item.getOpenableUri(appContext) ?: run {
+            val uri = effectiveItem.getOpenableUri(appContext) ?: run {
                 _internalState.update {
                     it.copy(
                         isLoading = false, errorMessage = appContext.getString(R.string.error_file_location_not_found)
@@ -7548,8 +8284,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
-            val type = item.type
-            val bookId = item.bookId
+            val type = effectiveItem.type
+            val bookId = effectiveItem.bookId
 
             if (type in PDF_VIEWER_FILE_TYPES) {
                 persistReaderSession(bookId, type)
@@ -7564,7 +8300,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                         initialPageInBook = syncPosition,
                         initialPageInBookIsExplicit = true,
                         isOpeningFromTtsNotification = false,
-                        initialBookmarksJson = item.bookmarksJson,
+                        initialBookmarksJson = effectiveItem.bookmarksJson,
                     )
                 }
 
@@ -7574,7 +8310,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     uri,
                     type,
                     bookId,
-                    customDisplayName = item.displayName,
+                    customDisplayName = effectiveItem.displayName,
                     isRecent = true,
                     sourceFolderUri = null
                 )
@@ -7586,7 +8322,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             } else if (type in EPUB_READER_FILE_TYPES) {
                 persistReaderSession(bookId, type)
                 try {
-                    val epubBook = restoreEpubReaderBook(type, bookId, item.displayName, uri)
+                    val epubBook = restoreEpubReaderBook(type, bookId, effectiveItem.displayName, uri)
                     _internalState.update { state ->
                         markReaderSessionReady(
                             startReaderSession(state, bookId, type),
@@ -7599,8 +8335,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                                 chapterIndex = syncPosition, blockIndex = 0, charOffset = 0
                             ),
                             initialCfi = null,
-                            initialBookmarksJson = item.bookmarksJson,
-                            initialHighlightsJson = item.highlightsJson,
+                            initialBookmarksJson = effectiveItem.bookmarksJson,
+                            initialHighlightsJson = effectiveItem.highlightsJson,
                         )
                     }
 
@@ -7611,7 +8347,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                         type,
                         bookId,
                         epubBook,
-                        item.displayName,
+                        effectiveItem.displayName,
                         isRecent = true,
                         sourceFolderUri = null
                     )
@@ -7656,12 +8392,21 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val existing = bookStore.getFileByBookId(reflowBookId)
             if (existing != null) {
-                if (autoOpenPage != null) {
-                    switchToFileSeamlessly(existing, autoOpenPage)
+                // A Text View written by an older generator is rebuilt rather than served: the
+                // heuristics that decide lines, paragraphs and headings changed under it, and the
+                // reader cannot tell it is stale. Deleting the row also drops its cached chapters, so
+                // the rebuild starts from the PDF again.
+                if (existing.isStaleReflowOutput()) {
+                    Timber.tag("PdfToMdPerf").d("reflow output stale | rebuilding | bookId=$pdfBookId")
+                    bookStore.deleteFilePermanently(listOf(reflowBookId))
                 } else {
-                    onRecentFileClicked(existing)
+                    if (autoOpenPage != null) {
+                        switchToFileSeamlessly(existing, autoOpenPage)
+                    } else {
+                        onRecentFileClicked(existing)
+                    }
+                    return@launch
                 }
-                return@launch
             }
 
             val inputData =
@@ -7733,10 +8478,24 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /**
+     * Whether this book's Text View output was written by an older generator.
+     *
+     * Only a derived reading answers: the file lives beside the source's artifacts, and a missing file
+     * counts as stale so the worker simply rebuilds it.
+     */
+    private fun RecentFileItem.isStaleReflowOutput(): Boolean {
+        if (!bookId.endsWith("_reflow")) return false
+        val file = AndroidBookArtifactPaths.reflowFile(appContext.filesDir, bookId.removeSuffix("_reflow"))
+        return PdfToHtmlGenerator.isStale(file)
+    }
+
     protected open suspend fun cleanupBookDataLocally(bookId: String) {
         pdfTextRepository.clearBookText(bookId)
         clearImportedFileCache(bookId)
         bookCacheDao.deleteEntireBookCache(bookId)
+        GlobalSearchIndexer.cancel(appContext, bookId)
+        globalSearchSession.remove(bookId)
     }
 
     private suspend fun clearImportedFileCache(bookId: String) {
@@ -7779,7 +8538,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         initialLocatorOverride: Locator? = null,
         initialCfiOverride: String? = null,
         preserveTtsOnOpen: Boolean = false,
-        persistToLibrary: Boolean = true
+        persistToLibrary: Boolean = true,
+        librarySearchDeepLink: SharedLibrarySearchDeepLink? = null
     ) {
         val openBookStartTime = System.currentTimeMillis()
         ReaderPerfLog.d("FileOpen start bookId=$bookId type=$type")
@@ -7796,26 +8556,30 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         val projectedState = uiState.value
         val availableBookIds = projectedState.rawLibraryFiles.mapTo(mutableSetOf()) { it.bookId }
         val currentTabState = reconcileTabState(_internalState.value, availableBookIds)
-        if (currentTabState.isTabsEnabled && type == FileType.PDF) {
-            if (bookId !in currentTabState.openTabIds) {
-                if (currentTabState.openTabIds.size >= MAX_OPEN_PDF_TABS) {
-                    viewModelScope.launch(Dispatchers.Main) {
-                        showBanner("Maximum of 20 tabs allowed. Please close a tab first.", isError = true)
-                    }
-                    return
+        // Every reader opens its own tab set. Reflow views (`<bookId>_reflow`) are derived from a
+        // PDF and reopened from it, so they never own a tab.
+        val tabKind = type.readerTabKind()
+        if (
+            currentTabState.isTabsEnabled &&
+            tabKind != null &&
+            !bookId.isDerivedReflowBookId()
+        ) {
+            if (!canOpenMobileTab(currentTabState.tabState.openBookIdsFor(tabKind), bookId)) {
+                viewModelScope.launch(Dispatchers.Main) {
+                    showBanner(
+                        appContext.getString(com.aryan.reader.R.string.wb_up_max_tabs, MAX_OPEN_TABS_PER_KIND),
+                        isError = true,
+                    )
                 }
+                return
             }
             val tabState = openBookTab(
                 current = currentTabState,
                 availableBookIds = availableBookIds,
+                kind = tabKind,
                 bookId = bookId
             )
-            persistTabState(tabState.openTabIds, tabState.activeTabBookId)
-            _internalState.update {
-                it.copy(
-                    tabState = tabState.tabState,
-                )
-            }
+            applyTabState(tabState.tabState)
         }
 
         if (uri.scheme != "opds-pse") {
@@ -7855,7 +8619,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     initialCfi = initialCfiOverride,
                     initialPageInBook = initialPageOverride,
                     initialPageInBookIsExplicit = isInitialPageExplicit,
-                    isOpeningFromTtsNotification = preserveTtsOnOpen
+                    isOpeningFromTtsNotification = preserveTtsOnOpen,
+                    librarySearchDeepLink = librarySearchDeepLink
                 )
             }
 
@@ -8308,40 +9073,51 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         Timber.d("Saving EPUB position locally: URI=$uri, Locator=$locator")
         enqueueReaderStateSave(uri.toString()) {
-            val existing = bookRowForReaderUri(uri)
-            existing?.let { book ->
+            // Resolve only the primary key: the old full 33-column read existed solely to log
+            // book metadata that this hot, per-page-turn path never used.
+            // 白い熊: on a miss, fall back to the lookup over the path ([bookRowForReaderUri]).
+            val bookId = bookStore.getBookIdByUri(uri.toString())
+                ?: bookRowForReaderUri(uri)?.bookId
+            bookId?.let {
                 logCloudSyncTrace {
-                    "android.reader.position_save_start book=${book.bookId} beforeTs=${book.lastModifiedTimestamp} " +
+                    "android.reader.position_save_start book=$it " +
                         "locator={chapter=${locator.chapterIndex} block=${locator.blockIndex} char=${locator.charOffset}} " +
                         "progress=$progress cfi=${cfiForWebView.cloudSyncPreview()}"
                 }
-                val positionOperation = cloudFolderOperationId("reader-position", book.bookId, "epub")
-                val positionCorrelation = cloudFolderSyncCorrelationId("reader-position", book.bookId, "epub")
+                val positionOperation = cloudFolderOperationId("reader-position", it, "epub")
+                val positionCorrelation = cloudFolderSyncCorrelationId("reader-position", it, "epub")
                 cloudFolderLogD(
                     "event=reader_position_save_start operation=$positionOperation correlation=$positionCorrelation " +
-                        "book=${cloudFolderSafeId(book.bookId)} kind=epub " +
-                        "beforeReadTs=${book.effectiveReadingPositionModifiedTimestamp()} " +
+                        "book=${cloudFolderSafeId(it)} kind=epub " +
                         "chapter=${locator.chapterIndex} block=${locator.blockIndex} char=${locator.charOffset} progress=$progress",
                 )
-                bookStore.updateEpubReadingPosition(
-                    uriString = book.uriString ?: uri.toString(),
+                val positionWritten = bookStore.updateEpubReadingPosition(
+                    bookId = it,
                     locator = locator,
                     cfiForWebView = cfiForWebView,
                     progress = progress
                 )
-                val updated = bookStore.getFileByBookId(book.bookId)
+                if (it.isDerivedReflowBookId()) {
+                    val sourcePdfId = it.removeSuffix("_reflow")
+                    if (bookStore.updatePdfReadingProgressFromReflow(sourcePdfId, progress)) {
+                        scheduleReadingPositionFlush(sourcePdfId, reason = "reflow_pdf_position")
+                    }
+                }
+                val writeResult = if (positionWritten) "success" else "missing"
                 logCloudSyncTrace {
-                    "android.reader.position_save_done beforeTs=${book.lastModifiedTimestamp} " +
-                        (updated?.cloudSyncTraceSummary("after") ?: "after=null")
+                    "android.reader.position_save_done book=$it result=$writeResult " +
+                        "locator={chapter=${locator.chapterIndex} block=${locator.blockIndex} char=${locator.charOffset}} " +
+                        "progress=$progress"
                 }
                 cloudFolderLogD(
                     "event=reader_position_save_end operation=$positionOperation correlation=$positionCorrelation " +
-                        "book=${cloudFolderSafeId(book.bookId)} kind=epub result=${if (updated != null) "success" else "missing"} " +
-                        "afterReadTs=${updated?.effectiveReadingPositionModifiedTimestamp() ?: 0L} " +
-                        "afterChapter=${updated?.lastChapterIndex ?: "none"} afterBlock=${updated?.locatorBlockIndex ?: "none"} " +
-                        "afterChar=${updated?.locatorCharOffset ?: "none"} afterProgress=${updated?.progressPercentage ?: "none"}",
+                        "book=${cloudFolderSafeId(it)} kind=epub result=$writeResult " +
+                        "afterChapter=${locator.chapterIndex} afterBlock=${locator.blockIndex} " +
+                        "afterChar=${locator.charOffset} afterProgress=$progress",
                 )
-                queueCloudMetadataUpload(book.bookId, reason = "epub_position")
+                // The progress table is the durable record; the library row is mirrored on close
+                // and process start, so this hot path cannot invalidate the library projection.
+                scheduleReadingPositionFlush(it, reason = "epub_position")
             }
         }
     }
@@ -8383,11 +9159,43 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /**
+     * Waits for every queued reader-state write to reach the store.
+     *
+     * A tab switch reopens the target book by reading its stored row, so any position write still
+     * in flight for the outgoing book would lose that race — the reopen would restore a position
+     * older than the one the reader just captured. Joining the whole queue before reopening is
+     * cheap: the writes are short single-row updates, and the queue is usually empty or one job.
+     */
+    private suspend fun awaitAllPendingReaderStateWrites() {
+        val jobs = pendingReaderStateSaveJobs.values.toList() + pendingBookmarkSaveJobs.values.toList()
+        jobs.forEach { it.join() }
+    }
+
     fun saveBookmarks(bookId: String, bookmarksJson: String, documentUri: Uri? = null) {
+        saveBookmarksInternal(bookId, bookmarksJson, documentUri, wipeProtection = true)
+    }
+
+    /**
+     * Explicit user-edit path (toggle, rename, delete, page-remap). Bypasses the
+     * stale-snapshot wipe protection: the user just authored this value, so even
+     * an empty payload (delete-all) must persist. Autosave callbacks keep using
+     * [saveBookmarks], which is wipe-protected.
+     */
+    fun saveBookmarksUserEdit(bookId: String, bookmarksJson: String, documentUri: Uri? = null) {
+        saveBookmarksInternal(bookId, bookmarksJson, documentUri, wipeProtection = false)
+    }
+
+    private fun saveBookmarksInternal(
+        bookId: String,
+        bookmarksJson: String,
+        documentUri: Uri?,
+        wipeProtection: Boolean,
+    ) {
         Timber.d("saveBookmarks called. bookId=$bookId, bookmarksJson=$bookmarksJson")
         val stableBookId = bookId.trim()
         if (stableBookId.isNotEmpty()) {
-            enqueueBookmarkSave(stableBookId, bookmarksJson, documentUri)
+            enqueueBookmarkSave(stableBookId, bookmarksJson, documentUri, wipeProtection)
             return
         }
 
@@ -8404,14 +9212,19 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val item = bookRowByUriOrPath(stableDocumentUri)
             if (item != null) {
-                enqueueBookmarkSave(item.bookId, bookmarksJson, documentUri)
+                enqueueBookmarkSave(item.bookId, bookmarksJson, documentUri, wipeProtection)
             } else {
                 Timber.w("PdfBookmarkDebug: no book found for explicit URI=$stableDocumentUri")
             }
         }
     }
 
-    private fun enqueueBookmarkSave(bookId: String, bookmarksJson: String, documentUri: Uri?) {
+    private fun enqueueBookmarkSave(
+        bookId: String,
+        bookmarksJson: String,
+        documentUri: Uri?,
+        wipeProtection: Boolean = true,
+    ) {
         val revision = synchronized(bookmarkSaveRevisions) {
             val nextRevision = (bookmarkSaveRevisions[bookId] ?: 0L) + 1L
             bookmarkSaveRevisions[bookId] = nextRevision
@@ -8439,6 +9252,21 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                     return@withLock
                 }
+                // Last line of defense against tab-switch wipes: a stale empty
+                // snapshot must never overwrite persisted bookmarks. Matches the
+                // highlights noop guard (shared BookmarkPersistencePolicy).
+                // Fail open: only skip on positive knowledge, so a transient read
+                // failure can never swallow a real user edit. Explicit user edits
+                // bypass this via saveBookmarksUserEdit (delete-all must persist).
+                if (wipeProtection) {
+                    val existingResult = runCatching { bookStore.getFileByBookId(bookId)?.bookmarksJson }
+                    if (existingResult.isSuccess &&
+                        com.aryan.reader.shared.shouldSkipBookmarkSave(existingResult.getOrNull(), bookmarksJson)
+                    ) {
+                        Timber.d("Skipping bookmark save bookId=$bookId")
+                        return@withLock
+                    }
+                }
                 bookStore.updateBookmarks(bookId, bookmarksJson)
             }
         }
@@ -8451,8 +9279,13 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         job.start()
     }
 
-    suspend fun savePdfReadingPosition(uri: Uri, page: Int, totalPages: Int) {
-        val progress = com.aryan.reader.shared.pdfReadingProgressPercentage(page, totalPages)
+    suspend fun savePdfReadingPosition(
+        uri: Uri,
+        page: Int,
+        totalPages: Int,
+        progressPercentage: Float,
+    ) {
+        val progress = progressPercentage.coerceIn(0f, 100f)
         Timber.tag("PdfPositionDebug").i(
             "ViewModel: Save request triggered | Page: $page | Total: $totalPages | Progress: $progress | URI: ${uri.lastPathSegment}"
         )
@@ -8474,21 +9307,22 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                         "book=${cloudFolderSafeId(book.bookId)} kind=pdf " +
                         "beforeReadTs=${book.effectiveReadingPositionModifiedTimestamp()} page=$page progress=$progress",
                 )
-                bookStore.updatePdfReadingPosition(
-                    uriString = book.uriString ?: uri.toString(), page = page, progress = progress
+                val positionWritten = bookStore.updatePdfReadingPosition(
+                    bookId = book.bookId, page = page, progress = progress
                 )
-                val updated = bookStore.getFileByBookId(book.bookId)
+                val writeResult = if (positionWritten) "success" else "missing"
                 logCloudSyncTrace {
                     "android.reader.pdf_position_save_done beforeTs=${book.lastModifiedTimestamp} " +
-                        (updated?.cloudSyncTraceSummary("after") ?: "after=null")
+                        "result=$writeResult page=$page progress=$progress"
                 }
                 cloudFolderLogD(
                     "event=reader_position_save_end operation=$positionOperation correlation=$positionCorrelation " +
-                        "book=${cloudFolderSafeId(book.bookId)} kind=pdf result=${if (updated != null) "success" else "missing"} " +
-                        "afterReadTs=${updated?.effectiveReadingPositionModifiedTimestamp() ?: 0L} " +
-                        "afterPage=${updated?.lastPage ?: "none"} afterProgress=${updated?.progressPercentage ?: "none"}",
+                        "book=${cloudFolderSafeId(book.bookId)} kind=pdf result=$writeResult " +
+                        "afterPage=$page afterProgress=$progress",
                 )
-                queueCloudMetadataUpload(book.bookId, reason = "pdf_position")
+                // Room is the durable record; the cloud copy follows on the
+                // slow cadence. See scheduleReadingPositionFlush.
+                scheduleReadingPositionFlush(book.bookId, reason = "pdf_position")
             } ?: run {
                 cloudFolderLogW(
                     "event=reader_position_save_skip kind=pdf reason=book_not_found " +
@@ -8520,10 +9354,10 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 val intent = AndroidShareArtifactManager.buildShareIntent(
                     artifact = artifact,
                     mimeType = "text/plain",
-                    title = "App Debug Logs",
+                    title = appContext.getString(com.aryan.reader.R.string.wb_up_debug_logs),
                 )
 
-                val chooser = Intent.createChooser(intent, "Export Debug Logs")
+                val chooser = Intent.createChooser(intent, com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_export_debug_logs))
                 if (activityContext !is android.app.Activity) {
                     chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -8532,9 +9366,9 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     activityContext.startActivity(chooser)
                 }
             } catch (e: Exception) {
-                Timber.e(e, "Failed to export logs")
+                Timber.e(e, appContext.getString(com.aryan.reader.R.string.wb_up_logs_export_failed))
                 withContext(Dispatchers.Main) {
-                    showBanner("Failed to export logs", isError = true)
+                    showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_logs_export_failed), isError = true)
                 }
             }
         }
@@ -8685,6 +9519,102 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 downloadBook(item, openWhenComplete = true)
             }
         }
+    }
+
+    /**
+     * Library inside-files hit tap: opens the book at the hit's location
+     * with the library query pre-loaded in the reader's own search UI, and
+     * seeds jump history with the saved position so Back returns to it.
+     * Header/cover taps keep [onRecentFileClicked] (resume position).
+     */
+    fun openLibrarySearchHit(item: RecentFileItem, hit: SharedGlobalSearchHit, query: String) {
+        if (_internalState.value.contextualActionItems.isNotEmpty()) {
+            _internalState.update { it.withSharedLibraryAction(SharedLibraryAction.BookSelectionToggled(item.bookId)) }
+            return
+        }
+        viewModelScope.launch {
+            if (item.sourceFolderUri != null && item.uriString != null) {
+                val location = withContext(Dispatchers.IO) {
+                    resolveFolderBookLocation(item)
+                }
+                if (location.uri == null) {
+                    _internalState.update {
+                        it.copy(errorMessage = appContext.getString(R.string.error_file_location_not_found))
+                    }
+                    return@launch
+                }
+                if (item.isAvailable) {
+                    openLibrarySearchHitAtUri(location.uri, item, hit, query)
+                } else {
+                    downloadBook(item, openWhenComplete = true)
+                }
+                return@launch
+            }
+            if (item.isAvailable) {
+                item.getUri()?.let { uri ->
+                    openLibrarySearchHitAtUri(uri, item, hit, query)
+                } ?: run {
+                    _internalState.update { it.copy(errorMessage = appContext.getString(R.string.error_file_location_not_found)) }
+                    return@launch
+                }
+            } else {
+                downloadBook(item, openWhenComplete = true)
+            }
+        }
+    }
+
+    private suspend fun openLibrarySearchHitAtUri(
+        uri: Uri,
+        item: RecentFileItem,
+        hit: SharedGlobalSearchHit,
+        query: String,
+    ) {
+        val recent = withContext(Dispatchers.IO) { bookStore.getFileByBookId(item.bookId) }
+        if (item.type in PDF_VIEWER_FILE_TYPES) {
+            // PPTX indexes slides on the chapter axis; PDF pages follow slide order.
+            val targetPage = libraryHitPdfTargetPage(hit, recent?.lastPage)
+            openBook(
+                uri,
+                item.bookId,
+                item.type,
+                item.displayName,
+                initialPageOverride = targetPage,
+                isInitialPageExplicit = targetPage != null,
+                librarySearchDeepLink = SharedLibrarySearchDeepLink(
+                    bookId = item.bookId,
+                    query = query,
+                    hit = hit,
+                    pdfOriginPage = recent?.lastPage,
+                ),
+            )
+        } else if (item.type in EPUB_READER_FILE_TYPES) {
+            val chapter = libraryHitEpubTargetChapter(hit, recent?.lastChapterIndex)
+            openBook(
+                uri,
+                item.bookId,
+                item.type,
+                item.displayName,
+                initialLocatorOverride = Locator(
+                    chapterIndex = chapter,
+                    blockIndex = (hit.locator.blockIndex ?: 0).coerceAtLeast(0),
+                    charOffset = (hit.locator.charOffset ?: 0).coerceAtLeast(0),
+                ),
+                initialCfiOverride = hit.locator.cfi,
+                librarySearchDeepLink = SharedLibrarySearchDeepLink(
+                    bookId = item.bookId,
+                    query = query,
+                    hit = hit,
+                    epubOrigin = libraryHitEpubOrigin(recent),
+                ),
+            )
+        } else {
+            onRecentFileClicked(item)
+        }
+    }
+
+    /** One-shot consume after the reader seeds history + starts its search. */
+    fun consumeLibrarySearchDeepLink() {
+        _internalState.update { it.copy(librarySearchDeepLink = null) }
     }
 
     /**
@@ -8919,48 +9849,56 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         viewModelScope.launch {
-            _internalState.update { it.copy(uploadingBookIds = it.uploadingBookIds + book.bookId) }
-            try {
-                logCloudSyncTrace { "android.upload_content.start ${book.cloudSyncTraceSummary()}" }
-                val accessToken = googleDriveRepository.getAccessToken(appContext) ?: run {
-                    logCloudSyncTrace { "android.upload_content.skip reason=no_access_token ${book.cloudSyncTraceSummary()}" }
-                    return@launch
-                }
-
-                book.getUri()?.path?.let { path ->
-                    val file = File(path)
-                    if (file.exists()) {
-                        logCloudSyncTrace { "android.upload_content.file book=${book.bookId} path=${path.cloudSyncPreview()} bytes=${file.length()}" }
-                        Timber.d("Uploading newly added book content: ${book.displayName}")
-                        val uploadedFile = googleDriveRepository.uploadFile(
-                            accessToken, book.bookId, file, book.type
-                        )
-                        if (uploadedFile != null) {
-                            logCloudSyncTrace { "android.upload_content.success book=${book.bookId} driveId=${uploadedFile.id}" }
-                            Timber.d("Upload successful, now syncing metadata for ${book.bookId}")
-                            val latestBookState = bookStore.getFileByBookId(book.bookId)
-                            if (latestBookState != null) {
-                                uploadSingleBookMetadata(latestBookState)
-                            } else {
-                                uploadSingleBookMetadata(book)
-                            }
-                        } else {
-                            logCloudSyncTrace { "android.upload_content.failed_null book=${book.bookId}" }
-                            Timber.e("Google Drive upload returned null for ${book.bookId}")
-                        }
-                    } else {
-                        logCloudSyncTrace { "android.upload_content.skip reason=file_missing book=${book.bookId} path=${path.cloudSyncPreview()}" }
-                        Timber.w("File for new book upload does not exist at path: $path")
+            bookContentUploadGate.withPermit {
+                _internalState.update { it.copy(uploadingBookIds = it.uploadingBookIds + book.bookId) }
+                try {
+                    uploadBookContent(book)
+                } finally {
+                    _internalState.update {
+                        it.copy(uploadingBookIds = it.uploadingBookIds - book.bookId)
                     }
                 }
-            } catch (e: Exception) {
-                logCloudSyncError(e) { "android.upload_content.failed ${book.cloudSyncTraceSummary()}" }
-                Timber.e(e, "Failed to upload new book content for bookId: ${book.bookId}")
-            } finally {
-                _internalState.update {
-                    it.copy(uploadingBookIds = it.uploadingBookIds - book.bookId)
+            }
+        }
+    }
+
+    private suspend fun uploadBookContent(book: RecentFileItem) {
+        try {
+            logCloudSyncTrace { "android.upload_content.start ${book.cloudSyncTraceSummary()}" }
+            val accessToken = googleDriveRepository.getAccessToken(appContext) ?: run {
+                logCloudSyncTrace { "android.upload_content.skip reason=no_access_token ${book.cloudSyncTraceSummary()}" }
+                return
+            }
+
+            book.getUri()?.path?.let { path ->
+                val file = File(path)
+                if (file.exists()) {
+                    logCloudSyncTrace { "android.upload_content.file book=${book.bookId} path=${path.cloudSyncPreview()} bytes=${file.length()}" }
+                    Timber.d("Uploading newly added book content: ${book.displayName}")
+                    val uploadedFile = googleDriveRepository.uploadFile(
+                        accessToken, book.bookId, file, book.type
+                    )
+                    if (uploadedFile != null) {
+                        logCloudSyncTrace { "android.upload_content.success book=${book.bookId} driveId=${uploadedFile.id}" }
+                        Timber.d("Upload successful, now syncing metadata for ${book.bookId}")
+                        val latestBookState = bookStore.getFileByBookId(book.bookId)
+                        if (latestBookState != null) {
+                            uploadSingleBookMetadata(latestBookState)
+                        } else {
+                            uploadSingleBookMetadata(book)
+                        }
+                    } else {
+                        logCloudSyncTrace { "android.upload_content.failed_null book=${book.bookId}" }
+                        Timber.e("Google Drive upload returned null for ${book.bookId}")
+                    }
+                } else {
+                    logCloudSyncTrace { "android.upload_content.skip reason=file_missing book=${book.bookId} path=${path.cloudSyncPreview()}" }
+                    Timber.w("File for new book upload does not exist at path: $path")
                 }
             }
+        } catch (e: Exception) {
+            logCloudSyncError(e) { "android.upload_content.failed ${book.cloudSyncTraceSummary()}" }
+            Timber.e(e, "Failed to upload new book content for bookId: ${book.bookId}")
         }
     }
 
@@ -9036,6 +9974,11 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         _internalState.update { it.copy(externalFileBehavior = behavior) }
     }
 
+    fun setStartupBehavior(behavior: MobileStartupBehavior) {
+        prefs.edit { putString(KEY_STARTUP_BEHAVIOR, behavior.persistedValue) }
+        _internalState.update { it.copy(startupBehavior = behavior) }
+    }
+
     fun dismissCreateShelfDialog() {
         _internalState.update {
             it.copy(shelfState = it.shelfState.reduce(AppShelfAction.CreateDialogDismissed))
@@ -9089,7 +10032,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setUnifiedLibrarySection(section: Int) {
-        val sanitizedSection = section.coerceIn(0, 4)
+        val sanitizedSection = section.coerceIn(0, com.aryan.reader.shared.ui.MobileUnifiedLibrarySection.MAX_PERSISTED_VALUE)
         if (_internalState.value.unifiedLibrarySection == sanitizedSection) return
         _internalState.update { it.copy(unifiedLibrarySection = sanitizedSection) }
         persistLibraryLandingState()
@@ -9101,12 +10044,136 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         persistLibraryLandingState()
     }
 
+    fun setUnifiedShelfListView(useListView: Boolean) {
+        if (_internalState.value.unifiedShelfListView == useListView) return
+        _internalState.update { it.copy(unifiedShelfListView = useListView) }
+        persistLibraryLandingState()
+    }
+
+    private fun globalSearchEntries(books: List<RecentFileItem>): List<GlobalSearchSession.Entry> =
+        books.map { GlobalSearchSession.Entry(it.bookId, "${it.fileSize}:${it.fileContentModifiedTimestamp}") }
+
+    /**
+     * Library "search inside files" toggle. Enabling persists the choice and
+     * bulk-indexes the library in the background (per-book work, REPLACE);
+     * disabling clears content matches immediately and stops new work.
+     */
+    fun setSearchInsideFiles(enabled: Boolean) {
+        val previous = _internalState.value.libraryState.searchInsideFiles
+        if (previous == enabled) {
+            GlobalSearchLog.d { "setSearchInsideFiles ignored: already $enabled" }
+            return
+        }
+        _internalState.update {
+            it.copy(
+                libraryState = it.libraryState.copy(
+                    searchInsideFiles = enabled,
+                    contentSearchResults = emptyList(),
+                ),
+            )
+        }
+        prefs.edit { putBoolean(KEY_SEARCH_INSIDE_FILES, enabled) }
+        GlobalSearchLog.d { "toggle on=$enabled (was $previous) bulkIndex=$enabled" }
+        // Force the reconcile collector to re-scan: books imported while the
+        // toggle was off have no payload, and without this they stay invisible
+        // until the next library change.
+        globalSearchLibrarySignature = null
+        if (!enabled) return
+        reconcileGlobalSearchIndex()
+    }
+
+    /**
+     * Indexes every searchable book that has no fresh payload. Runs on
+     * toggle-on and whenever the library changes, so books that existed
+     * before "search inside files" was enabled (or imported while it was off)
+     * are backfilled instead of silently returning no matches.
+     *
+     * Guarded by [globalSearchLibrarySignature]: a no-op while the set of
+     * (bookId, hash) pairs is unchanged, which keeps progress writes in Room
+     * from re-enqueueing work on every emission.
+     */
+    private fun reconcileGlobalSearchIndex(force: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!_internalState.value.libraryState.searchInsideFiles) return@launch
+            // Read the store, not uiState: uiState.value only carries the
+            // library while a UI node is subscribed, and the startup collector
+            // runs before that is guaranteed.
+            val items = bookStore.getRecentFilesFlow().first().filter {
+                SharedGlobalSearchPolicy.isContentSearchable(it.type)
+            }
+            val signature = items
+                .map { "${it.bookId}:${it.fileSize}:${it.fileContentModifiedTimestamp}" }
+                .sorted()
+                .joinToString("\n")
+            if (!force && signature == globalSearchLibrarySignature) return@launch
+            globalSearchLibrarySignature = signature
+            val booksById = items.associateBy { it.bookId }
+            val entries = globalSearchEntries(items)
+            val missing = globalSearchSession.syncLibrary(entries)
+            GlobalSearchLog.d { "reconcile books=${entries.size} missing=${missing.size}" }
+            val requests = missing.mapNotNull { entry ->
+                booksById[entry.bookId]?.let { item ->
+                    GlobalSearchIndexRequest(
+                        bookId = item.bookId,
+                        uriString = item.uriString,
+                        type = item.type,
+                        displayName = item.displayName,
+                        contentHash = entry.contentHash,
+                    )
+                }
+            }
+            GlobalSearchIndexer.enqueueBatch(appContext, requests)
+        }
+    }
+
+    /**
+     * Runs the in-memory content index for [query] (already debounced by the
+     * caller) and publishes the matching books with their snippet hits. Stale
+     * runs are dropped by [globalSearchQueryGeneration].
+     */
+    fun searchLibraryContent(query: String) {
+        val generation = globalSearchQueryGeneration.incrementAndGet()
+        GlobalSearchLog.d { "searchLibraryContent gen=$generation raw='$query'" }
+        viewModelScope.launch(Dispatchers.IO) {
+            val trimmed = query.trim()
+            val enabled = _internalState.value.libraryState.searchInsideFiles
+            val results: List<SharedGlobalSearchBookResult> = if (!enabled || trimmed.isBlank()) {
+                GlobalSearchLog.d {
+                    "searchLibraryContent gen=$generation skipped enabled=$enabled blank=${trimmed.isBlank()}"
+                }
+                emptyList()
+            } else {
+                // uiState, not _internalState: the DB projection is what fills
+                // rawLibraryFiles, and _internalState never carries the library.
+                globalSearchSession.query(
+                    globalSearchEntries(uiState.value.rawLibraryFiles),
+                    trimmed,
+                )
+            }
+            if (globalSearchQueryGeneration.get() != generation) {
+                GlobalSearchLog.d {
+                    "searchLibraryContent gen=$generation stale (current=${globalSearchQueryGeneration.get()}) dropping"
+                }
+                return@launch
+            }
+            _internalState.update {
+                it.copy(libraryState = it.libraryState.copy(contentSearchResults = results))
+            }
+            GlobalSearchLog.d {
+                "searchLibraryContent gen=$generation published books=${results.size} " +
+                    "hits=${results.sumOf { it.hits.size }}"
+            }
+        }
+    }
+
+    /**
+     * Opens a shelf. Library Beta owns its own shelf navigation state, so this no longer
+     * forces the retired Library page index.
+     */
     fun navigateToShelf(id: String) {
         _internalState.update {
             it.copy(
                 shelfState = it.shelfState.reduce(AppShelfAction.ShelfOpened(id)),
-                mainScreenStartPage = 2,
-                libraryState = it.libraryState.reduce(SharedLibraryAction.LibraryPageChanged(1)),
             )
         }
         persistLibraryLandingState()
@@ -9268,8 +10335,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             val shelf = db.shelfDao().getShelfById(shelfId) ?: return@launch
             if (shelf.isSmart) return@launch
             val crossRefs = db.shelfDao().getCrossRefsForShelf(shelfId)
-            val manualOnlyBookIds = bookStore.getAllFilesForSync()
-                .filter { it.isManualOnlyReaderFile() }
+            val manualOnlyBookIds = bookStore.getAllBookNamesForFilter()
+                .filter { isManualOnlyReaderFileName(it.displayName) }
                 .mapTo(mutableSetOf()) { it.bookId }
             val bookIds = crossRefs.map { it.bookId }
                 .filterNot { it in manualOnlyBookIds }
@@ -9324,6 +10391,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             putInt(KEY_LIBRARY_SCREEN_START_PAGE, state.libraryScreenStartPage)
             putInt(KEY_UNIFIED_LIBRARY_SECTION, state.unifiedLibrarySection)
             putBoolean(KEY_UNIFIED_LIBRARY_LIST_VIEW, state.unifiedLibraryListView)
+            putBoolean(KEY_UNIFIED_LIBRARY_SHELF_LIST_VIEW, state.unifiedShelfListView)
+            putBoolean(KEY_SEARCH_INSIDE_FILES, state.libraryState.searchInsideFiles)
             putString(KEY_LAST_VIEWING_SHELF_ID, resolvedUiState.viewingShelfId)
             putBoolean(KEY_LAST_ADDING_BOOKS_TO_SHELF, resolvedUiState.isAddingBooksToShelf)
         }
@@ -9520,6 +10589,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /** Library Beta's Folders section is index 2, so this only needs to switch sections. */
     fun navigateToFolderSync() {
         // Fork: the Library (former "Library Beta", page 3) and its Folders section; the old
         // Library tab with its own Folders page is no longer shown.
@@ -9529,6 +10599,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        // The endpoint keeps running without a screen; it just has no reader to report.
+        AndroidAgentHost.attach(null)
         CloudFolderHeadListenerCoordinator.clearEligibility(appContext)
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         firestoreRepository.removeListener(feedbackListener)
@@ -9543,6 +10615,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         mlDispatcher.close()
 
         ttsController.release()
+        if (nowListeningHostDelegate.isInitialized()) nowListeningHost.release()
 
         Timber.d("ViewModel instance cleared (onCleared).")
     }
@@ -9718,12 +10791,10 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 imagesDir.deleteRecursively()
             }
 
-            val allFiles = bookStore.getAllFilesForSync()
-            val reflowBooks = allFiles.filter { it.bookId.endsWith("_reflow") }
+            val reflowBookIds = bookStore.getAllBookIdsForMaintenance()
+                .filter { it.endsWith("_reflow") }
 
-            if (reflowBooks.isNotEmpty()) {
-                val reflowBookIds = reflowBooks.map { it.bookId }
-
+            if (reflowBookIds.isNotEmpty()) {
                 reflowBookIds.forEach { bookId ->
                     cleanupBookDataLocally(bookId)
                 }
@@ -9832,10 +10903,9 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
     /** Episteme 2.0: persists the split pane's reading position when the pane goes away. */
     fun saveWhiteBearCompanionPosition(item: RecentFileItem, locator: Locator) {
         viewModelScope.launch(Dispatchers.IO) {
-            val uriString = item.uriString ?: return@launch
             runCatching {
                 recentFilesRepository.updateEpubReadingPosition(
-                    uriString = uriString,
+                    bookId = item.bookId,
                     locator = locator,
                     cfiForWebView = null,
                     progress = item.progressPercentage ?: 0f
@@ -9851,7 +10921,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val item = recentFilesRepository.getFileByBookId(targetBookId)
             if (item == null) {
-                showBanner("Parallel book is no longer in the library.", isError = true)
+                showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_parallel_gone), isError = true)
                 return@launch
             }
             showBanner("▶ ${item.cardTitle(false)}")
@@ -9892,14 +10962,14 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
             if (currentItem.type != FileType.EPUB) {
-                showBanner("Only EPUB and PDF files support embedded metadata editing right now.", isError = true)
+                showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_meta_edit_unsupported), isError = true)
                 return@launch
             }
 
             val editResult = epubMetadataFileEditor.writeMetadata(currentItem, metadataWithTags)
             editResult.onFailure { error ->
                 Timber.e(error, "Failed to update EPUB metadata for $bookId")
-                showBanner("Could not update EPUB metadata.", isError = true)
+                showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_meta_epub_failed), isError = true)
             }.onSuccess { result ->
                 cleanupBookDataLocally(bookId)
                 val savedMetadata = BookMetadataEdit(
@@ -9926,7 +10996,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 if (updatedItem != null && uiState.value.isSyncEnabled && updatedItem.sourceFolderUri == null) {
                     uploadNewBookAndMetadata(updatedItem)
                 }
-                showBanner("EPUB metadata updated.")
+                showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_meta_epub_done))
             }
         }
     }
@@ -9938,7 +11008,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         editResult.onFailure { error ->
             Timber.e(error, "Failed to update PDF metadata for $bookId")
             val reason = error.message?.takeIf { it.isNotBlank() }
-            showBanner(reason ?: "Could not update PDF metadata.", isError = true)
+            showBanner(reason ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_meta_pdf_failed), isError = true)
         }.onSuccess { result ->
             val savedMetadata = BookMetadataEdit(
                 title = result.title ?: metadata.title,
@@ -9954,7 +11024,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 fileSize = result.fileSize,
                 fileContentModifiedTimestamp = result.fileContentModifiedTimestamp
             )
-            showBanner("PDF metadata updated.")
+            showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_meta_pdf_done))
         }
     }
 
@@ -9962,7 +11032,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val currentItem = bookStore.getFileByBookId(bookId) ?: return@launch
             if (currentItem.type != FileType.EPUB) {
-                showBanner("Only EPUB files support embedded metadata restore right now.", isError = true)
+                showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_meta_restore_unsupported), isError = true)
                 return@launch
             }
             val originalTitle = currentItem.originalTitle ?: currentItem.title
@@ -9972,7 +11042,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 currentItem.originalDescription.isNullOrBlank() &&
                 currentItem.originalSeriesIndex == null
             ) {
-                showBanner("No original EPUB metadata is available.", isError = true)
+                showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_meta_no_original), isError = true)
                 return@launch
             }
 
@@ -9987,7 +11057,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             val editResult = epubMetadataFileEditor.writeMetadata(currentItem, metadata)
             editResult.onFailure { error ->
                 Timber.e(error, "Failed to restore EPUB metadata for $bookId")
-                showBanner("Could not restore EPUB metadata.", isError = true)
+                showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_meta_restore_failed), isError = true)
             }.onSuccess { result ->
                 cleanupBookDataLocally(bookId)
                 val coverPath = result.cover?.let { cover ->
@@ -10005,23 +11075,25 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 if (restoredItem != null && uiState.value.isSyncEnabled && restoredItem.sourceFolderUri == null) {
                     uploadNewBookAndMetadata(restoredItem)
                 }
-                showBanner("Original EPUB metadata restored.")
+                showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_meta_restored))
             }
         }
     }
 
-    fun closeAllTabs() {
-        Timber.tag("PdfTabSync").i("ViewModel: closeAllTabs called")
-        val tabState = closeAllTabs(
-            current = _internalState.value
-        )
-        persistTabState(tabState.openTabIds, tabState.activeTabBookId)
-        _internalState.update {
-            it.copy(
-                tabState = tabState.tabState,
-            )
+    /**
+     * Closes one reader's tabs, or both sets when [kind] is null (the library's tab switcher,
+     * which lists EPUB and PDF tabs together).
+     */
+    fun closeAllTabs(kind: ReaderTabKind? = ReaderTabKind.FIXED_LAYOUT) {
+        Timber.tag("PdfTabSync").i("ViewModel: closeAllTabs called for ${kind?.name ?: "all kinds"}")
+        val current = _internalState.value
+        val kinds = kind?.let(::setOf) ?: ReaderTabKind.entries.toSet()
+        val tabState = kinds.fold(current.tabState) { tabs, tabKind ->
+            tabs.withGroup(tabKind, AppTabGroup())
         }
-        clearSelectedFile()
+        applyTabState(tabState)
+        // Closing another reader's tabs must not close the open reader.
+        if (current.selectedFileType?.readerTabKind()?.let(kinds::contains) == true) clearSelectedFile()
     }
 
     fun setStrictFileFilter(enabled: Boolean) {
@@ -10119,6 +11191,11 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setAppWinterThemeEnabled(enabled: Boolean) {
+        _internalState.update { it.withSharedAppAction(SharedAppAction.AppWinterThemeChanged(enabled)) }
+        prefs.edit { putBoolean(KEY_APP_WINTER_THEME_ENABLED, enabled) }
+    }
+
     fun addCustomAppTheme(theme: CustomAppTheme) {
         _internalState.update { it.withSharedAppAction(SharedAppAction.CustomAppThemeAdded(theme)) }
         val current = _internalState.value.customAppThemes
@@ -10162,7 +11239,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val modelFile = File(context.getExternalFilesDir(null), "best_float16.tflite")
                 if (!modelFile.exists()) {
-                    withContext(Dispatchers.Main) { showBanner("Model not found", isError = true) }
+                    withContext(Dispatchers.Main) { showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_model_missing), isError = true) }
                     return@launch
                 }
 
@@ -10170,7 +11247,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                     ?: uiState.value.allRecentFiles.firstOrNull { it.type == FileType.CBZ }
 
                 if (cbzItem == null) {
-                    withContext(Dispatchers.Main) { showBanner("No CBZ found in Library.", isError = true) }
+                    withContext(Dispatchers.Main) { showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_no_cbz), isError = true) }
                     return@launch
                 }
 
@@ -10180,7 +11257,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 var cacheFile: File? = null
                 try {
                     val detector = getOrInitDetector(context) ?: run {
-                        withContext(Dispatchers.Main) { showBanner("Model could not be loaded", isError = true) }
+                        withContext(Dispatchers.Main) { showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_model_load_failed), isError = true) }
                         return@launch
                     }
                     cacheFile = File(context.cacheDir, "temp_test_batch.cbz")
@@ -10231,7 +11308,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
 
                     withContext(Dispatchers.Main) {
                         Timber.i(resultsLog.toString())
-                        showBanner("Batch test complete! Check logs for page-by-page timings.")
+                        showBanner(appContext.getString(com.aryan.reader.R.string.wb_up_batch_done))
                     }
 
                 } finally {
@@ -10347,14 +11424,15 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         private const val NOTABLE_SCAN_WAIT_MS = 1_000L
         internal const val KEY_PINNED_HOME = "pinned_home_books"
         internal const val KEY_PINNED_LIBRARY = "pinned_library_books"
-        private const val KEY_RECENT_FILES_LIMIT = "recent_files_limit"
-        private const val MAX_OPEN_PDF_TABS = 20
         private const val KEY_TABS_ENABLED = "tabs_enabled"
         private const val KEY_OPEN_TAB_IDS = "open_tab_ids"
         private const val KEY_ACTIVE_TAB = "active_tab_book_id"
+        private const val KEY_OPEN_TEXT_TAB_IDS = "open_text_tab_ids"
+        private const val KEY_ACTIVE_TEXT_TAB = "active_text_tab_book_id"
         private const val KEY_LAST_OPEN_BOOK_ID = "last_open_book_id"
         private const val KEY_LAST_OPEN_FILE_TYPE = "last_open_file_type"
         private const val KEY_EXTERNAL_FILE_BEHAVIOR = "external_file_behavior"
+        private const val KEY_STARTUP_BEHAVIOR = "startup_behavior"
         private const val EXTERNAL_FILE_BEHAVIOR_ASK = "ASK"
         private const val EXTERNAL_FILE_BEHAVIOR_TEMPORARY = "TEMPORARY"
         private const val KEY_PENDING_EXTERNAL_FILE_REMOVALS = "pending_external_file_removals"
@@ -10365,12 +11443,18 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         private const val KEY_APP_THEME_MODE = "app_theme_mode"
         private const val KEY_APP_CONTRAST_OPTION = "app_contrast_option"
         private const val KEY_APP_SEED_COLOR = "app_seed_color"
+        private const val KEY_APP_WINTER_THEME_ENABLED = "app_winter_theme_enabled"
         private const val KEY_APP_TEXT_DIM_FACTOR = "app_text_dim_factor"
         private const val KEY_APP_TEXT_DIM_FACTOR_LIGHT = "app_text_dim_factor_light"
         private const val KEY_APP_TEXT_DIM_FACTOR_DARK = "app_text_dim_factor_dark"
         private const val KEY_APP_FONT_KIND = "app_font_kind"
         private const val KEY_APP_FONT_CUSTOM_ID = "app_font_custom_id"
         private const val KEY_CUSTOM_APP_THEMES = "custom_app_themes"
+
+        private const val MAX_CONCURRENT_BOOK_CONTENT_UPLOADS = 2
+
+        /** Cache-dir prefix of an OPDS stream extraction; must match the creation sites. */
+        private const val OPDS_STREAM_CACHE_PREFIX = "opds_stream_"
 
         val SUPPORTED_MIME_TYPES = SharedFileCapabilities.androidFilePickerMimeTypes.toTypedArray()
     }

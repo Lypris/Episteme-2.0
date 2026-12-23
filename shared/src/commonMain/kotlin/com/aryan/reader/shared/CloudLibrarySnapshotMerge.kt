@@ -129,6 +129,10 @@ fun mergeCloudReadingState(
                     readerSettings = remoteBook.readerSettings,
                     readerFormatIsLocal = remoteBook.readerFormatIsLocal,
                     readerLocalFormatSettings = remoteBook.readerLocalFormatSettings,
+                    readerThemeIsLocal = remoteBook.readerThemeIsLocal,
+                    readerLocalThemeSettings = remoteBook.readerLocalThemeSettings,
+                    pdfThemeIsLocal = remoteBook.pdfThemeIsLocal,
+                    pdfLocalThemeSettings = remoteBook.pdfLocalThemeSettings,
                     readerAutoScrollIsLocal = remoteBook.readerAutoScrollIsLocal,
                     readerAutoScrollLocalSpeed = remoteBook.readerAutoScrollLocalSpeed,
                     readerAutoScrollLocalMinSpeed = remoteBook.readerAutoScrollLocalMinSpeed,
@@ -148,6 +152,37 @@ fun mergeCloudReadingState(
     )
 }
 
+/**
+ * The local books that [merged]'s effective tombstones actually removed, so the
+ * platform can delete their bytes instead of only dropping the library card.
+ *
+ * Android applies a winning remote delete with
+ * `bookStore.deleteFilePermanently(bookId)`, which deletes the file plus every
+ * local artifact (cached cover, PDF sidecars, text and pagination caches). iOS
+ * rebuilt the snapshot, which removed the row but left all of that on disk, and
+ * because import identity is the file content hash a later re-import matched the
+ * orphan and resurrected the "deleted" book.
+ *
+ * Only books present in `local` are returned, and only for tombstones that
+ * survived [mergeCloudLibrarySnapshotWithDownloadedBooks] — a tombstone that lost
+ * the LWW race to a newer edit is absent from `merged.bookTombstones` and so must
+ * not delete anything.
+ */
+fun booksRemovedByCloudTombstones(
+    local: SharedLibrarySnapshot,
+    merged: SharedLibrarySnapshot,
+): List<BookItem> {
+    val tombstonedIds = merged.bookTombstones.mapTo(mutableSetOf(), CloudBookTombstone::bookId)
+    if (tombstonedIds.isEmpty()) return emptyList()
+    return local.books.filter { it.id in tombstonedIds }
+}
+
+/**
+ * Merges the cloud snapshot into the local one.
+ *
+ * Tags are deliberately not merged: both platforms keep them device-local, so
+ * `local.tags` wins and remote-only books arrive untagged.
+ */
 fun mergeCloudLibrarySnapshotWithDownloadedBooks(
     local: SharedLibrarySnapshot,
     remote: SharedLibrarySnapshot,
@@ -176,7 +211,9 @@ fun mergeCloudLibrarySnapshotWithDownloadedBooks(
     val downloadedBooks = remote.books.mapNotNull { remoteBook ->
         val path = downloadedBookPaths[remoteBook.id] ?: return@mapNotNull null
         if (remoteBook.id in localBookIds || remoteBook.id in deletedIds) return@mapNotNull null
-        remoteBook.copy(path = path, sourceFolder = null, isAvailable = true)
+        // Tags are device-local on every platform (Android never syncs them), so a
+        // book that arrives from the cloud must not carry another device's tags.
+        remoteBook.copy(path = path, sourceFolder = null, isAvailable = true, tags = emptyList())
     }
     val mergedShelfRecords = mergeCloudShelfRecords(
         local = local.shelfRecords,
@@ -191,7 +228,10 @@ fun mergeCloudLibrarySnapshotWithDownloadedBooks(
             activeBookIds = (mergedReadingState.books + downloadedBooks).mapTo(mutableSetOf(), BookItem::id),
             activeShelfIds = mergedShelfRecords.mapTo(mutableSetOf(), ShelfRecord::id),
         ),
-        tags = mergeCloudTags(local.tags, remote.tags),
+        // Tags never leave the device. Keeping the local list also stops a remote
+        // list from resurrecting tags this device deleted. Use `.withoutTags()` on
+        // outbound snapshots so the cloud copy cannot carry them either.
+        tags = LibraryTagPolicy.sortTags(local.tags),
         customFonts = mergeCloudCustomFonts(local.customFonts, remote.customFonts, downloadedFontPaths),
         // Folder provider identifiers are intentionally device-scoped. A remote
         // folder entry is safe to apply only when this device already has the
@@ -300,18 +340,6 @@ private fun mergeCloudShelfRefs(
         .mapNotNull { refs -> refs.maxByOrNull(BookShelfRef::addedAt) }
         .sortedWith(compareBy<BookShelfRef> { it.shelfId }.thenBy { it.addedAt }.thenBy { it.bookId })
         .toList()
-}
-
-private fun mergeCloudTags(
-    local: List<Tag>,
-    remote: List<Tag>,
-): List<Tag> {
-    // Tags have no modification clock in the Android schema. Remote wins on
-    // an ID collision, matching the Android Firestore read/replace behavior.
-    return (local + remote)
-        .associateBy(Tag::id)
-        .values
-        .sortedBy { it.name.lowercase() }
 }
 
 private fun mergeCloudCustomFonts(

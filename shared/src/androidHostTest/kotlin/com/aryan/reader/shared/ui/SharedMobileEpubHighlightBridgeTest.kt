@@ -1,10 +1,12 @@
 package com.aryan.reader.shared.ui
 
+import androidx.compose.ui.graphics.toArgb
 import com.aryan.reader.shared.HighlightColor
 import com.aryan.reader.shared.HighlightStyle
 import com.aryan.reader.shared.UserHighlight
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -93,5 +95,89 @@ class SharedMobileEpubHighlightBridgeTest {
         assertTrue(script.contains("\"startOffset\":100"))
         assertTrue(script.contains("\"endOffset\":110"))
         assertTrue(script.contains("\"cfi\":\"/4/2/2:0|/4/2/2:10\""))
+    }
+
+    @Test
+    fun `apply script sends the shared fill so a recolour keeps its tone`() {
+        // iOS never sent fillCss, so the WebView derived `#RRGGBB` from colorArgb — no alpha. A
+        // highlight read from the stylesheet looked tinted and turned opaque the moment it was
+        // recoloured, which is the same drift the Android path had already been fixed for.
+        val highlight = UserHighlight(
+            id = "h1",
+            cfi = "/4/2",
+            text = "alpha",
+            color = HighlightColor.GREEN,
+            colorArgb = 0xFF388E3C.toInt(),
+            chapterIndex = 0
+        )
+
+        val script = sharedMobileEpubHighlightsApplyScript(listOf(highlight))
+
+        assertTrue(script.contains("\"fillCss\":\"rgba(56,142,60,0.4)\""))
+        // Never the opaque hex the WebView would otherwise derive from colorArgb.
+        assertFalse(script.contains("\"fillCss\":\"#"))
+    }
+
+    @Test
+    fun `apply script sends a fill for a palette highlight that has no stored argb`() {
+        // Sent for every highlight, not only ones with an ARGB: without it the WebView falls back to
+        // the stylesheet for creation and to opaque hex after a recolour, so the tone would depend
+        // on whether the highlight had been touched.
+        val highlight = UserHighlight(
+            id = "h1",
+            cfi = "/4/2",
+            text = "alpha",
+            color = HighlightColor.YELLOW,
+            chapterIndex = 0
+        )
+
+        val script = sharedMobileEpubHighlightsApplyScript(listOf(highlight))
+
+        assertTrue(script.contains("\"fillCss\":\"rgba(251,192,45,0.4)\""))
+    }
+
+    @Test
+    fun `apply script marks every highlight that carries a note`() {
+        // The mark is drawn by the document, so the payload has to say which highlights have a note.
+        // Its colour is fixed there rather than travelling with each highlight: a mark coloured by
+        // its own highlight disappears on a yellow one.
+        val withNote = UserHighlight(
+            id = "h1",
+            cfi = "/4/2",
+            text = "alpha",
+            color = HighlightColor.BLUE,
+            colorArgb = 0xFF1976D2.toInt(),
+            chapterIndex = 0,
+            note = "a thought"
+        )
+        val withoutNote = withNote.copy(id = "h2", note = null)
+
+        val script = sharedMobileEpubHighlightsApplyScript(listOf(withNote, withoutNote))
+
+        assertTrue(script.contains("\"hasNote\":true"))
+        assertFalse(script.contains("badgeCss"))
+        // The note body itself never leaves the app.
+        assertFalse(script.contains("a thought"))
+        // Exactly one highlight carries the mark.
+        assertEquals(1, script.split("\"hasNote\":true").size - 1)
+    }
+
+    @Test
+    fun `apply script carries the recoloured name so the webview does not skip the repaint`() {
+        // The WebView reconciles by colorId. A recolour that wrote only the ARGB left colorId on the
+        // old colour, so the reconcile judged the existing marker current and never repainted it.
+        val original = UserHighlight(
+            id = "h1",
+            cfi = "/4/2",
+            text = "alpha",
+            color = HighlightColor.YELLOW,
+            chapterIndex = 0
+        )
+        val recoloured = original.recoloredTo(HighlightColor.GREEN.color.toArgb())
+
+        val script = sharedMobileEpubHighlightsApplyScript(listOf(recoloured))
+
+        assertTrue(script.contains("\"colorId\":\"green\""))
+        assertTrue(script.contains("\"colorArgb\":${HighlightColor.GREEN.color.toArgb().toLong()}"))
     }
 }

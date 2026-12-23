@@ -9,6 +9,9 @@
 // plain open polylines with no area fill and no auto-closing segment.
 package com.aryan.reader.pdf
 
+import com.aryan.reader.shared.ui.readerColorWheelBackground
+import com.aryan.reader.shared.ui.SharedPdfStyledPropertySlider
+import com.aryan.reader.shared.ui.SharedHsvColorPickerDialog
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,6 +61,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
 import com.aryan.reader.R
 import com.aryan.reader.pdf.data.PdfAnnotation
@@ -266,7 +270,7 @@ internal data class PdfSelectionPageLayout(
 
 /**
  * Floating selection menu anchored near the selection: Duplicate / Delete /
- * Change style, no icons. "Change style" swaps the menu for an inline style
+ * Change style, no icons. com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_change_style) swaps the menu for an inline style
  * panel (same anchor): ink-settings slider + palette with live preview and
  * slim Cancel | Done. The spectrum edits the selected palette slot, like the
  * ink settings popup — no new circles are created. Rendered outside the zoom
@@ -385,7 +389,7 @@ private fun PdfSelectionStylePanel(
         }
     }
     Column(modifier = Modifier.width(300.dp).padding(horizontal = 12.dp, vertical = 8.dp)) {
-        StyledPropertySlider(
+        SharedPdfStyledPropertySlider(
             value = thickness,
             onValueChange = onThicknessChange,
             valueRange = thicknessRange,
@@ -438,19 +442,7 @@ private fun PdfSelectionStylePanel(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.sweepGradient(
-                            listOf(
-                                Color.Red,
-                                Color.Magenta,
-                                Color.Blue,
-                                Color.Cyan,
-                                Color.Green,
-                                Color.Yellow,
-                                Color.Red,
-                            )
-                        )
-                    )
+                    .then(readerColorWheelBackground())
                     .clickable { showSpectrum = true },
                 content = {},
             )
@@ -499,20 +491,21 @@ private fun PdfSelectionStylePanel(
         }
     }
     if (showSpectrum) {
-        ColorPickerDialog(
+        SharedHsvColorPickerDialog(
             initialColor = selectedColor ?: Color.Black,
+            title = stringResource(R.string.label_spectrum),
             // Slot edit like the ink settings popup: saving rewrites the
             // selected palette slot (persisted via onPaletteChange) and
             // applies it; with no circle selected it applies a custom color
             // live without touching the palette.
             onDismiss = { showSpectrum = false },
-            onColorSelected = {
+            onSave = { picked ->
                 if (selectedIndex in selectionPalette.indices) {
                     onPaletteChange(
-                        selectionPalette.toMutableList().also { next -> next[selectedIndex] = it }
+                        selectionPalette.toMutableList().also { next -> next[selectedIndex] = picked }
                     )
                 }
-                onPaletteColorPicked(it)
+                onPaletteColorPicked(picked)
                 showSpectrum = false
             },
         )

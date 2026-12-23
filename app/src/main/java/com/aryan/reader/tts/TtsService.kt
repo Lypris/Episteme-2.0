@@ -47,6 +47,9 @@ import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.aryan.reader.R
+import com.aryan.reader.isPlaybackNotificationPinned
+import com.aryan.reader.shouldIgnoreDismissedTransportStop
+import com.aryan.reader.isServiceNotificationChannelBlocked
 import com.aryan.reader.GEMINI_CLOUD_TTS_MODEL
 import com.aryan.reader.loadAiByokSettings
 import com.aryan.reader.logMediaTransport
@@ -61,6 +64,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import timber.log.Timber
@@ -268,6 +272,9 @@ private const val TTS_FOREGROUND_CHANNEL_ID = "tts_playback"
 // Keep this aligned with Media3's default notification ID so playback updates replace the fallback.
 private const val TTS_FOREGROUND_NOTIFICATION_ID = 1001
 private const val TTS_FOREGROUND_IDLE_GRACE_MS = 15_000L
+// A natural finish is followed by an asynchronous page/chapter hand-off; keep the media card
+// protected and the wake lock held long enough for it to start the continuation.
+private const val TTS_CONTINUATION_PROTECTION_MS = 15_000L
 private const val ACTION_TTS_NOTIFICATION_PREVIOUS_CHUNK = "com.aryan.reader.tts.NOTIFICATION_PREVIOUS_CHUNK"
 private const val ACTION_TTS_NOTIFICATION_NEXT_CHUNK = "com.aryan.reader.tts.NOTIFICATION_NEXT_CHUNK"
 const val ACTION_START_BOOK_TTS = "com.aryan.reader.tts.START_BOOK_AUDIOBOOK"
@@ -425,7 +432,10 @@ private class TtsSessionPlayer(
     private val localPlaybackState: () -> Int,
     private val playDirectLocal: () -> Unit,
     private val pauseDirectLocal: () -> Unit,
-    private val stopDirectLocal: () -> Unit
+    private val stopDirectLocal: () -> Unit,
+    private val consumeNotificationDismissal: () -> Boolean,
+    private val sessionActivelySpeaking: () -> Boolean,
+    private val refreshNotification: () -> Unit
 ) : ForwardingPlayer(player) {
     private data class LocalPlayerSnapshot(
         val playbackState: Int,
@@ -551,11 +561,26 @@ private class TtsSessionPlayer(
     }
 
     override fun stop() {
+        val notificationDismissed = consumeNotificationDismissal()
         logMediaTransport(
             "tts-session-player-stop",
-            "directLocal=${isDirectLocalPlayback()} localPlaying=${localIsPlaying()} ${playerTransportSnapshot(this)}"
+            "directLocal=${isDirectLocalPlayback()} localPlaying=${localIsPlaying()} " +
+                "notificationDismissed=$notificationDismissed ${playerTransportSnapshot(this)}"
         )
-        // A transport stop (notification dismissal, headset stop, task dismissal) always ends the
+        if (shouldIgnoreDismissedTransportStop(notificationDismissed, sessionActivelySpeaking())) {
+            // The user cannot swipe a pinned notification, so this is a system media UI clearing
+            // our card (Media3 turns a dismissal into a COMMAND_STOP). Ending the reading session
+            // for that is the reported "read-aloud stops when it changes chapter". Put the card
+            // back and keep speaking; the explicit stop paths (notification stop button, in-app
+            // stop, headset stop, task removal) still end the session.
+            logMediaTransport(
+                "tts-session-player-stop-ignored",
+                "reason=notification-dismissed-while-speaking ${playerTransportSnapshot(this)}"
+            )
+            refreshNotification()
+            return
+        }
+        // A transport stop (headset stop, task dismissal, dismissal while paused) always ends the
         // complete TTS session; it must never leave playback running without its session.
         stopDirectLocal()
     }
@@ -663,13 +688,33 @@ class TtsService : MediaSessionService() {
     private lateinit var cacheManager: TtsCacheManager
     private lateinit var bookTtsCoordinator: BookTtsSessionCoordinator
     private var foregroundNotificationShown = false
+    // Set when a media-notification dismissal starts this service; consumed by the transport stop
+    // it triggers so the stop log says whether the user (or the OEM's media card) ended the session.
+    private var notificationDismissalPending = false
     private var foregroundPlaybackExpected = false
     private var foregroundIdleJob: Job? = null
     private var foregroundBookTitle: String? = null
     private var foregroundChapterTitle: String? = null
     private var bookSleepTimerJob: Job? = null
+    private var continuationProtected = false
+    private var continuationProtectionJob: Job? = null
+    private lateinit var sessionWakeLock: TtsSessionWakeLock
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // A media-notification dismissal arrives here (Media3's notification delete intent is a
+        // COMMAND_STOP playback pending intent carrying this extra) and ends up in
+        // TtsSessionPlayer.stop(). Samsung One UI clears the media card on its own while read-aloud
+        // is live, which is indistinguishable from a user dismissal without this extra — so log it
+        // and expose it to the session player's stop log.
+        val notificationDismissed =
+            intent?.getBooleanExtra(MediaNotification.NOTIFICATION_DISMISSED_EVENT_KEY, false) == true
+        if (notificationDismissed) {
+            notificationDismissalPending = true
+            logMediaTransport(
+                "tts-notification-dismissed",
+                "startId=$startId " + playerTransportSnapshot(if (::player.isInitialized) player else null)
+            )
+        }
         if (intent?.action != null) {
             val keyEventDetails = if (intent.action == Intent.ACTION_MEDIA_BUTTON) {
                 " ${mediaButtonKeyEventDetails(intent)}"
@@ -679,6 +724,7 @@ class TtsService : MediaSessionService() {
             logMediaTransport(
                 "tts-on-start-command",
                 "action=${intent.action} startId=$startId$keyEventDetails " +
+                    "notificationDismissed=$notificationDismissed " +
                     playerTransportSnapshot(if (::player.isInitialized) player else null)
             )
         }
@@ -817,9 +863,17 @@ class TtsService : MediaSessionService() {
         }
 
         Timber.tag(TTS_NOTIFICATION_DIAG_TAG).i("Delegating notification update to MediaSessionService.")
+        val sessionActivelySpeaking = sessionActivelySpeakingForTransport()
         logMediaTransport(
             "tts-on-update-notification",
             "startInForegroundRequired=$startInForegroundRequired " +
+                // The raw ExoPlayer is idle in BASE mode while the device voice speaks; the
+                // session player is what Media3 publishes to system media UIs, so log that too.
+                "publishedState=${session.player.playbackState} " +
+                "publishedPlayWhenReady=${session.player.playWhenReady} " +
+                "publishedIsPlaying=${session.player.isPlaying} " +
+                "activelySpeaking=$sessionActivelySpeaking " +
+                "pinned=${isPlaybackNotificationPinned(session.player.playWhenReady, session.player.playbackState, sessionActivelySpeaking)} " +
                 playerTransportSnapshot(if (::player.isInitialized) player else null)
         )
         super.onUpdateNotification(session, startInForegroundRequired)
@@ -828,7 +882,8 @@ class TtsService : MediaSessionService() {
             notificationId = TTS_FOREGROUND_NOTIFICATION_ID,
             playWhenReady = session.player.playWhenReady,
             playbackState = session.player.playbackState,
-            diagnosticsTag = TTS_NOTIFICATION_DIAG_TAG
+            diagnosticsTag = TTS_NOTIFICATION_DIAG_TAG,
+            sessionActivelySpeaking = sessionActivelySpeaking
         )
     }
 
@@ -840,6 +895,16 @@ class TtsService : MediaSessionService() {
         foregroundBookTitle = bookTitle
         foregroundChapterTitle = chapterTitle
         ensureTtsNotificationChannel()
+
+        // Promoting on a channel the user turned off is rejected by the framework after
+        // startForeground() returns, so it cannot be caught and it kills the process
+        // (docs/crashlytics-triage.md#119). Leave the session un-promoted rather than crash.
+        if (isServiceNotificationChannelBlocked(this, TTS_FOREGROUND_CHANNEL_ID)) {
+            Timber.tag(TTS_NOTIFICATION_DIAG_TAG).w(
+                "Foreground channel is blocked by the user; skipping the preparing notification. reason=$reason"
+            )
+            return
+        }
 
         try {
             val notification = buildPreparingForegroundNotification(bookTitle, chapterTitle)
@@ -929,15 +994,38 @@ class TtsService : MediaSessionService() {
         }
     }
 
-    private fun onPlaybackSessionPreparing(bookTitle: String?, chapterTitle: String?) {
+    private fun onPlaybackSessionPreparing(
+        bookTitle: String?,
+        chapterTitle: String?,
+        continuation: Boolean
+    ) {
         foregroundPlaybackExpected = true
         foregroundIdleJob?.cancel()
+        sessionWakeLock.acquire(if (continuation) "continuation-preparing" else "session-preparing")
         logMediaTransport(
             "tts-foreground-preparing",
-            "book=$bookTitle chapter=$chapterTitle " +
+            "book=$bookTitle chapter=$chapterTitle continuation=$continuation " +
                 playerTransportSnapshot(if (::player.isInitialized) player else null)
         )
+        // A chapter hand-off keeps the same foreground service and the same media notification.
+        // Swapping in the "preparing" notification there made the media card disappear and
+        // reappear at every chapter change, which is exactly when system media UIs clear it.
+        if (continuation && foregroundNotificationShown) {
+            logMediaTransport("tts-foreground-preparing-kept", "reason=chapter-continuation")
+            return
+        }
         showPreparingForegroundNotification("START_TTS_COMMAND", bookTitle, chapterTitle)
+    }
+
+    /**
+     * Re-posts and re-pins the media notification after a system dismissal. Media3 hides the
+     * notification for a dismissed controller until the player leaves idle, so re-requesting the
+     * update is what restores the card for a session that kept speaking.
+     */
+    private fun refreshTtsNotification() {
+        val session = mediaSession ?: return
+        logMediaTransport("tts-notification-refresh", "reason=ignored-dismissal")
+        onUpdateNotification(session, /* startInForegroundRequired= */ true)
     }
 
     private fun onPlaybackSessionStopped() {
@@ -945,12 +1033,65 @@ class TtsService : MediaSessionService() {
         foregroundIdleJob?.cancel()
         foregroundBookTitle = null
         foregroundChapterTitle = null
+        continuationProtected = false
+        continuationProtectionJob?.cancel()
+        continuationProtectionJob = null
+        sessionWakeLock.releaseNow()
         logMediaTransport(
             "tts-foreground-stopped",
             playerTransportSnapshot(if (::player.isInitialized) player else null)
         )
         stopTtsForeground()
     }
+
+    private fun updateSessionWakeLock(state: TtsPlaybackManager.TtsState) {
+        when {
+            state.isPlaying || state.isLoading -> sessionWakeLock.acquire("state-active")
+            state.sessionEndedByStop -> sessionWakeLock.releaseNow()
+            else -> sessionWakeLock.scheduleIdleRelease()
+        }
+    }
+
+    /**
+     * A naturally finished chunk is followed by an asynchronous hand-off to the next page/chapter.
+     * Keep the media card pinned and immune to system dismissals for that short window; without it
+     * `isActivelySpeaking()` is already false at the hand-off and a media-card clear would stop the
+     * session between pages/chapters.
+     */
+    private fun updateContinuationProtection(state: TtsPlaybackManager.TtsState) {
+        if (state.isPlaying || state.isLoading) {
+            continuationProtected = false
+            continuationProtectionJob?.cancel()
+            continuationProtectionJob = null
+            return
+        }
+        if (state.sessionFinished && !state.sessionEndedByStop) {
+            if (continuationProtected) return
+            continuationProtected = true
+            continuationProtectionJob?.cancel()
+            continuationProtectionJob = scope.launch {
+                delay(TTS_CONTINUATION_PROTECTION_MS)
+                continuationProtected = false
+                continuationProtectionJob = null
+                // Re-post after the grace so the finished session's card is dismissible again.
+                mediaSession?.let { session ->
+                    if (::player.isInitialized) onUpdateNotification(session, /* startInForegroundRequired= */ true)
+                }
+            }
+            // Re-post after the flag flips so the card is actually pinned during the gap.
+            mediaSession?.let { session ->
+                if (::player.isInitialized) onUpdateNotification(session, /* startInForegroundRequired= */ true)
+            }
+        } else {
+            continuationProtected = false
+            continuationProtectionJob?.cancel()
+            continuationProtectionJob = null
+        }
+    }
+
+    private fun sessionActivelySpeakingForTransport(): Boolean =
+        continuationProtected ||
+            (::playbackManager.isInitialized && playbackManager.isActivelySpeaking())
 
     private fun stopTtsForeground() {
         if (!foregroundNotificationShown) return
@@ -1069,7 +1210,7 @@ class TtsService : MediaSessionService() {
             return post(url, json, mapOf("Authorization" to "Bearer $firebaseToken") + appCheckHeaderMap())
         }
 
-        fun synthesizeViaByok(fishKey: String, text: String, referenceId: String): Synthesis {
+        fun synthesizeViaByok(fishKey: String, text: String, referenceId: String, model: String = FISH_BYOK_MODEL_HEADER): Synthesis {
             val json = JSONObject().apply {
                 put("text", text)
                 put("reference_id", referenceId)
@@ -1083,7 +1224,7 @@ class TtsService : MediaSessionService() {
             return post(
                 fishDirectTtsUrl,
                 json,
-                mapOf("Authorization" to "Bearer $fishKey", "model" to FISH_BYOK_MODEL_HEADER)
+                mapOf("Authorization" to "Bearer $fishKey", "model" to model)
             )
         }
     }
@@ -1475,15 +1616,21 @@ class TtsService : MediaSessionService() {
                                 val synthesisBytes: ByteArray? = withContext(Dispatchers.IO) {
                                     when {
                                         useByokFish -> {
+                                            // The selected model drives the Fish
+                                            // `model` header, so the free tier is
+                                            // actually used when it is picked.
                                             val result = fishRestClient.synthesizeViaByok(
-                                                byok.fishKey, text, effectiveVoice
+                                                byok.fishKey,
+                                                text,
+                                                effectiveVoice,
+                                                fishModelHeaderForTtsModel(byok.ttsModel),
                                             )
                                             if (result.error != null) throw TtsCloudException(result.error)
                                             result.audioBytes
                                         }
                                         useByokGemini -> {
                                             val result = geminiRestClient.synthesize(
-                                                byok.geminiKey, byok.ttsModel.substringAfter(':'),
+                                                byok.apiKeyFor("gemini"), byok.ttsModel.substringAfter(':'),
                                                 effectiveVoice, text
                                             )
                                             if (result.error != null) throw TtsCloudException(result.error)
@@ -1540,6 +1687,17 @@ class TtsService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         Timber.d("TtsService created.")
+        sessionWakeLock = TtsSessionWakeLock(
+            context = this,
+            scope = scope,
+            onIdleRelease = {
+                runOnApplicationThread {
+                    if (::playbackManager.isInitialized) {
+                        playbackManager.pauseLocalPlaybackAnchorForIdle()
+                    }
+                }
+            },
+        )
         setMediaNotificationProvider(TtsMediaNotificationProvider(this))
         // Never keep a media notification around for a stopped/idle player. Once a TTS session
         // ends, the notification must be gone instead of lingering as Media3's basic fallback.
@@ -1606,8 +1764,8 @@ class TtsService : MediaSessionService() {
             player = player,
             generateAudioChunk = audioGenerator,
             onResetContext = { liveClient.close() },
-            onPlaybackSessionPreparing = { bookTitle, chapterTitle ->
-                runOnApplicationThread { onPlaybackSessionPreparing(bookTitle, chapterTitle) }
+            onPlaybackSessionPreparing = { bookTitle, chapterTitle, continuation ->
+                runOnApplicationThread { onPlaybackSessionPreparing(bookTitle, chapterTitle, continuation) }
             },
             onPlaybackSessionStopped = {
                 runOnApplicationThread { onPlaybackSessionStopped() }
@@ -1638,7 +1796,12 @@ class TtsService : MediaSessionService() {
             localPlaybackState = playbackManager::localPlaybackState,
             playDirectLocal = playbackManager::playFromTransport,
             pauseDirectLocal = playbackManager::pauseFromTransport,
-            stopDirectLocal = playbackManager::stopFromTransport
+            stopDirectLocal = playbackManager::stopFromTransport,
+            consumeNotificationDismissal = {
+                notificationDismissalPending.also { notificationDismissalPending = false }
+            },
+            sessionActivelySpeaking = ::sessionActivelySpeakingForTransport,
+            refreshNotification = ::refreshTtsNotification
         )
 
         mediaSession = MediaSession.Builder(this, sessionPlayer)
@@ -1650,6 +1813,12 @@ class TtsService : MediaSessionService() {
 
         mediaSession?.let { playbackManager.setMediaSession(it) }
         playbackManager.setDirectLocalPlayerStateInvalidator(sessionPlayer::invalidateDirectLocalState)
+        scope.launch {
+            playbackManager.ttsState.collect { state ->
+                updateSessionWakeLock(state)
+                updateContinuationProtection(state)
+            }
+        }
         bookTtsCoordinator = BookTtsSessionCoordinator(this, scope, playbackManager)
         logMediaTransport(
             "tts-service-created",
@@ -1689,6 +1858,10 @@ class TtsService : MediaSessionService() {
         foregroundIdleJob?.cancel()
         bookSleepTimerJob?.cancel()
         bookSleepTimerJob = null
+        continuationProtectionJob?.cancel()
+        continuationProtectionJob = null
+        continuationProtected = false
+        if (::sessionWakeLock.isInitialized) sessionWakeLock.releaseNow()
 
         if (::bookTtsCoordinator.isInitialized) {
             bookTtsCoordinator.release()

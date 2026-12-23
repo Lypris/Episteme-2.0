@@ -346,11 +346,11 @@ class CloudFolderSyncAccountIsolationTest {
                 AppDatabase.MIGRATION_36_37,
                 AppDatabase.MIGRATION_37_38,
                 AppDatabase.MIGRATION_38_39,
-                // This fixture starts from the current schema with its version lowered to 29;
-                // skip the final schema mutation because its columns already exist in the fixture.
-                object : androidx.room.migration.Migration(39, 40) {
-                    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) = Unit
-                },
+                AppDatabase.MIGRATION_39_40,
+                AppDatabase.MIGRATION_40_41,
+                AppDatabase.MIGRATION_41_42,
+                AppDatabase.MIGRATION_42_43,
+                AppDatabase.MIGRATION_43_44,
             )
             .allowMainThreadQueries()
             .build()

@@ -22,8 +22,10 @@ import androidx.compose.ui.viewinterop.UIKitView
 import com.aryan.reader.shared.BookItem
 import com.aryan.reader.shared.ReaderTtsChunk
 import com.aryan.reader.shared.ReaderTtsProgress
+import com.aryan.reader.shared.READER_TTS_AUDIO_SESSION_HANDOFF_GRACE_MS
 import com.aryan.reader.shared.ReaderExternalLookupAction
 import com.aryan.reader.shared.ReaderExternalLookupService
+import com.aryan.reader.shared.ReaderDefaultDictionaryLookupService
 import com.aryan.reader.shared.isReaderExternalHref
 import com.aryan.reader.shared.normalizeReaderHref
 import com.aryan.reader.shared.LocalTtsInterruptionAction
@@ -37,6 +39,7 @@ import com.aryan.reader.shared.ios.IosEpubResourceStore
 import com.aryan.reader.shared.ios.IosTtsAudioInterruption
 import com.aryan.reader.shared.ios.IosTtsAudioInterruptionMonitor
 import com.aryan.reader.shared.ios.IosTtsAudioSessionTeardown
+import com.aryan.reader.shared.ios.iosTtsStartLog
 import com.aryan.reader.shared.opds.SharedOpdsStreamRequest
 import com.aryan.reader.shared.reader.SharedEpubResourceScheme
 import com.aryan.reader.shared.reader.parseSharedEpubResourceUrl
@@ -44,6 +47,7 @@ import com.aryan.reader.shared.reader.sharedEpubResourceMimeType
 import com.aryan.reader.shared.reader.sharedEpubOpenTrace
 import com.aryan.reader.shared.reader.sharedEpubOpenTraceElapsedMs
 import com.aryan.reader.shared.reader.sharedEpubOpenTraceMark
+import com.aryan.reader.shared.reader.logEpubPositionSave
 import com.aryan.reader.shared.reader.sharedEpubOpenTraceMs
 import com.aryan.reader.shared.reduce
 import kotlinx.coroutines.Dispatchers
@@ -51,10 +55,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.TimeSource
+import kotlin.time.TimeMark
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -113,9 +119,6 @@ import platform.AVFAudio.AVSpeechSynthesisVoice
 import platform.AVFAudio.AVSpeechSynthesisVoiceQualityEnhanced
 import platform.AVFAudio.AVSpeechSynthesisVoiceQualityPremium
 import platform.AVFAudio.AVSpeechUtterance
-import platform.AVFAudio.AVAudioSession
-import platform.AVFAudio.AVAudioSessionCategoryPlayback
-import platform.AVFAudio.setActive
 import platform.MediaPlayer.MPMediaItemPropertyArtist
 import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
 import platform.MediaPlayer.MPMediaItemPropertyTitle
@@ -130,6 +133,18 @@ import platform.posix.fclose
 import platform.posix.fopen
 import platform.posix.fwrite
 import platform.posix.memcpy
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import com.aryan.reader.shared.ReaderPageInfoCornerClearance
+import com.aryan.reader.shared.readerPageInfoCornerClearance
 
 @Composable
 internal actual fun rememberSharedMobileEpubLoadState(book: BookItem): SharedMobileEpubLoadState {
@@ -165,6 +180,8 @@ internal actual fun SharedMobileEpubWebView(
     navigationScript: String?,
     navigationRequestId: Long,
     highlightsApplyScript: String,
+    playbackBandScript: String?,
+    onNavigationApplied: (requestId: Long) -> Unit,
     onBridgeMessage: (method: String, payload: String) -> Unit,
     positionController: SharedMobileEpubWebViewController?,
     streamPageLoader: SharedMobileEpubStreamPageLoader?,
@@ -199,7 +216,9 @@ internal actual fun SharedMobileEpubWebView(
                 navigationScript = navigationScript,
                 navigationRequestId = navigationRequestId,
                 highlightsApplyScript = highlightsApplyScript,
-                contentBackgroundArgb = contentBackgroundArgb
+                playbackBandScript = playbackBandScript,
+                contentBackgroundArgb = contentBackgroundArgb,
+                onNavigationApplied = onNavigationApplied
             )
         },
         onRelease = coordinator::release,
@@ -218,10 +237,36 @@ internal actual fun openSharedMobileEpubExternalLink(url: String): Boolean {
     return openSharedMobileExternalUrl(url)
 }
 
-// iPhone corner radii (~13-16pt) curve into the benchmark 16.dp side padding,
-// so the edge-pinned clock/percentage gain room that safeDrawing cannot
-// provide (it reports 0 horizontally in portrait).
-internal actual val sharedMobileEpubPageInfoCornerClearance: Dp = 8.dp
+/** iPhone corner radius floor; see [sharedMobileEpubPageInfoCornerClearance]. */
+private val IOS_PAGE_INFO_CORNER_RADIUS_FLOOR = 8.dp
+
+/**
+ * iPhone corner radii (~13-16pt) curve into the benchmark 16.dp side padding, so
+ * the edge-pinned clock/percentage need room that safeDrawing cannot provide (it
+ * reports 0 horizontally in portrait).
+ *
+ * Compose Multiplatform exposes no rounded-corner radii to read, unlike Android's
+ * `WindowInsets.getRoundedCorner`, so the radius term is a floor sized for the
+ * tightest supported iPhone rather than a measurement. Everything else follows
+ * Android exactly: the horizontal insets are subtracted per side, so landscape
+ * safe-area insets reduce the floor instead of stacking with it.
+ */
+@Composable
+actual fun sharedMobileEpubPageInfoCornerClearance(): ReaderPageInfoCornerClearance {
+    val layoutDirection = LocalLayoutDirection.current
+    val safeInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+    // Directional, matching the padding this clearance is added to.
+    val safePadding = safeInsets.asPaddingValues()
+    return readerPageInfoCornerClearance(
+        startTopRadius = IOS_PAGE_INFO_CORNER_RADIUS_FLOOR,
+        startBottomRadius = IOS_PAGE_INFO_CORNER_RADIUS_FLOOR,
+        endTopRadius = IOS_PAGE_INFO_CORNER_RADIUS_FLOOR,
+        endBottomRadius = IOS_PAGE_INFO_CORNER_RADIUS_FLOOR,
+        startInset = safePadding.calculateStartPadding(layoutDirection),
+        endInset = safePadding.calculateEndPadding(layoutDirection),
+        barSidePadding = SharedReaderPageInfoBarSidePadding
+    )
+}
 
 // With menus hidden the bar would sit flush at the bottom edge, inside the
 // corner curve. Always lifting it above the home-indicator zone keeps the
@@ -236,10 +281,11 @@ internal actual val sharedMobileEpubPageInfoMatchesReaderBackground: Boolean = t
 
 internal object IosReaderLookupServices {
     // Startup defaults; the host overrides these from NSUserDefaults in
-    // loadIosReaderLookupServices. Android parity: dictionary defaults to the
-    // in-app Smart AI; translate/search default to in-app Safari, which always
-    // works, instead of the app chooser / an external browser.
-    var dictionary: ReaderExternalLookupService = ReaderExternalLookupService.AI
+    // loadIosReaderLookupServices. Android benchmark (Smart AI default):
+    // dictionary starts on the in-app AI definition until another engine is
+    // explicitly picked; translate/search default to in-app Safari, which
+    // always works.
+    var dictionary: ReaderExternalLookupService = ReaderDefaultDictionaryLookupService
     var translate: ReaderExternalLookupService = ReaderExternalLookupService.SAFARI
     var search: ReaderExternalLookupService = ReaderExternalLookupService.SAFARI
 }
@@ -459,7 +505,7 @@ private fun NSUserDefaults.readerTtsFloat(key: String, fallback: Float): Float {
  * Android benchmark parity: the shared sheet groups by localized display
  * name (e.g. "English (United States)"), not the raw BCP-47 tag ("en-US").
  */
-private fun iosTtsLanguageDisplayName(languageTag: String): String {
+internal fun iosTtsLanguageDisplayName(languageTag: String): String {
     val trimmed = languageTag.trim()
     if (trimmed.isBlank()) return ""
     val localeIdentifier = trimmed.replace('-', '_')
@@ -482,7 +528,7 @@ private fun iosTtsFavoriteVoices(preferences: NSUserDefaults): Set<String> =
         .filter { it.isNotBlank() }
         .toSet()
 
-private fun iosTtsVoiceQuality(voice: AVSpeechSynthesisVoice): SharedMobileEpubVoiceQuality {
+internal fun iosTtsVoiceQuality(voice: AVSpeechSynthesisVoice): SharedMobileEpubVoiceQuality {
     val quality = runCatching { voice.quality }.getOrNull()
     if (quality == AVSpeechSynthesisVoiceQualityPremium) return SharedMobileEpubVoiceQuality.PREMIUM
     if (quality == AVSpeechSynthesisVoiceQualityEnhanced) return SharedMobileEpubVoiceQuality.ENHANCED
@@ -557,11 +603,22 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
     private var activeUtterance: AVSpeechUtterance? = null
     private var activeSpokenOffset = 0
     private var activeUtteranceBaseOffset = 0
+    // Session identity, so a surface sharing this engine can tell its own session
+    // apart from another surface's. Android benchmark: `TtsState.playbackSource`.
+    // Observable because audiobook Listen projects its whole UI state out of these:
+    // if they were plain, a projection reading them would go stale.
+    private var activePlaybackSource by mutableStateOf<String?>(null)
+    private var activeBookId by mutableStateOf<String?>(null)
+    private var activeTotalChapters by mutableStateOf(0)
     private var wantsPlayback = true
     private var audioSessionActive = false
     private var audioSessionGeneration = 0
+    // Start-session stopwatch for ReaderTtsStart diagnostics: set at start(),
+    // consumed at the first delegate audio callback, cleared at stop().
+    private var ttsStartMark: TimeMark? = null
     private var interruptionState = LocalTtsInterruptionState()
     private val interruptionMonitor = IosTtsAudioInterruptionMonitor(::handleAudioInterruption)
+    private var idleAudioSessionJob: Job? = null
 
     // AVSpeechSynthesizer runs its delegate callbacks while it is still
     // finishing the utterance, so follow-up synthesis is posted to the next
@@ -574,7 +631,16 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
         installRemoteCommands()
     }
 
+    override val playbackSource: String? get() = activePlaybackSource
+    override val sessionBookId: String? get() = activeBookId
+    override val sessionTotalChapters: Int get() = activeTotalChapters
+    override val currentSpokenOffset: Int get() = activeSpokenOffset
+
     override fun prepare() {
+        iosTtsStartLog("local.prepare")
+        // A chapter chain arrives well inside the hand-off grace window; cancel the pending
+        // release so the new chapter keeps speaking on the session that is already active.
+        cancelIdleAudioSessionTeardown()
         if (!audioSessionActive) {
             configureAudioSession(active = true)
             audioSessionActive = true
@@ -587,15 +653,33 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
         bookTitle: String,
         bookId: String?,
         startChunkIndex: Int,
-        playWhenReady: Boolean
+        playWhenReady: Boolean,
+        playbackSource: String?,
+        totalChapters: Int,
+        continueSession: Boolean,
+        authToken: String?,
     ) {
+        // The local engine never spends credits, so continueSession/authToken are accepted
+        // only to keep one signature across engines.
         val readableChunks = chunks.filter { it.spokenText.isNotBlank() }
-        if (readableChunks.isEmpty()) return
+        if (readableChunks.isEmpty()) {
+            iosTtsStartLog("local.start empty", "chunks=${chunks.size}")
+            return
+        }
+        ttsStartMark = TimeSource.Monotonic.markNow()
+        iosTtsStartLog(
+            "local.start",
+            "chunks=${readableChunks.size} startIndex=$startChunkIndex playWhenReady=$playWhenReady " +
+                "voice=${selectedVoiceIdentifier ?: "<system>"} rate=$speechRate pitch=$speechPitch"
+        )
         errorMessage = null
         invalidateActiveUtterance()
         synthesizer.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
         this.chunks = readableChunks
         this.bookTitle = bookTitle
+        activePlaybackSource = playbackSource
+        activeBookId = bookId
+        activeTotalChapters = totalChapters
         currentChunkIndex = startChunkIndex.coerceIn(0, readableChunks.lastIndex) - 1
         sessionId += 1
         wantsPlayback = playWhenReady
@@ -609,6 +693,7 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
     }
 
     private fun pauseInternal() {
+        iosTtsStartLog("local.pause", "chunkIndex=$currentChunkIndex")
         wantsPlayback = false
         synthesizer.pauseSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
         if (activeUtterance != null) state = SharedMobileEpubLocalTtsState.PAUSED
@@ -616,6 +701,7 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
     }
 
     override fun resume() {
+        iosTtsStartLog("local.resume", "chunkIndex=$currentChunkIndex")
         interruptionState = LocalTtsInterruptionState()
         wantsPlayback = true
         synthesizer.continueSpeaking()
@@ -659,6 +745,22 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
         restartCurrentUtterance()
     }
 
+    /**
+     * Listen's session voice, applied without touching the reader's stored
+     * picks (see the interface). No restart: the caller speaks immediately
+     * after, and a restart with no active utterance is a no-op anyway.
+     */
+    override fun applySessionVoice(identifier: String?, rate: Float, pitch: Float) {
+        speechRate = rate.coerceIn(0.5f, 3f)
+        speechPitch = pitch.coerceIn(0.5f, 2f)
+        selectedVoiceIdentifier = identifier
+            ?.takeIf { candidate -> availableVoices.any { it.identifier == candidate } }
+    }
+
+    override fun stopVoicePreview() {
+        previewSynthesizer.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
+    }
+
     override fun previewVoice(identifier: String?) {
         previewSynthesizer.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
         val utterance = AVSpeechUtterance(
@@ -674,15 +776,22 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
     }
 
     override fun stop() {
+        iosTtsStartLog("local.stop")
+        ttsStartMark = null
         interruptionState = LocalTtsInterruptionState()
         sessionId += 1
         errorMessage = null
+        cancelIdleAudioSessionTeardown()
         invalidateActiveUtterance()
         synthesizer.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
         chunks = emptyList()
         currentChunkIndex = -1
         wantsPlayback = false
         isSessionActive = false
+        // Clearing the session tag is what lets another surface claim the engine next.
+        activePlaybackSource = null
+        activeBookId = null
+        activeTotalChapters = 0
         progress = ReaderTtsProgress()
         state = SharedMobileEpubLocalTtsState.IDLE
         clearNowPlaying()
@@ -704,6 +813,7 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
         }
         val transition = interruptionState.reduce(event)
         interruptionState = transition.state
+        iosTtsStartLog("local.interruption", "event=$event action=${transition.action}")
         when (transition.action) {
             LocalTtsInterruptionAction.NONE -> Unit
             LocalTtsInterruptionAction.PAUSE -> pauseInternal()
@@ -744,7 +854,11 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
             state = SharedMobileEpubLocalTtsState.IDLE
             completionCount += 1
             clearNowPlaying()
-            deactivateAudioSession()
+            // The audio session is deliberately kept across the chapter hand-off: the reader
+            // chains straight into the next chapter, and tearing it down here raced the next
+            // chapter's activation (silent playback / dropped route) at every chapter change.
+            // A real stop tears it down; an idle session nothing chains into releases it later.
+            scheduleIdleAudioSessionTeardown()
             return
         }
         // Keep the reader controls responsive even when a system voice starts slowly.
@@ -766,6 +880,9 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
                 ?.let { voice = it }
         }
         activeUtterance = utterance
+        ttsStartMark?.let { mark ->
+            iosTtsStartLog("local.speak", "chunkIndex=$currentChunkIndex chars=${chunk.spokenText.length}", mark)
+        }
         synthesizer.speakUtterance(utterance)
     }
 
@@ -791,6 +908,10 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
 
     private fun utteranceStarted(utterance: AVSpeechUtterance) {
         if (!isActive(utterance)) return
+        ttsStartMark?.let { mark ->
+            iosTtsStartLog("local.firstAudio", "chunkIndex=$currentChunkIndex", mark)
+            ttsStartMark = null
+        }
         if (wantsPlayback) {
             state = SharedMobileEpubLocalTtsState.SPEAKING
         } else {
@@ -808,12 +929,14 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
 
     private fun utterancePaused(utterance: AVSpeechUtterance) {
         if (!isActive(utterance)) return
+        iosTtsStartLog("local.delegatePaused", "chunkIndex=$currentChunkIndex")
         state = SharedMobileEpubLocalTtsState.PAUSED
         updateNowPlaying()
     }
 
     private fun utteranceContinued(utterance: AVSpeechUtterance) {
         if (!isActive(utterance)) return
+        iosTtsStartLog("local.delegateContinued", "chunkIndex=$currentChunkIndex")
         state = SharedMobileEpubLocalTtsState.SPEAKING
         updateNowPlaying()
     }
@@ -830,6 +953,7 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
 
     private fun utteranceCancelled(utterance: AVSpeechUtterance) {
         if (!isActive(utterance)) return
+        iosTtsStartLog("local.delegateCancelled", "chunkIndex=$currentChunkIndex wantsPlayback=$wantsPlayback chunks=${chunks.size}")
         activeUtterance = null
         if (wantsPlayback && chunks.isNotEmpty()) {
             errorMessage = "Text-to-speech was interrupted."
@@ -844,12 +968,33 @@ private class IosSharedMobileEpubLocalTts : SharedMobileEpubLocalTts {
     }
 
     private fun configureAudioSession(active: Boolean) {
-        val audioSession = AVAudioSession.sharedInstance()
-        if (active) {
-            audioSessionGeneration += 1
-            audioSession.setCategory(AVAudioSessionCategoryPlayback, error = null)
+        // Activation-only (deactivation goes through the guarded
+        // IosTtsAudioSessionTeardown.deactivateIfStillOwner): both directions
+        // block on route negotiation, so they must stay off the main thread.
+        if (!active) return
+        audioSessionGeneration += 1
+        IosTtsAudioSessionTeardown.activate()
+    }
+
+    private fun cancelIdleAudioSessionTeardown() {
+        idleAudioSessionJob?.cancel()
+        idleAudioSessionJob = null
+    }
+
+    /**
+     * Releases the audio session only after the chapter hand-off window passes with nothing
+     * speaking. Keeping it active across the hand-off is what lets the next chapter start
+     * audibly; releasing it at completion raced that start.
+     */
+    private fun scheduleIdleAudioSessionTeardown() {
+        cancelIdleAudioSessionTeardown()
+        idleAudioSessionJob = scope.launch {
+            delay(READER_TTS_AUDIO_SESSION_HANDOFF_GRACE_MS)
+            idleAudioSessionJob = null
+            if (isSessionActive && activeUtterance != null) return@launch
+            if (state == SharedMobileEpubLocalTtsState.SPEAKING) return@launch
+            deactivateAudioSession()
         }
-        audioSession.setActive(active = active, error = null)
     }
 
     /**
@@ -1013,12 +1158,14 @@ private class IosEpubWebViewCoordinator(
     private var lastHtml: String? = null
     private var appliedAppearanceHash: Int? = null
     private var appliedHighlightsHash: Int? = null
+    private var appliedPlaybackBandHash: Int? = null
     private var appliedNavigationRequestId: Long = Long.MIN_VALUE
     private var appliedBackgroundArgb: Long? = null
     private var latestAppearanceScript: String = ""
     private var latestNavigationScript: String? = null
     private var latestNavigationRequestId: Long = Long.MIN_VALUE
     private var latestHighlightsApplyScript: String = ""
+    private var latestPlaybackBandScript: String? = null
     private var htmlLoadStartMark: TimeSource.Monotonic.ValueTimeMark? = null
     private var reportedFirstPosition: Boolean = false
 
@@ -1083,7 +1230,9 @@ private class IosEpubWebViewCoordinator(
         navigationScript: String?,
         navigationRequestId: Long,
         highlightsApplyScript: String,
-        contentBackgroundArgb: Long
+        playbackBandScript: String?,
+        contentBackgroundArgb: Long,
+        onNavigationApplied: (requestId: Long) -> Unit
     ) {
         activeWebView = webView
         this.contentChunks = contentChunks
@@ -1098,6 +1247,7 @@ private class IosEpubWebViewCoordinator(
         latestNavigationScript = navigationScript
         latestNavigationRequestId = navigationRequestId
         latestHighlightsApplyScript = highlightsApplyScript
+        latestPlaybackBandScript = playbackBandScript
         val htmlHash = html.hashCode()
         if (loadedHtmlHash != htmlHash || loadedHtmlLength != html.length) {
             // Android parity: highlight changes never reach here — the document
@@ -1114,6 +1264,10 @@ private class IosEpubWebViewCoordinator(
             htmlLoadStartMark = sharedEpubOpenTraceMark()
             reportedFirstPosition = false
             sharedEpubOpenTrace { "webview loadHTML start chars=${html.length} chunks=${contentChunks.size}" }
+            // A second loadHTMLString after a restore landing resets scrollY
+            // to 0 with no JS scroll trace, so it is indistinguishable from a
+            // scroll bug. Make every native reload visible in the position log.
+            logEpubPositionSave("event=webview_reload chars=${html.length} chunks=${contentChunks.size}")
             webView.loadHTMLString(html, baseURL = null)
             return
         }
@@ -1134,6 +1288,14 @@ private class IosEpubWebViewCoordinator(
         ) {
             appliedNavigationRequestId = navigationRequestId
             evaluateReaderScript(webView, navigationScript, "navigation")
+            onNavigationApplied(navigationRequestId)
+        }
+        // Last, and after navigation: a band resolved against a landing position that has not been
+        // established yet lands on the previous one and needs a second pass to correct.
+        val bandHash = playbackBandScript?.hashCode()
+        if (playbackBandScript != null && bandHash != null && appliedPlaybackBandHash != bandHash) {
+            appliedPlaybackBandHash = bandHash
+            evaluateReaderScript(webView, playbackBandScript, "playbackBand")
         }
     }
 
@@ -1154,14 +1316,31 @@ private class IosEpubWebViewCoordinator(
         val appearance = latestAppearanceScript.takeIf { it.isNotBlank() }
         val highlights = latestHighlightsApplyScript.takeIf { it.isNotBlank() }
         val navigation = latestNavigationScript
+        val band = latestPlaybackBandScript
+        // The band goes last of all three. Navigation is what establishes where the document is,
+        // so a band resolved before it lands on the previous position and needs a second pass.
+        fun applyBand() {
+            val script = band ?: return
+            webView.evaluateJavaScript(script) { _, error ->
+                if (error != null) {
+                    sharedEpubOpenTrace { "webview evaluateFailed kind=playbackBand chars=${script.length} error=${error.localizedDescription}" }
+                } else {
+                    appliedPlaybackBandHash = script.hashCode()
+                }
+            }
+        }
         fun applyNavigation() {
-            if (navigation == null) return
+            if (navigation == null) {
+                applyBand()
+                return
+            }
             webView.evaluateJavaScript(navigation) { _, error ->
                 if (error != null) {
                     sharedEpubOpenTrace { "webview evaluateFailed kind=navigation chars=${navigation.length} error=${error.localizedDescription}" }
                 } else {
                     appliedNavigationRequestId = latestNavigationRequestId
                 }
+                applyBand()
             }
         }
         fun applyHighlights() {
@@ -1208,6 +1387,7 @@ private class IosEpubWebViewCoordinator(
         loadedHtmlLength = -1
         appliedAppearanceHash = null
         appliedHighlightsHash = null
+        appliedPlaybackBandHash = null
         appliedNavigationRequestId = Long.MIN_VALUE
         val html = lastHtml
         if (html != null && webView == activeWebView) {
@@ -1291,8 +1471,10 @@ private class IosEpubWebViewCoordinator(
         loadedHtmlLength = -1
         lastHtml = null
         appliedHighlightsHash = null
+        appliedPlaybackBandHash = null
         appliedBackgroundArgb = null
         latestHighlightsApplyScript = ""
+        latestPlaybackBandScript = null
         htmlLoadStartMark = null
         reportedFirstPosition = false
     }
@@ -1546,7 +1728,11 @@ private val IosEpubBridgeBootstrapScript = """
           start = {
             x: touch.clientX,
             y: touch.clientY,
-            at: Date.now()
+            at: Date.now(),
+            // A touch that starts while text is selected dismisses the selection/menu; it must
+            // not also be classified as a reader tap. WebKit can collapse the selection before
+            // touchend runs, so the live selection check below is not enough on its own.
+            hadSelection: !!(window.getSelection && window.getSelection().toString().trim())
           };
         }, { passive: true, capture: true });
         document.addEventListener('touchmove', function (event) {
@@ -1583,6 +1769,7 @@ private val IosEpubBridgeBootstrapScript = """
           var elapsed = Date.now() - start.at;
           var startX = start.x;
           var startY = start.y;
+          var hadSelectionAtStart = start.hadSelection === true;
           start = null;
           // SEL_SHIFT diagnosis (explicit-Justify selection displacement):
           // snapshot the live range at release with the touch point that
@@ -1612,7 +1799,19 @@ private val IosEpubBridgeBootstrapScript = """
           var startedAtTop = edges.atTop;
           var startedAtBottom = edges.atBottom;
           var selection = window.getSelection && window.getSelection();
-          if (selection && selection.toString().trim()) return;
+          var selectionPresent = !!(selection && selection.toString().trim());
+          if (selectionPresent || hadSelectionAtStart) {
+            // Dismissing a selection menu with a tap must only dismiss: never toggle the chrome
+            // for the same gesture (even if WebKit already collapsed the selection during this
+            // touch), and suppress the click/link/highlight that would otherwise fire for it.
+            if ((dx * dx + dy * dy) <= 100 && elapsed <= 650) {
+              window.readerSuppressClickAfterSelectionTap = true;
+              window.setTimeout(function () {
+                window.readerSuppressClickAfterSelectionTap = false;
+              }, 400);
+            }
+            return;
+          }
           var target = event.target;
           if (target && target.closest && target.closest('a,button,input,textarea,select,#reader-selection-menu,.reader-selection-handle')) return;
           var multiplier = Math.max(0.5, Math.min(2.0, Number(window.readerIosPullMultiplier || 1)));

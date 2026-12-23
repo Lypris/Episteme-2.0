@@ -56,7 +56,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,11 +78,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -95,6 +95,33 @@ import com.aryan.reader.AppFontPreferenceKind
 import com.aryan.reader.CustomTopAppBar
 import com.aryan.reader.MainViewModel
 import com.aryan.reader.R
+import com.aryan.reader.WhiteBearAboutBlock
+import com.aryan.reader.WhiteBearLanguageDialog
+import com.aryan.reader.whiteBearLanguageName
+import com.aryan.reader.shared.ui.whitebear.LocalWhiteBearItemColors
+import com.aryan.reader.shared.ui.whitebear.orElse
+import com.aryan.reader.shared.ui.whitebear.whiteBearDividerColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Feedback
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Fonts
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
 import com.aryan.reader.data.CustomFontEntity
 import com.aryan.reader.rememberFilePickerLauncher
 import com.aryan.reader.supportedFontMimeTypes
@@ -121,6 +148,8 @@ fun WhiteBearUiScreen(
     var pickerSlot by remember { mutableStateOf<WhiteBearSlot?>(null) }
     var pickerOriginal by remember { mutableIntStateOf(0) }
     var showResetDialog by remember { mutableStateOf(false) }
+    var showResetColorsDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
 
     // Export/Import: the export directory is queried for the latest export when the page
     // opens, and again whenever the panel closes (a fresh export changes the answer).
@@ -152,10 +181,10 @@ fun WhiteBearUiScreen(
     Scaffold(
         topBar = {
             CustomTopAppBar(
-                title = { Text(stringResource(R.string.fork_set_ui_title)) },
+                title = { Text(stringResource(R.string.wb_ui_007)) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.wb_ui_008))
                     }
                 }
             )
@@ -167,7 +196,19 @@ fun WhiteBearUiScreen(
         // sections (long-press drag). Order and fold state live in the UI prefs, so they travel
         // with an export.
         val sections = mutableListOf<WbSection>()
-        sections += WbSection("exim", stringResource(R.string.fork_set_export_import)) {
+        sections += WbSection("language", stringResource(R.string.wb_sec_language), Icons.Default.Translate, WhiteBearSlot.SECTION_WORDS) {
+            PillActionRow(
+                label = stringResource(R.string.wb_lang_row, whiteBearLanguageName(state.appLanguage)),
+                icon = Icons.Default.Translate,
+                role = MenuRole.View,
+                level = 1,
+                main = true,
+                opens = true,
+                summary = stringResource(R.string.wb_lang_summary),
+                onClick = { showLanguageDialog = true }
+            )
+        }
+        sections += WbSection("exim", stringResource(R.string.wb_sec_exim), Icons.Default.ImportExport, WhiteBearSlot.SECTION_REACH) {
             EximEntryRow(status = eximStatus) { showExim = true }
             AutomationSwitchRow(
                 checked = automationOn,
@@ -193,26 +234,26 @@ fun WhiteBearUiScreen(
                     token = automationToken,
                     onCopy = {
                         clipboard.setText(AnnotatedString(automationToken))
-                        Toast.makeText(context, context.getString(R.string.fork_set_automation_token_copied), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.wb_ui_001), Toast.LENGTH_SHORT).show()
                     },
                     onRegenerate = { showRegenerateTokenDialog = true }
                 )
             }
             if (automationOn && !allFilesAccess) {
                 PillActionRow(
-                    label = stringResource(R.string.fork_set_grant_all_files_short),
+                    label = stringResource(R.string.wb_ui_009),
                     icon = WbMenuIcons.Security,
                     role = MenuRole.Connect,
                     level = 1,
                     opens = true,
-                    summary = stringResource(R.string.fork_set_grant_all_files_summary),
+                    summary = stringResource(R.string.wb_ui_010),
                     onClick = { openAllFilesAccessSettings(context) }
                 )
             }
         }
-        sections += WbSection("general", stringResource(R.string.fork_set_section_general)) {
+        sections += WbSection("general", stringResource(R.string.wb_sec_general), Icons.Default.Settings, WhiteBearSlot.SECTION_BASE) {
             SwitchRow(
-                label = stringResource(R.string.fork_set_use_ui),
+                label = stringResource(R.string.wb_ui_011),
                 icon = WbMenuIcons.Sparkle,
                 role = MenuRole.View,
                 checked = state.enabled,
@@ -220,60 +261,69 @@ fun WhiteBearUiScreen(
                 onToggle = { state.updateEnabled(it) }
             )
             PillActionRow(
-                label = stringResource(R.string.fork_set_reset_everything),
+                label = stringResource(R.string.wb_ui_012),
                 icon = WbMenuIcons.Delete,
                 role = MenuRole.Delete,
                 level = 1,
                 opens = false,
-                summary = stringResource(R.string.fork_set_reset_everything_summary),
+                summary = stringResource(R.string.wb_ui_013),
                 onClick = { showResetDialog = true }
             )
         }
-        sections += WbSection("colors", stringResource(R.string.fork_set_section_colors)) {
-            SubHeader(stringResource(R.string.fork_set_colors_foundation), level = 1)
-            listOf(
-                WhiteBearSlot.BACKGROUND,
-                WhiteBearSlot.TEXT,
-                WhiteBearSlot.ACCENT,
-                WhiteBearSlot.BORDER
-            ).forEach { slot ->
-                ColorRow(slot = slot, argb = state.color(slot), level = 2) {
+        @Composable
+        fun roleRows(group: WhiteBearSlotGroup) {
+            WhiteBearSlot.entries.filter { it.group == group }.forEach { slot ->
+                ColorRow(slot = slot, argb = state.color(slot), level = 1) {
                     pickerOriginal = state.color(slot)
                     pickerSlot = slot
                 }
             }
-            SubHeader(stringResource(R.string.fork_set_colors_surfaces), level = 1)
-            listOf(WhiteBearSlot.SURFACE, WhiteBearSlot.SURFACE_HIGH).forEach { slot ->
-                ColorRow(slot = slot, argb = state.color(slot), level = 2) {
-                    pickerOriginal = state.color(slot)
-                    pickerSlot = slot
-                }
-            }
-            SubHeader(stringResource(R.string.fork_set_colors_notes_switches), level = 1)
-            listOf(WhiteBearSlot.NOTE, WhiteBearSlot.SWITCH_OFF).forEach { slot ->
-                ColorRow(slot = slot, argb = state.color(slot), level = 2) {
-                    pickerOriginal = state.color(slot)
-                    pickerSlot = slot
-                }
-            }
-            SubHeader(stringResource(R.string.fork_set_colors_menu_icons), level = 1)
-            listOf(
-                WhiteBearSlot.MENU_CONNECT,
-                WhiteBearSlot.MENU_MARK,
-                WhiteBearSlot.MENU_CONTACT,
-                WhiteBearSlot.MENU_SHARE,
-                WhiteBearSlot.MENU_BLOCK,
-                WhiteBearSlot.MENU_DELETE
-            ).forEach { slot ->
-                ColorRow(slot = slot, argb = state.color(slot), level = 2) {
-                    pickerOriginal = state.color(slot)
-                    pickerSlot = slot
-                }
-            }
+        }
+        sections += WbSection("foundation", stringResource(R.string.wb_sec_foundation), Icons.Default.Palette, WhiteBearSlot.SECTION_BASE) {
+            roleRows(WhiteBearSlotGroup.FOUNDATION)
             WhiteBearColorsPreview(state)
         }
-        sections += WbSection("typography", stringResource(R.string.desktop_typography)) {
-            SubHeader(stringResource(R.string.fork_set_typography_font), level = 1)
+        sections += WbSection("text", stringResource(R.string.wb_sec_text), Icons.Default.TextFields, WhiteBearSlot.SECTION_WORDS) {
+            roleRows(WhiteBearSlotGroup.TEXT)
+        }
+        sections += WbSection("buttons", stringResource(R.string.wb_sec_buttons), Icons.Default.TouchApp, WhiteBearSlot.SECTION_CONTROLS) {
+            roleRows(WhiteBearSlotGroup.BUTTONS)
+        }
+        sections += WbSection("switches", stringResource(R.string.wb_sec_switches), Icons.Default.Tune, WhiteBearSlot.SECTION_CONTROLS) {
+            roleRows(WhiteBearSlotGroup.SWITCHES)
+        }
+        sections += WbSection("dialogs", stringResource(R.string.wb_sec_dialogs), Icons.Default.Feedback, WhiteBearSlot.SECTION_REACH) {
+            roleRows(WhiteBearSlotGroup.DIALOGS)
+        }
+        sections += WbSection("menus", stringResource(R.string.wb_sec_menus), Icons.Default.Menu, WhiteBearSlot.SECTION_REACH) {
+            roleRows(WhiteBearSlotGroup.MENUS)
+        }
+        sections += WbSection("lists", stringResource(R.string.wb_sec_lists), Icons.AutoMirrored.Filled.List, WhiteBearSlot.SECTION_FRAME) {
+            roleRows(WhiteBearSlotGroup.LISTS)
+        }
+        sections += WbSection("bars", stringResource(R.string.wb_sec_bars), Icons.Default.Fullscreen, WhiteBearSlot.SECTION_FRAME) {
+            roleRows(WhiteBearSlotGroup.BARS)
+        }
+        sections += WbSection("filters", stringResource(R.string.wb_sec_filters), Icons.Default.FilterList, WhiteBearSlot.SECTION_CONTROLS) {
+            roleRows(WhiteBearSlotGroup.FILTERS)
+            WhiteBearFilterMeasure.entries.forEach { m ->
+                val value = state.filterMeasure(m)
+                SliderRow(
+                    label = stringResource(m.labelRes),
+                    value = value,
+                    valueText = (if (m.step < 1f) String.format("%.2f", value) else value.roundToInt().toString()) + " " + m.unit,
+                    range = m.min..m.max,
+                    steps = ((m.max - m.min) / m.step).roundToInt() - 1,
+                    level = 1,
+                    onChange = { state.updateFilterMeasure(m, (it / m.step).roundToInt() * m.step) }
+                )
+            }
+        }
+        sections += WbSection("sectionicons", stringResource(R.string.wb_sec_section_icons), Icons.Default.Star, WhiteBearSlot.SECTION_BASE) {
+            roleRows(WhiteBearSlotGroup.SECTION_ICONS)
+        }
+        sections += WbSection("typography", stringResource(R.string.wb_sec_typography), Icons.Default.Fonts, WhiteBearSlot.SECTION_WORDS) {
+            SubHeader(stringResource(R.string.wb_ui_014), level = 1)
             FontChoices(
                 current = uiState.appFontPreference.sanitized(),
                 customFonts = customFonts,
@@ -281,9 +331,9 @@ fun WhiteBearUiScreen(
                 onSelect = viewModel::setAppFontPreference
             )
             AddFontRow(level = 2, viewModel = viewModel)
-            SubHeader(stringResource(R.string.fork_set_typography_size_weight), level = 1)
+            SubHeader(stringResource(R.string.wb_ui_015), level = 1)
             SliderRow(
-                label = stringResource(R.string.fork_set_text_size),
+                label = stringResource(R.string.wb_ui_016),
                 value = state.fontScale,
                 valueText = String.format("×%.2f", state.fontScale),
                 range = 0.8f..1.4f,
@@ -292,9 +342,9 @@ fun WhiteBearUiScreen(
                 onChange = { state.updateFontScale(it) }
             )
             SliderRow(
-                label = stringResource(R.string.fork_set_text_weight),
+                label = stringResource(R.string.wb_ui_017),
                 value = state.fontWeight.toFloat(),
-                valueText = if (state.fontWeight == 0) stringResource(R.string.label_default) else state.fontWeight.toString(),
+                valueText = if (state.fontWeight == 0) stringResource(R.string.wb_picker_default) else state.fontWeight.toString(),
                 range = 0f..900f,
                 steps = 8,
                 level = 2,
@@ -302,9 +352,9 @@ fun WhiteBearUiScreen(
             )
             WhiteBearTypographyPreview(state)
         }
-        sections += WbSection("shape", stringResource(R.string.fork_set_section_shape)) {
+        sections += WbSection("shape", stringResource(R.string.wb_sec_shape), Icons.Default.Edit, WhiteBearSlot.SECTION_FRAME) {
             SliderRow(
-                label = stringResource(R.string.fork_set_corner_roundness),
+                label = stringResource(R.string.wb_ui_018),
                 value = state.cornerRadius,
                 valueText = "${state.cornerRadius.roundToInt()} dp",
                 range = 0f..28f,
@@ -313,7 +363,7 @@ fun WhiteBearUiScreen(
                 onChange = { state.updateCornerRadius(it.roundToInt().toFloat()) }
             )
             SliderRow(
-                label = stringResource(R.string.fork_set_border_thickness),
+                label = stringResource(R.string.wb_ui_019),
                 value = state.borderWidth,
                 valueText = String.format("%.1f dp", state.borderWidth),
                 range = 0f..6f,
@@ -323,9 +373,9 @@ fun WhiteBearUiScreen(
             )
             WhiteBearShapePreview(state)
         }
-        sections += WbSection("library", stringResource(R.string.fork_set_section_library_view)) {
+        sections += WbSection("library", stringResource(R.string.wb_sec_library), Icons.AutoMirrored.Filled.LibraryBooks, WhiteBearSlot.SECTION_BASE) {
             SwitchRow(
-                label = stringResource(R.string.fork_set_grid_layout),
+                label = stringResource(R.string.wb_ui_020),
                 icon = WbMenuIcons.Tools,
                 role = MenuRole.View,
                 checked = libraryState.gridLayout,
@@ -333,7 +383,7 @@ fun WhiteBearUiScreen(
                 onToggle = { libraryState.updateGridLayout(it) }
             )
             SliderRow(
-                label = stringResource(R.string.fork_set_thumbnail_height),
+                label = stringResource(R.string.wb_ui_021),
                 value = libraryState.thumbnailHeight,
                 valueText = "${libraryState.thumbnailHeight.toInt()} dp",
                 range = 100f..320f,
@@ -342,7 +392,7 @@ fun WhiteBearUiScreen(
                 onChange = { libraryState.updateThumbnailHeight(it) }
             )
             SliderRow(
-                label = stringResource(R.string.fork_set_title_size),
+                label = stringResource(R.string.wb_ui_022),
                 value = libraryState.titleFontSize,
                 valueText = "${libraryState.titleFontSize.toInt()} sp",
                 range = 9f..24f,
@@ -351,7 +401,7 @@ fun WhiteBearUiScreen(
                 onChange = { libraryState.updateTitleFontSize(it) }
             )
             SliderRow(
-                label = stringResource(R.string.fork_set_author_size),
+                label = stringResource(R.string.wb_ui_023),
                 value = libraryState.authorFontSize,
                 valueText = "${libraryState.authorFontSize.toInt()} sp",
                 range = 8f..20f,
@@ -360,19 +410,19 @@ fun WhiteBearUiScreen(
                 onChange = { libraryState.updateAuthorFontSize(it) }
             )
         }
-        sections += WbSection("gestures", stringResource(R.string.fork_set_section_gestures)) {
+        sections += WbSection("gestures", stringResource(R.string.wb_sec_gestures), Icons.Default.TouchApp, WhiteBearSlot.SECTION_CONTROLS) {
             SwitchRow(
-                label = stringResource(R.string.fork_set_gestures_enable),
+                label = stringResource(R.string.wb_ui_024),
                 icon = WbMenuIcons.Touch,
                 role = MenuRole.View,
                 checked = gestureState.enabled,
                 level = 1,
                 onToggle = { gestureState.updateEnabled(it) }
             )
-            GestureHelpText(stringResource(R.string.fork_set_gestures_help), level = 1)
-            SubHeader(stringResource(R.string.fork_set_page_turning), level = 1)
+            GestureHelpText(stringResource(R.string.wb_ui_025), level = 1)
+            SubHeader(stringResource(R.string.wb_ui_026), level = 1)
             SwitchRow(
-                label = stringResource(R.string.fork_set_tap_to_turn_pages),
+                label = stringResource(R.string.wb_ui_027),
                 icon = WbMenuIcons.PageTurn,
                 role = MenuRole.View,
                 checked = gestureState.tapToTurnPages,
@@ -380,7 +430,7 @@ fun WhiteBearUiScreen(
                 onToggle = { gestureState.updateTapToTurnPages(it) }
             )
             SliderRow(
-                label = stringResource(R.string.fork_set_page_turn_amount),
+                label = stringResource(R.string.wb_ui_028),
                 value = gestureState.pageTurnStepPercent.toFloat(),
                 valueText = "${gestureState.pageTurnStepPercent}%",
                 range = 70f..100f,
@@ -404,7 +454,7 @@ fun WhiteBearUiScreen(
                 onSelect = { gestureState.updatePageTurnAnimation(it) }
             )
             SliderRow(
-                label = stringResource(R.string.fork_set_animation_speed),
+                label = stringResource(R.string.wb_ui_029),
                 value = gestureState.pageTurnAnimMs.toFloat(),
                 valueText = "${gestureState.pageTurnAnimMs} ms",
                 range = 150f..1500f,
@@ -419,12 +469,12 @@ fun WhiteBearUiScreen(
                 )
             }
             GestureHelpText(
-                stringResource(R.string.fork_set_page_turn_animation_help),
+                stringResource(R.string.wb_ui_030),
                 level = 2
             )
-            SubHeader(stringResource(R.string.fork_set_vertical_swipes), level = 1)
+            SubHeader(stringResource(R.string.wb_ui_031), level = 1)
             SwitchRow(
-                label = stringResource(R.string.fork_set_right_swipe_font_size),
+                label = stringResource(R.string.wb_ui_032),
                 icon = WbMenuIcons.Text,
                 role = MenuRole.View,
                 checked = gestureState.rightSwipeFontSize,
@@ -432,7 +482,7 @@ fun WhiteBearUiScreen(
                 onToggle = { gestureState.updateRightSwipeFontSize(it) }
             )
             SwitchRow(
-                label = stringResource(R.string.fork_set_left_swipe_brightness),
+                label = stringResource(R.string.wb_ui_033),
                 icon = WbMenuIcons.Brightness,
                 role = MenuRole.View,
                 checked = gestureState.leftSwipeBrightness,
@@ -440,9 +490,9 @@ fun WhiteBearUiScreen(
                 onToggle = { gestureState.updateLeftSwipeBrightness(it) }
             )
         }
-        sections += WbSection("split", stringResource(R.string.fork_set_section_split_reading)) {
+        sections += WbSection("split", stringResource(R.string.wb_sec_split), Icons.Default.SwapHoriz, WhiteBearSlot.SECTION_FRAME) {
             SliderRow(
-                label = stringResource(R.string.fork_set_companion_font_scale),
+                label = stringResource(R.string.wb_ui_034),
                 value = gestureState.companionFontScale,
                 valueText = String.format("×%.2f", gestureState.companionFontScale),
                 range = 0.5f..3.0f,
@@ -451,10 +501,10 @@ fun WhiteBearUiScreen(
                 onChange = { gestureState.updateCompanionFontScale(it) }
             )
         }
-        sections += WbSection("writing", stringResource(R.string.fork_set_section_writing)) {
+        sections += WbSection("writing", stringResource(R.string.wb_sec_writing), Icons.Default.Translate, WhiteBearSlot.SECTION_WORDS) {
             var rubySpace by remember { mutableStateOf(WhiteBearWritingMode.loadRubySpace(context)) }
             SwitchRow(
-                label = stringResource(R.string.fork_set_ruby_spacing),
+                label = stringResource(R.string.wb_ui_035),
                 icon = WbMenuIcons.LineSpacing,
                 role = MenuRole.View,
                 checked = rubySpace,
@@ -465,26 +515,61 @@ fun WhiteBearUiScreen(
                 }
             )
             GestureHelpText(
-                stringResource(R.string.fork_set_writing_direction_help),
+                stringResource(R.string.wb_ui_036),
                 level = 1
             )
         }
-        sections += WbSection("maintenance", stringResource(R.string.fork_set_section_maintenance)) {
+        sections += WbSection("maintenance", stringResource(R.string.wb_sec_maintenance), Icons.Default.Restore, WhiteBearSlot.SECTION_WARNING) {
             PillActionRow(
-                label = stringResource(R.string.fork_set_reset_section_order),
+                label = stringResource(R.string.wb_reset_colors),
+                icon = WbMenuIcons.Delete,
+                role = MenuRole.Delete,
+                level = 1,
+                opens = false,
+                summary = stringResource(R.string.wb_reset_colors_summary),
+                onClick = { showResetColorsDialog = true }
+            )
+            PillActionRow(
+                label = stringResource(R.string.wb_ui_037),
                 icon = WbMenuIcons.Refresh,
                 role = MenuRole.View,
                 level = 1,
                 opens = false,
-                summary = stringResource(R.string.fork_set_reset_section_order_summary),
+                summary = stringResource(R.string.wb_ui_038),
                 onClick = { state.resetSectionOrder() }
+            )
+            PillActionRow(
+                label = stringResource(R.string.wb_flt_reset_order),
+                icon = WbMenuIcons.Refresh,
+                role = MenuRole.View,
+                level = 1,
+                opens = false,
+                summary = stringResource(R.string.wb_flt_reset_order_summary),
+                onClick = { state.resetFilterLayout() }
             )
         }
         val scrollState = rememberScrollState()
         val scope = rememberCoroutineScope()
         val headerTops = remember { mutableStateMapOf<String, Float>() }
         val byId = sections.associateBy { it.id }
-        val ordered = state.sectionOrder.mapNotNull { byId[it] } + sections.filter { it.id !in state.sectionOrder }
+        val defaultOrder = listOf(
+            "language", "exim", "general", "buttons", "text", "lists", "dialogs", "foundation", "switches",
+            "typography", "bars", "menus", "filters", "library", "gestures", "writing", "split", "sectionicons",
+            "shape", "maintenance"
+        ).mapNotNull { byId[it] }.let { known -> known + sections.filter { it !in known } }
+        // A stored order is 白い熊's and is never touched — except that a section this build
+        // adds takes its default place: "App language" first, the others after their neighbour.
+        val stored = state.sectionOrder.mapNotNull { byId[it] }
+        val ordered = if (stored.isEmpty()) defaultOrder else {
+            val result = stored.toMutableList()
+            defaultOrder.forEachIndexed { index, section ->
+                if (section !in result) {
+                    val before = defaultOrder.take(index).lastOrNull { it in result }
+                    result.add(if (before == null) 0 else result.indexOf(before) + 1, section)
+                }
+            }
+            result
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -495,13 +580,13 @@ fun WhiteBearUiScreen(
             // The link to the app's own settings: the first, thick pill under the page title.
             Spacer(Modifier.height(6.dp))
             PillActionRow(
-                label = stringResource(R.string.fork_set_app_settings),
+                label = stringResource(R.string.wb_ui_039),
                 icon = Icons.Default.Settings,
                 role = MenuRole.View,
                 level = 0,
                 main = true,
                 opens = true,
-                summary = stringResource(R.string.fork_set_app_settings_summary),
+                summary = stringResource(R.string.wb_ui_040),
                 onClick = onOpenAppSettings
             )
             SectionIndex(
@@ -516,12 +601,15 @@ fun WhiteBearUiScreen(
                 },
                 onReorder = { state.updateSectionOrder(it) }
             )
+            WhiteBearAboutBlock(open = "about" in state.openSections, onToggle = { state.setSectionOpen("about", "about" !in state.openSections) })
             ordered.forEachIndexed { index, section ->
                 key(section.id) {
                     val open = section.id in state.openSections
                     SectionHeader(
                         text = section.title,
-                        first = index == 0,
+                        icon = section.icon,
+                        iconColor = Color(state.color(section.color)),
+                        first = false,
                         open = open,
                         modifier = Modifier.onGloballyPositioned { headerTops[section.id] = it.positionInParent().y },
                         onToggle = { state.setSectionOpen(section.id, !open) }
@@ -544,7 +632,7 @@ fun WhiteBearUiScreen(
 
     pickerSlot?.let { slot ->
         WhiteBearColorPickerDialog(
-            title = whiteBearSlotLabel(slot),
+            title = stringResource(slot.labelRes),
             initialArgb = pickerOriginal,
             defaultArgb = slot.defaultArgb,
             recentColors = state.recentColors,
@@ -564,16 +652,37 @@ fun WhiteBearUiScreen(
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
-            title = { Text(stringResource(R.string.fork_set_reset_dialog_title)) },
-            text = { Text(stringResource(R.string.fork_set_reset_dialog_text)) },
+            title = { Text(stringResource(R.string.wb_ui_041)) },
+            text = { Text(stringResource(R.string.wb_ui_042)) },
             confirmButton = {
-                Button(onClick = {
+                Button(colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = MenuRole.Delete.color()), onClick = {
                     state.resetAll()
                     showResetDialog = false
-                }) { Text(stringResource(R.string.action_reset)) }
+                }) { Text(stringResource(R.string.wb_ui_043)) }
             },
             dismissButton = {
-                TextButton(onClick = { showResetDialog = false }) { Text(stringResource(R.string.action_cancel)) }
+                OutlinedButton(onClick = { showResetDialog = false }) { Text(stringResource(R.string.wb_ui_044)) }
+            }
+        )
+    }
+
+    if (showLanguageDialog) {
+        WhiteBearLanguageDialog(onDismiss = { showLanguageDialog = false })
+    }
+
+    if (showResetColorsDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetColorsDialog = false },
+            title = { Text(stringResource(R.string.wb_reset_colors)) },
+            text = { Text(stringResource(R.string.wb_reset_colors_text)) },
+            confirmButton = {
+                Button(colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = MenuRole.Delete.color()), onClick = {
+                    state.resetColors()
+                    showResetColorsDialog = false
+                }) { Text(stringResource(R.string.wb_ui_043)) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showResetColorsDialog = false }) { Text(stringResource(R.string.wb_ui_044)) }
             }
         )
     }
@@ -581,19 +690,21 @@ fun WhiteBearUiScreen(
     if (showRegenerateTokenDialog) {
         AlertDialog(
             onDismissRequest = { showRegenerateTokenDialog = false },
-            title = { Text(stringResource(R.string.fork_set_regenerate_token_title)) },
+            title = { Text(stringResource(R.string.wb_ui_045)) },
             text = {
-                Text(stringResource(R.string.fork_set_regenerate_token_text))
+                Text(
+                    stringResource(R.string.wb_ui_005)
+                )
             },
             confirmButton = {
                 Button(onClick = {
                     automationToken = WhiteBearAutomation.regenerate(context)
                     showRegenerateTokenDialog = false
-                    Toast.makeText(context, context.getString(R.string.fork_set_automation_token_generated), Toast.LENGTH_SHORT).show()
-                }) { Text(stringResource(R.string.ai_regenerate)) }
+                    Toast.makeText(context, context.getString(R.string.wb_ui_002), Toast.LENGTH_SHORT).show()
+                }) { Text(stringResource(R.string.wb_ui_046)) }
             },
             dismissButton = {
-                TextButton(onClick = { showRegenerateTokenDialog = false }) { Text(stringResource(R.string.action_cancel)) }
+                OutlinedButton(onClick = { showRegenerateTokenDialog = false }) { Text(stringResource(R.string.wb_ui_044)) }
             }
         )
     }
@@ -614,9 +725,11 @@ fun WhiteBearUiScreen(
 @Composable
 private fun AutomationSwitchRow(checked: Boolean, onToggle: (Boolean) -> Unit) {
     ExplainedRow(
-        label = stringResource(R.string.fork_set_automation_export),
-        description = stringResource(R.string.fork_set_automation_export_desc),
+        label = stringResource(R.string.wb_ui_047),
+        description = stringResource(R.string.wb_ui_003),
         level = 1,
+        icon = WbMenuIcons.Refresh,
+        role = MenuRole.Connect,
         onClick = { onToggle(!checked) }
     ) { Switch(checked = checked, onCheckedChange = onToggle) }
 }
@@ -632,9 +745,11 @@ private fun AutomationSwitchRow(checked: Boolean, onToggle: (Boolean) -> Unit) {
 @Composable
 private fun AutomationTokenSwitchRow(checked: Boolean, onToggle: (Boolean) -> Unit) {
     ExplainedRow(
-        label = stringResource(R.string.fork_set_use_authorization_token),
-        description = stringResource(R.string.fork_set_use_authorization_token_desc),
+        label = stringResource(R.string.wb_ui_048),
+        description = stringResource(R.string.wb_ui_004),
         level = 1,
+        icon = WbMenuIcons.Security,
+        role = MenuRole.Contact,
         onClick = { onToggle(!checked) }
     ) { Switch(checked = checked, onCheckedChange = onToggle) }
 }
@@ -643,12 +758,23 @@ private fun AutomationTokenSwitchRow(checked: Boolean, onToggle: (Boolean) -> Un
 @Composable
 private fun AutomationTokenRow(token: String, onCopy: () -> Unit, onRegenerate: () -> Unit) {
     ExplainedRow(
-        label = stringResource(R.string.fork_set_automation_token),
-        description = stringResource(R.string.fork_set_automation_token_tap),
+        label = stringResource(R.string.wb_ui_049),
+        description = stringResource(R.string.wb_ui_050),
         tag = WhiteBearAutomation.abbreviated(token),
         level = 1,
+        icon = WbMenuIcons.Save,
+        role = MenuRole.Share,
         onClick = onCopy
-    ) { OutlinedButton(onClick = onRegenerate) { Text(stringResource(R.string.ai_regenerate)) } }
+    ) { }
+    PillActionRow(
+        label = stringResource(R.string.wb_ui_046),
+        icon = WbMenuIcons.Refresh,
+        role = MenuRole.Connect,
+        level = 1,
+        opens = false,
+        summary = stringResource(R.string.wb_regenerate_summary),
+        onClick = onRegenerate
+    )
 }
 
 /**
@@ -664,6 +790,8 @@ private fun ExplainedRow(
     level: Int,
     onClick: () -> Unit,
     tag: String? = null,
+    icon: ImageVector = Icons.Default.Settings,
+    role: MenuRole = MenuRole.View,
     control: @Composable () -> Unit
 ) {
     val note = whiteBearNoteColor()
@@ -683,22 +811,26 @@ private fun ExplainedRow(
         )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                label,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
+            val inset = rowIconSize(MaterialTheme.typography.bodyLarge) + 10.dp
+            LabelWithIcon(icon, role, MaterialTheme.typography.bodyLarge) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             if (tag != null) {
                 Text(
                     tag,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = inset)
                 )
             }
-            Text(description, fontSize = 13.sp, lineHeight = 17.sp, color = note)
+            Text(description, fontSize = 13.sp, lineHeight = 17.sp, color = note, modifier = Modifier.padding(start = inset))
         }
         Spacer(Modifier.width(10.dp))
         control()
@@ -744,7 +876,7 @@ private fun WhiteBearColorsPreview(state: WhiteBearUiState) {
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                stringResource(R.string.fork_set_preview_text_on_background),
+                stringResource(R.string.wb_ui_051),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -754,8 +886,8 @@ private fun WhiteBearColorsPreview(state: WhiteBearUiState) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(onClick = {}) { Text(stringResource(R.string.fork_set_preview_main)) }
-            OutlinedButton(onClick = {}) { Text(stringResource(R.string.fork_set_preview_regular)) }
+            Button(onClick = {}) { Text(stringResource(R.string.wb_ui_052)) }
+            OutlinedButton(onClick = {}) { Text(stringResource(R.string.wb_ui_053)) }
             var sampleOn by remember { mutableStateOf(true) }
             Switch(checked = sampleOn, onCheckedChange = { sampleOn = it })
             Switch(checked = !sampleOn, onCheckedChange = { sampleOn = !it })
@@ -772,7 +904,7 @@ private fun WhiteBearTypographyPreview(state: WhiteBearUiState) {
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
-            stringResource(R.string.fork_set_preview_secondary_text),
+            stringResource(R.string.wb_ui_054),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -783,11 +915,7 @@ private fun WhiteBearTypographyPreview(state: WhiteBearUiState) {
 private fun WhiteBearShapePreview(state: WhiteBearUiState) {
     WhiteBearPreviewBox(state) {
         Text(
-            stringResource(
-                R.string.fork_set_preview_corner_border,
-                state.cornerRadius.roundToInt(),
-                state.borderWidth
-            ),
+            stringResource(R.string.wb_ui_006, state.cornerRadius.roundToInt(), state.borderWidth),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -812,27 +940,43 @@ private fun SectionHeader(
     first: Boolean = false,
     open: Boolean = true,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    iconColor: Color = Color.Unspecified,
+    leading: (@Composable () -> Unit)? = null,
     onToggle: () -> Unit = {}
 ) {
+    val heading = LocalWhiteBearItemColors.current.heading.orElse(MaterialTheme.colorScheme.primary)
     Column(modifier.fillMaxWidth()) {
         // The line above a section stays whether the section is folded or open.
         if (!first) {
             HorizontalDivider(
                 modifier = Modifier.padding(top = if (open) 20.dp else 6.dp),
                 thickness = 1.dp,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.35f)
+                color = whiteBearDividerColor()
             )
         }
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onToggle),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // The icon is as tall as the heading's line: 1.25 × its text size, 18 dp at least.
+            val iconSize = with(LocalDensity.current) { (20.sp * 1.25f).toDp() }.coerceAtLeast(18.dp)
+            if (leading != null) {
+                Box(Modifier.padding(top = if (open) 12.dp else 4.dp).size(iconSize)) { leading() }
+                Spacer(Modifier.width(10.dp))
+            } else if (icon != null) {
+                Icon(
+                    icon, contentDescription = null, tint = iconColor.orElse(heading),
+                    modifier = Modifier.padding(top = if (open) 12.dp else 4.dp).size(iconSize)
+                )
+                Spacer(Modifier.width(10.dp))
+            }
             Column(Modifier.width(IntrinsicSize.Max).padding(top = if (open) 16.dp else 8.dp, bottom = 6.dp)) {
                 Text(
                     text,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = heading,
                     maxLines = 1
                 )
                 Spacer(Modifier.height(4.dp))
@@ -840,7 +984,7 @@ private fun SectionHeader(
                     Modifier
                         .fillMaxWidth()
                         .height(2.dp)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(heading)
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -848,7 +992,7 @@ private fun SectionHeader(
                 if (open) "⌄" else "›",
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
+                color = heading,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
         }
@@ -859,6 +1003,9 @@ private fun SectionHeader(
 private class WbSection(
     val id: String,
     val title: String,
+    val icon: ImageVector,
+    /** One of the seven section-icon roles, by what kind of thing the section is. */
+    val color: WhiteBearSlot,
     val content: @Composable ColumnScope.() -> Unit
 )
 
@@ -876,7 +1023,10 @@ private fun SectionIndex(
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val ids = sections.map { it.id }
-    val titles = remember(ids) { sections.associate { it.id to it.title } }
+    val titles = sections.associate { it.id to it.title }
+    val icons = sections.associate { it.id to it.icon }
+    val uiState = WhiteBearUiState.get(LocalContext.current)
+    val iconColors = sections.associate { it.id to Color(uiState.color(it.color)) }
     var order by remember(ids) { mutableStateOf(ids) }
     val latestOrder by rememberUpdatedState(order)
     val latestOnReorder by rememberUpdatedState(onReorder)
@@ -891,12 +1041,8 @@ private fun SectionIndex(
             key(id) {
                 val lifted = dragging == id
                 val shape = RoundedCornerShape(percent = 50)
-                Text(
-                    titles[id].orEmpty(),
-                    fontSize = 13.sp,
-                    fontWeight = if (lifted) FontWeight.Bold else FontWeight.Normal,
-                    color = accent,
-                    maxLines = 1,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .onGloballyPositioned { bounds[id] = Rect(it.positionInParent(), it.size.toSize()) }
                         .clip(shape)
@@ -935,7 +1081,24 @@ private fun SectionIndex(
                             )
                         }
                         .padding(horizontal = 10.dp, vertical = 5.dp)
-                )
+                ) {
+                    // The same glyph and the same colour as the section's heading.
+                    icons[id]?.let { glyph ->
+                        Icon(
+                            glyph, contentDescription = null,
+                            tint = iconColors[id] ?: accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        titles[id].orEmpty(),
+                        fontSize = 13.sp,
+                        fontWeight = if (lifted) FontWeight.Bold else FontWeight.Normal,
+                        color = accent,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -944,6 +1107,7 @@ private fun SectionIndex(
 /** kxkb-style subgroup header: 16 sp medium accent title, 1.5 dp text-wide underline. */
 @Composable
 private fun SubHeader(text: String, level: Int) {
+    val heading = LocalWhiteBearItemColors.current.heading.orElse(MaterialTheme.colorScheme.primary)
     Column(
         Modifier
             .padding(start = IndentStep * level, top = 10.dp, bottom = 2.dp)
@@ -953,7 +1117,7 @@ private fun SubHeader(text: String, level: Int) {
             text,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.primary,
+            color = heading,
             maxLines = 1
         )
         Spacer(Modifier.height(2.dp))
@@ -961,7 +1125,7 @@ private fun SubHeader(text: String, level: Int) {
             Modifier
                 .fillMaxWidth()
                 .height(1.5.dp)
-                .background(MaterialTheme.colorScheme.primary)
+                .background(heading)
         )
     }
 }
@@ -973,20 +1137,20 @@ private fun SubHeader(text: String, level: Int) {
 @Composable
 private fun EximEntryRow(status: Pair<String, Boolean>?, onClick: () -> Unit) {
     PillActionRow(
-        label = stringResource(R.string.fork_set_export_import_open),
+        label = stringResource(R.string.wb_ui_055),
         icon = WbMenuIcons.Save,
         role = MenuRole.Share,
         level = 1,
         main = true,
         opens = true,
-        summary = stringResource(R.string.fork_set_export_import_entry_desc),
+        summary = stringResource(R.string.wb_ui_056),
         onClick = onClick
     ) {
         status?.let { (message, warn) ->
             Text(
                 message,
                 fontSize = 13.sp,
-                color = if (warn) Color(0xFFFF5252) else whiteBearNoteColor(),
+                color = if (warn) LocalWhiteBearItemColors.current.warning.orElse(MaterialTheme.colorScheme.error) else whiteBearNoteColor(),
                 modifier = Modifier.padding(start = PillTextInset, top = 3.dp)
             )
         }
@@ -998,7 +1162,7 @@ private fun EximEntryRow(status: Pair<String, Boolean>?, onClick: () -> Unit) {
 private fun PageTurnSoundChooser(selected: Int, level: Int, onSelect: (Int) -> Unit) {
     Column(modifier = Modifier.padding(start = IndentStep * level, top = 4.dp, bottom = 2.dp)) {
         Text(
-            stringResource(R.string.fork_set_page_turn_sound),
+            stringResource(R.string.wb_ui_057),
             style = MaterialTheme.typography.bodyMedium
         )
         Row(
@@ -1007,7 +1171,7 @@ private fun PageTurnSoundChooser(selected: Int, level: Int, onSelect: (Int) -> U
                 .padding(top = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val labels = listOf(0 to stringResource(R.string.fork_set_page_turn_sound_off), 1 to "1", 2 to "2", 3 to "3", 4 to "4", 5 to "5")
+            val labels = listOf(0 to stringResource(R.string.wb_ui_066), 1 to "1", 2 to "2", 3 to "3", 4 to "4", 5 to "5")
             labels.forEach { (value, label) ->
                 androidx.compose.material3.FilterChip(
                     selected = selected == value,
@@ -1027,7 +1191,7 @@ private fun PageTurnAnimationChooser(
 ) {
     Column(modifier = Modifier.padding(start = IndentStep * level, top = 4.dp, bottom = 2.dp)) {
         Text(
-            stringResource(R.string.fork_set_page_turn_animation),
+            stringResource(R.string.wb_ui_058),
             style = MaterialTheme.typography.bodyMedium
         )
         Row(
@@ -1040,7 +1204,7 @@ private fun PageTurnAnimationChooser(
                 androidx.compose.material3.FilterChip(
                     selected = selected == style,
                     onClick = { onSelect(style) },
-                    label = { Text(pageTurnAnimationLabel(style)) }
+                    label = { Text(stringResource(style.labelRes)) }
                 )
             }
         }
@@ -1067,11 +1231,9 @@ private fun ColorRow(slot: WhiteBearSlot, argb: Int, level: Int, onClick: () -> 
             .padding(start = IndentStep * level, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            whiteBearSlotLabel(slot),
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium
-        )
+        LabelWithIcon(Icons.Default.Palette, MenuRole.View, MaterialTheme.typography.bodyMedium, Modifier.weight(1f)) {
+            Text(stringResource(slot.labelRes), style = MaterialTheme.typography.bodyMedium)
+        }
         ColorSwatchBox(argb = argb, size = 26.dp)
     }
 }
@@ -1092,12 +1254,46 @@ private fun SwitchRow(
             .padding(start = IndentStep * level, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = role.color())
-            Spacer(Modifier.width(10.dp))
+        LabelWithIcon(icon ?: Icons.Default.Tune, role, MaterialTheme.typography.bodyMedium, Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
         }
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Switch(checked = checked, onCheckedChange = onToggle)
+    }
+}
+
+/** A row's icon is as tall as its label's line: 1.25 × the text size, never under 18 dp. */
+@Composable
+private fun rowIconSize(style: TextStyle): androidx.compose.ui.unit.Dp =
+    with(LocalDensity.current) { (style.fontSize * 1.25f).toDp() }.coerceAtLeast(18.dp)
+
+/**
+ * The icon of a row, centred on the FIRST line of its label, not on the row: it stands in a box
+ * one text line tall, and the caller places that box at the top of the label ([LabelWithIcon]).
+ */
+@Composable
+private fun RowIcon(icon: ImageVector, role: MenuRole, style: TextStyle) {
+    val size = rowIconSize(style)
+    val line = with(LocalDensity.current) {
+        (if (style.lineHeight.isSpecified) style.lineHeight else style.fontSize * 1.25f).toDp()
+    }.coerceAtLeast(size)
+    Box(Modifier.height(line).width(size), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(size), tint = role.color())
+    }
+    Spacer(Modifier.width(10.dp))
+}
+
+/** Icon and label as one unit, top-aligned, so that a label of several lines keeps its icon on line one. */
+@Composable
+private fun LabelWithIcon(
+    icon: ImageVector,
+    role: MenuRole,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    label: @Composable () -> Unit
+) {
+    Row(modifier = modifier, verticalAlignment = Alignment.Top) {
+        RowIcon(icon, role, style)
+        label()
     }
 }
 
@@ -1123,8 +1319,10 @@ private fun PillActionRow(
     below: @Composable () -> Unit = {}
 ) {
     // A destructive row lends its red to frame and label; any other row only colours its icon.
-    val ink = if (role == MenuRole.Delete) role.color() else MaterialTheme.colorScheme.primary
-    val iconInset = if (icon != null) 30.dp else 0.dp
+    val items = LocalWhiteBearItemColors.current
+    val frame = if (role == MenuRole.Delete) role.color() else items.buttonFrame.orElse(MaterialTheme.colorScheme.primary)
+    val ink = if (role == MenuRole.Delete) role.color() else items.buttonText.orElse(MaterialTheme.colorScheme.primary)
+    val iconInset = rowIconSize(MaterialTheme.typography.bodyLarge) + 10.dp
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
     Column(
         Modifier
@@ -1135,22 +1333,19 @@ private fun PillActionRow(
         Row(
             modifier = Modifier
                 .clip(shape)
-                .border(if (main) 3.dp else 1.25.dp, ink, shape)
+                .border(if (main) 3.dp else 1.25.dp, frame, shape)
                 .clickable(onClick = onClick)
                 .padding(start = PillTextInset, end = 16.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (icon != null) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = role.color())
-                Spacer(Modifier.width(10.dp))
+            LabelWithIcon(icon ?: Icons.Default.Settings, role, MaterialTheme.typography.bodyLarge, Modifier.weight(1f, fill = false)) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (main) FontWeight.Bold else FontWeight.Normal,
+                    color = ink
+                )
             }
-            Text(
-                label,
-                modifier = Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (main) FontWeight.Bold else FontWeight.Normal,
-                color = ink
-            )
             if (opens) {
                 Text(
                     "\u203A",
@@ -1182,11 +1377,15 @@ private fun SliderRow(
     range: ClosedFloatingPointRange<Float>,
     steps: Int,
     level: Int,
+    icon: ImageVector = Icons.Default.Tune,
+    role: MenuRole = MenuRole.View,
     onChange: (Float) -> Unit
 ) {
     Column(Modifier.padding(start = IndentStep * level)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            LabelWithIcon(icon, role, MaterialTheme.typography.bodyMedium, Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodyMedium)
+            }
             Text(
                 valueText,
                 style = MaterialTheme.typography.bodySmall,
@@ -1219,17 +1418,15 @@ private fun FontChoices(
     level: Int,
     onSelect: (AppFontPreference) -> Unit
 ) {
-    // Resolved here, outside `remember`: the builder below is not composable.
-    val systemLabel = stringResource(R.string.fork_set_font_system_default)
-    val serifLabel = stringResource(R.string.font_serif)
-    val sansSerifLabel = stringResource(R.string.fork_set_font_sans_serif)
-    val monospaceLabel = stringResource(R.string.fork_set_font_monospace)
-    val choices = remember(customFonts, systemLabel, serifLabel, sansSerifLabel, monospaceLabel) {
+    val resources = LocalContext.current.resources
+    val systemLabel = stringResource(R.string.wb_lang_system)
+    fun labelOf(id: Int) = resources.getString(id)
+    val choices = remember(customFonts, systemLabel) {
         buildList {
-            add(FontChoice(systemLabel, AppFontPreference.System, null))
-            add(FontChoice(serifLabel, AppFontPreference.Serif, FontFamily.Serif))
-            add(FontChoice(sansSerifLabel, AppFontPreference.SansSerif, FontFamily.SansSerif))
-            add(FontChoice(monospaceLabel, AppFontPreference.Monospace, FontFamily.Monospace))
+            add(FontChoice(labelOf(R.string.wb_lang_system), AppFontPreference.System, null))
+            add(FontChoice(labelOf(R.string.wb_ui_059), AppFontPreference.Serif, FontFamily.Serif))
+            add(FontChoice(labelOf(R.string.wb_ui_060), AppFontPreference.SansSerif, FontFamily.SansSerif))
+            add(FontChoice(labelOf(R.string.wb_ui_061), AppFontPreference.Monospace, FontFamily.Monospace))
             customFonts
                 .filterNot { it.isDeleted }
                 .sortedBy { it.displayName.lowercase() }
@@ -1254,7 +1451,7 @@ private fun FontChoices(
                 if (selected) {
                     Icon(
                         Icons.Default.Check,
-                        contentDescription = stringResource(R.string.content_desc_selected),
+                        contentDescription = stringResource(R.string.wb_ui_062),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1275,90 +1472,27 @@ private fun AddFontRow(level: Int, viewModel: MainViewModel) {
     val pickFontLauncher = rememberFilePickerLauncher(viewModel::importFonts)
     val fontMimeTypes = remember { supportedFontMimeTypes() }
     PillActionRow(
-        label = stringResource(R.string.fork_set_add_external_font),
+        label = stringResource(R.string.wb_ui_063),
         icon = WbMenuIcons.Add,
         role = MenuRole.Mark,
         level = level,
         opens = true,
-        summary = stringResource(R.string.fork_set_add_external_font_summary),
+        summary = stringResource(R.string.wb_ui_064),
         onClick = { pickFontLauncher.launch(fontMimeTypes) }
     )
 }
 
-/**
- * Translated name of a color slot. [WhiteBearSlot.label] stays the English name for code
- * that is not UI; screens show this one.
- */
-@Composable
-private fun whiteBearSlotLabel(slot: WhiteBearSlot): String = stringResource(
-    when (slot) {
-        WhiteBearSlot.BACKGROUND -> R.string.fork_set_slot_background
-        WhiteBearSlot.SURFACE -> R.string.fork_set_slot_surface
-        WhiteBearSlot.SURFACE_HIGH -> R.string.fork_set_slot_surface_high
-        WhiteBearSlot.TEXT -> R.string.fork_set_slot_text
-        WhiteBearSlot.ACCENT -> R.string.fork_set_slot_accent
-        WhiteBearSlot.BORDER -> R.string.fork_set_slot_border
-        WhiteBearSlot.NOTE -> R.string.fork_set_slot_note
-        WhiteBearSlot.SWITCH_OFF -> R.string.fork_set_slot_switch_off
-        WhiteBearSlot.MENU_CONNECT -> R.string.fork_set_slot_menu_connect
-        WhiteBearSlot.MENU_MARK -> R.string.fork_set_slot_menu_mark
-        WhiteBearSlot.MENU_CONTACT -> R.string.fork_set_slot_menu_contact
-        WhiteBearSlot.MENU_SHARE -> R.string.fork_set_slot_menu_share
-        WhiteBearSlot.MENU_BLOCK -> R.string.fork_set_slot_menu_block
-        WhiteBearSlot.MENU_DELETE -> R.string.fork_set_slot_menu_delete
-    }
-)
-
-/** Translated name of a page-turn animation style (the chips of [PageTurnAnimationChooser]). */
-@Composable
-private fun pageTurnAnimationLabel(style: WhiteBearPageTurnAnimation): String = stringResource(
-    when (style) {
-        WhiteBearPageTurnAnimation.NONE -> R.string.fork_set_page_turn_anim_none
-        WhiteBearPageTurnAnimation.SLIDE -> R.string.fork_set_page_turn_anim_slide
-        WhiteBearPageTurnAnimation.FADE -> R.string.fork_set_page_turn_anim_fade
-        WhiteBearPageTurnAnimation.FLIP -> R.string.fork_set_page_turn_anim_flip
-        WhiteBearPageTurnAnimation.CURL -> R.string.fork_set_page_turn_anim_curl
-    }
-)
-
 /** The boxed entry card injected under the Settings search bar. */
 @Composable
 fun WhiteBearSettingsEntryRow(onClick: () -> Unit) {
-    androidx.compose.material3.OutlinedCard(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                painterResource(id = R.drawable.palette),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    stringResource(R.string.fork_set_ui_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    stringResource(R.string.fork_set_ui_entry_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
+    PillActionRow(
+        label = stringResource(R.string.wb_ui_007),
+        icon = Icons.Default.Palette,
+        role = MenuRole.View,
+        level = 0,
+        main = true,
+        opens = true,
+        summary = stringResource(R.string.wb_ui_065),
+        onClick = onClick
+    )
 }

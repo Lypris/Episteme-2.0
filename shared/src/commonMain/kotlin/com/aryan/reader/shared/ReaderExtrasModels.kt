@@ -28,7 +28,33 @@ const val GEMINI_TTS_MODEL_LITE_ID = "gemini:$GEMINI_TTS_MODEL_LITE"
 const val GEMINI_TTS_MODEL_PREVIEW_ID = "gemini:$GEMINI_TTS_MODEL_PREVIEW"
 // Fish TTS via BYOK (user's Fish key, direct api.fish.audio calls, no credits).
 const val FISH_TTS_MODEL = "s2.1-pro"
+// Fish's free development tier: the same model as [FISH_TTS_MODEL] at $0 under
+// fair-use limits, with no time-to-first-audio or data-processing guarantees.
+// Selected with the `model` request header, same /v1/tts endpoint.
+const val FISH_TTS_MODEL_FREE = "s2.1-pro-free"
 const val FISH_TTS_MODEL_ID = "fish:$FISH_TTS_MODEL"
+const val FISH_TTS_MODEL_FREE_ID = "fish:$FISH_TTS_MODEL_FREE"
+
+/**
+ * Cloud TTS master switch: enabled when the stored TTS model names a cloud
+ * backend, disabled for device speech ("").
+ *
+ * Every model the TTS picker can select counts, not just the legacy Live model
+ * and one Fish id: gating on a subset meant that picking a Gemini REST model
+ * (or the Fish free tier) silently switched cloud TTS *off* in the reader,
+ * because the engine and the reader toggle read this same function.
+ */
+fun isCloudTtsModelEnabled(ttsModel: String): Boolean =
+    parseReaderAiModelId(ttsModel)?.first in setOf("gemini", READER_FISH_PROVIDER_ID)
+
+/**
+ * Settings-aware variant: a hand-entered Gemini/Fish TTS model is a cloud model
+ * too. Without this a custom TTS id would read as "device speech" and silently
+ * turn cloud read-aloud off.
+ */
+fun ReaderAiByokSettings.isCloudTtsModelEnabled(ttsModel: String = this.ttsModel): Boolean =
+    isCloudTtsModelEnabled(ttsModel)
+
 const val DEFAULT_CLOUD_TTS_SPEAKER_ID = "Aoede"
 const val READER_TTS_CHUNK_MAX_LENGTH = 250
 private const val ReaderTtsStartTraceLogTag = "EpistemeDesktopTtsStartTrace"
@@ -39,10 +65,12 @@ data class ReaderCloudTtsVoice(
     val description: String
 )
 
-enum class ReaderAiFeature(val displayName: String) {
+enum class ReaderAiFeature(private val displayNameEn: String) {
     DEFINE("Smart dictionary"),
     SUMMARIZE("Summaries"),
-    RECAP("Recaps")
+    RECAP("Recaps");
+
+    val displayName: String get() = com.aryan.reader.shared.ui.whitebear.wbLabel(displayNameEn)
 }
 
 data class ReaderAiModelOption(
@@ -86,21 +114,93 @@ data class ReaderAiByokSettings(
     // Provider-specific: Gemini prebuilt voice name, or Fish alias/reference_id.
     val ttsSpeakerId: String = DEFAULT_CLOUD_TTS_SPEAKER_ID,
     val serverBackedReaderAiFeatures: Boolean = false,
-    val serverBackedCloudTts: Boolean = false
+    val serverBackedCloudTts: Boolean = false,
+    // Text-only BYOK providers the user added (OpenAI, OpenRouter, ...).
+    val customProviders: List<ReaderAiCustomProvider> = emptyList(),
+    // Hand-entered text models per provider (id + display name).
+    val customModels: Map<String, List<ReaderAiCustomModel>> = emptyMap(),
+    // Hand-entered TTS models for gemini / fish only.
+    val customTtsModels: Map<String, List<ReaderAiCustomModel>> = emptyMap()
 ) {
+    /**
+     * Normalizes stored values without discarding the user's selection.
+     *
+     * Text models used to be filtered against the hardcoded
+     * [ReaderAiModelOptions] list, so a provider renaming or retiring a model
+     * silently erased the saved choice and switched the feature off. Stored ids
+     * are now kept as long as they parse; an id the provider no longer serves
+     * fails visibly at request time with a "pick another model" message
+     * instead of disappearing.
+     *
+     * TTS keeps its allow-list because it is limited to Gemini and Fish, but a
+     * hand-entered TTS model is kept too.
+     */
     fun sanitized(): ReaderAiByokSettings {
-        val knownTextModelIds = ReaderAiModelOptions.mapTo(mutableSetOf()) { it.id }
-        val knownTtsModelIds = ReaderTtsByokOptions.mapTo(mutableSetOf()) { it.id } + GEMINI_CLOUD_TTS_MODEL_ID
+        fun keepTtsModel(id: String): String {
+            val trimmed = id.trim()
+            if (trimmed.isBlank()) return ""
+            if (trimmed == GEMINI_CLOUD_TTS_MODEL_ID) return trimmed
+            val parsed = parseReaderAiModelId(trimmed) ?: return ""
+            // TTS stays limited to Gemini and Fish, but the model id itself is
+            // never checked against a hardcoded list: providers add/retire
+            // models at will, and a hand-entered id must survive a reload.
+            // Fish keeps voices in the same map, so a voice reference id must
+            // not masquerade as a model.
+            if (parsed.first != "gemini" && parsed.first != READER_FISH_PROVIDER_ID) return ""
+            if (parsed.first == READER_FISH_PROVIDER_ID &&
+                isReaderTtsFishReferenceId(parsed.second)
+            ) return ""
+            return trimmed
+        }
+        fun keepTextModel(id: String): String {
+            val trimmed = id.trim()
+            if (trimmed.isBlank()) return ""
+            return trimmed.takeIf { parseReaderAiModelId(it) != null }.orEmpty()
+        }
+        val cleanedProviders = customProviders.mapNotNull { provider ->
+            val id = provider.id.trim()
+            val label = provider.label.trim()
+            val baseUrl = normalizeReaderAiBaseUrl(provider.baseUrl) ?: return@mapNotNull null
+            if (id.isBlank() || label.isBlank()) return@mapNotNull null
+            provider.copy(
+                id = id,
+                label = label,
+                baseUrl = baseUrl,
+                apiKey = provider.apiKey.trim(),
+                maxTokensField = provider.maxTokensField.trim()
+                    .takeIf { it == READER_AI_MAX_COMPLETION_TOKENS_FIELD }
+                    ?: READER_AI_MAX_TOKENS_FIELD,
+            )
+        }
+        fun cleanCustomModels(
+            source: Map<String, List<ReaderAiCustomModel>>,
+            allowedProviders: Set<String>? = null,
+        ): Map<String, List<ReaderAiCustomModel>> =
+            source.mapNotNull { (provider, entries) ->
+                val id = provider.trim()
+                if (allowedProviders != null && id !in allowedProviders) return@mapNotNull null
+                val cleaned = entries.mapNotNull { entry ->
+                    val modelId = entry.id.trim().removePrefix("models/")
+                    modelId.takeIf { it.isNotBlank() }?.let { ReaderAiCustomModel(it, entry.name.trim()) }
+                }.distinctBy { it.id }
+                if (cleaned.isEmpty()) null else id to cleaned
+            }.toMap()
         return copy(
             geminiKey = geminiKey.trim(),
             groqKey = groqKey.trim(),
             fishKey = fishKey.trim(),
-            modelForAll = modelForAll.takeIf { it in knownTextModelIds }.orEmpty(),
-            defineModel = defineModel.takeIf { it in knownTextModelIds }.orEmpty(),
-            summarizeModel = summarizeModel.takeIf { it in knownTextModelIds }.orEmpty(),
-            recapModel = recapModel.takeIf { it in knownTextModelIds }.orEmpty(),
-            ttsModel = ttsModel.takeIf { it in knownTtsModelIds }.orEmpty(),
-            ttsSpeakerId = ttsSpeakerId.ifBlank { DEFAULT_CLOUD_TTS_SPEAKER_ID }
+            modelForAll = keepTextModel(modelForAll),
+            defineModel = keepTextModel(defineModel),
+            summarizeModel = keepTextModel(summarizeModel),
+            recapModel = keepTextModel(recapModel),
+            ttsModel = keepTtsModel(ttsModel),
+            ttsSpeakerId = normalizeReaderTtsSpeakerId(ttsSpeakerId),
+            customProviders = cleanedProviders,
+            customModels = cleanCustomModels(customModels),
+            customTtsModels = cleanCustomModels(
+                customTtsModels,
+                allowedProviders = setOf("gemini", READER_FISH_PROVIDER_ID),
+            )
         )
     }
 
@@ -117,6 +217,10 @@ data class ReaderAiByokSettings(
     }
 
     fun apiKeyFor(provider: String): String {
+        // A user-added provider owns its key. The legacy fields remain as a
+        // fallback so upgrades and TTS-only keys keep working.
+        val custom = customProviders.firstOrNull { it.id == provider }?.apiKey.orEmpty().trim()
+        if (custom.isNotBlank()) return custom
         return when (provider) {
             "gemini" -> geminiKey
             "groq" -> groqKey
@@ -128,28 +232,65 @@ data class ReaderAiByokSettings(
     // Provider selected for BYOK TTS ("gemini", "fish", or "" when unset).
     val ttsProvider: String get() = ttsModel.substringBefore(':', "").takeIf { ttsModel.contains(':') }.orEmpty()
 
-    val hasAnyAiKey: Boolean get() = geminiKey.isNotBlank() || groqKey.isNotBlank() || fishKey.isNotBlank()
+    val hasAnyAiKey: Boolean
+        get() = geminiKey.isNotBlank() || groqKey.isNotBlank() || fishKey.isNotBlank() ||
+            customProviders.any { it.apiKey.isNotBlank() }
     val areReaderAiFeaturesAvailable: Boolean get() = !hideReaderAiFeatures && (serverBackedReaderAiFeatures || hasAnyAiKey)
     // LEGACY: pre-Fish live-model check. Kept for older clients (notably iOS,
     // which still gates on it); Android uses isAnyByokTtsAvailable.
-    val isByokCloudTtsAvailable: Boolean get() = geminiKey.isNotBlank() && ttsModel == GEMINI_CLOUD_TTS_MODEL_ID
+    val isByokCloudTtsAvailable: Boolean get() =
+        apiKeyFor("gemini").isNotBlank() && ttsModel == GEMINI_CLOUD_TTS_MODEL_ID
     val isGeminiRestByokTtsAvailable: Boolean get() =
-        geminiKey.isNotBlank() && (ttsModel == GEMINI_TTS_MODEL_LITE_ID || ttsModel == GEMINI_TTS_MODEL_PREVIEW_ID)
-    val isFishByokTtsAvailable: Boolean get() = fishKey.isNotBlank() && ttsModel == FISH_TTS_MODEL_ID
+        apiKeyFor("gemini").isNotBlank() &&
+            parseReaderAiModelId(ttsModel)?.first == "gemini"
+    val isFishByokTtsAvailable: Boolean get() {
+        if (fishKey.isBlank()) return false
+        val parsed = parseReaderAiModelId(ttsModel) ?: return false
+        return parsed.first == READER_FISH_PROVIDER_ID && !isReaderTtsFishReferenceId(parsed.second)
+    }
     val isAnyByokTtsAvailable: Boolean get() = isByokCloudTtsAvailable || isGeminiRestByokTtsAvailable || isFishByokTtsAvailable
     val isCloudTtsAvailable: Boolean get() = serverBackedCloudTts || isAnyByokTtsAvailable
 }
 
 /**
- * Manual fallback for the BYOK TTS model picker. Clients prefer a live list:
- * Gemini ListModels filtered to TTS-capable models, Fish voices from the Fish
- * API — both with prices only when the API provides them.
+ * Which backend should actually synthesize a cloud-TTS chunk.
+ *
+ * Android benchmark (`TtsService.audioGenerator`, `AndroidTtsSettings`):
+ * a BYOK key always wins over spending credits, and between the two keys Fish
+ * is checked first:
+ *
+ *  1. Fish BYOK  — Fish key saved and a Fish model selected.
+ *  2. Gemini BYOK — Gemini key saved and a Gemini TTS model selected.
+ *  3. Worker     — signed in with a token, synthesis is billed to the wallet.
+ *  4. Unavailable — nothing configured; the caller must surface a real error
+ *     instead of falling back to device speech silently.
+ *
+ * Kept in commonMain so the iOS engine, the Android engine, and the settings UI
+ * all resolve the same backend for the same settings and cannot drift.
  */
-val ReaderTtsByokOptions = listOf(
-    ReaderAiModelOption("gemini", GEMINI_TTS_MODEL_LITE),
-    ReaderAiModelOption("gemini", GEMINI_TTS_MODEL_PREVIEW),
-    ReaderAiModelOption("fish", FISH_TTS_MODEL)
-)
+enum class CloudTtsBackend {
+    FISH_BYOK,
+    GEMINI_BYOK,
+    WORKER,
+    UNAVAILABLE,
+}
+
+fun resolveCloudTtsBackend(
+    settings: ReaderAiByokSettings,
+    isSignedIn: Boolean = false,
+    hasAuthToken: Boolean = false,
+    hasWorkerUrl: Boolean = false,
+): CloudTtsBackend {
+    val workerAvailable = isSignedIn && hasAuthToken && hasWorkerUrl
+    val useByokFish = settings.isFishByokTtsAvailable
+    val useByokGemini = !useByokFish && (settings.isGeminiRestByokTtsAvailable || settings.isByokCloudTtsAvailable)
+    return when {
+        useByokFish -> CloudTtsBackend.FISH_BYOK
+        useByokGemini -> CloudTtsBackend.GEMINI_BYOK
+        workerAvailable -> CloudTtsBackend.WORKER
+        else -> CloudTtsBackend.UNAVAILABLE
+    }
+}
 
 val ReaderAiModelOptions = listOf(
     ReaderAiModelOption("groq", "qwen/qwen3-32b"),
@@ -202,12 +343,74 @@ fun readerCloudTtsVoiceById(id: String): ReaderCloudTtsVoice? {
 }
 
 /**
+ * Whether [value] is a Fish voice reference id (32-char hex model id, or a dashed UUID).
+ *
+ * Fish model ids are 32-char hex without dashes (e.g. from the Fish voice library); dashed
+ * UUIDs are accepted too for forward compatibility.
+ */
+fun isReaderTtsFishReferenceId(value: String): Boolean {
+    val trimmed = value.trim()
+    return trimmed.matches(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) ||
+        trimmed.matches(Regex("[0-9a-fA-F]{32}"))
+}
+
+/**
+ * Fish voices and Fish TTS models share [ReaderAiByokSettings.customTtsModels]
+ * because both come from Fish's `/model` catalog. Voice reference ids are
+ * UUIDs (or legacy 32-hex ids / `fish-` worker aliases); model ids such as
+ * `s2.1-pro` or `s3-pro-free` are never shaped like that.
+ */
+fun ReaderAiCustomModel.isFishVoiceEntry(): Boolean =
+    isReaderTtsFishReferenceId(id) || id.startsWith("fish-")
+
+/**
+ * Android benchmark (`normalizeTtsSpeakerId`): falls back to the catalog default unless the id is
+ * a known Gemini voice, a BYOK Fish reference id, or a worker catalog alias (`fish-`).
+ *
+ * The stored speaker id outlives the catalog it was picked from: a leftover Fish id sent as a
+ * Gemini `voiceName` fails every request, which is exactly what a stale pick otherwise does on
+ * the surface that did not normalize it.
+ */
+fun normalizeReaderTtsSpeakerId(speakerId: String?): String {
+    val clean = speakerId?.trim()?.takeIf { it.isNotBlank() } ?: return DEFAULT_CLOUD_TTS_SPEAKER_ID
+    if (clean in ReaderCloudTtsSpeakers) return clean
+    if (clean.length <= 64 && (isReaderTtsFishReferenceId(clean) || clean.startsWith("fish-"))) return clean
+    return DEFAULT_CLOUD_TTS_SPEAKER_ID
+}
+
+/**
  * Whether the user can spend on metered features: either legacy credits
  * (older balances, older app versions) or the USD wallet (micro-dollars).
  */
 fun hasSpendableBalance(credits: Int, walletMicros: Long): Boolean {
     return credits > 0 || walletMicros > 0
 }
+
+/**
+ * Paid reader AI feature rules (Android benchmark, mirrored by the AI worker):
+ * - Smart Dictionary (`DEFINE`) is Pro-only and free for Pro.
+ * - Summaries are free for Pro (10 per day, enforced by the worker); everyone
+ *   else spends credits or the USD wallet.
+ * - Story Recap always spends credits or the USD wallet, Pro included.
+ * BYOK calls bypass these gates entirely at the call sites.
+ */
+fun readerAiFeatureRequiresPro(feature: ReaderAiFeature): Boolean =
+    feature == ReaderAiFeature.DEFINE
+
+fun readerAiFeatureRequiresCreditBalance(feature: ReaderAiFeature, isProUser: Boolean): Boolean =
+    when (feature) {
+        ReaderAiFeature.DEFINE -> false
+        ReaderAiFeature.SUMMARIZE -> !isProUser
+        ReaderAiFeature.RECAP -> true
+    }
+
+fun readerAiFeatureRequiresCreditBalance(
+    feature: ReaderAiFeature,
+    isProUser: Boolean,
+    credits: Int,
+    walletMicros: Long,
+): Boolean = readerAiFeatureRequiresCreditBalance(feature, isProUser) &&
+    !hasSpendableBalance(credits, walletMicros)
 
 /**
  * Balance chip text: USD wallet once migrated, legacy "⭐ N" otherwise.
@@ -258,6 +461,41 @@ fun parseSpendGuardSentinel(sentinel: String?): Pair<String, Int>? {
 
 fun spendGuardSentinel(kind: String, retryAfterSeconds: Int): String {
     return "$kind:${retryAfterSeconds.coerceAtLeast(0)}"
+}
+
+/**
+ * Maps worker HTTP errors to client error tokens (Android benchmark parity):
+ * 402 with a DAILY_SPEND_LIMIT body -> "DAILY_SPEND_LIMIT:<s>" sentinel,
+ * other 402 / INSUFFICIENT_CREDITS -> "INSUFFICIENT_CREDITS" (callers route it
+ * to the out-of-balance dialog), 429 -> "RATE_LIMITED:<s>" sentinel, anything
+ * else -> null (caller falls back to generic handling). Callers render
+ * user-facing copy from the token; the token itself is never shown.
+ */
+fun mapSpendGuardHttpError(responseCode: Int, errorBody: String?): String? {
+    if (responseCode == 402) {
+        val parsed = parseSpendGuardError(errorBody)
+        return if (parsed?.first == "DAILY_SPEND_LIMIT") {
+            spendGuardSentinel(parsed.first, parsed.second)
+        } else {
+            "INSUFFICIENT_CREDITS"
+        }
+    }
+    if (responseCode == 429) {
+        val parsed = parseSpendGuardError(errorBody)
+        return spendGuardSentinel("RATE_LIMITED", parsed?.second ?: 30)
+    }
+    return null
+}
+
+/**
+ * Maps a worker stream error payload to a client token, preserving the retry
+ * window for the concurrency-slot path ({error, retry_after_seconds}).
+ */
+fun mapSpendGuardStreamError(error: String, retryAfterSeconds: Int): String {
+    if ((error == "RATE_LIMITED" || error == "DAILY_SPEND_LIMIT")) {
+        return spendGuardSentinel(error, retryAfterSeconds)
+    }
+    return error
 }
 
 /**
@@ -356,7 +594,7 @@ fun isFishVoiceListCacheFresh(fetchedAtMs: Long, nowMs: Long): Boolean {
  */
 fun ReaderAiByokSettings.hasByokModel(feature: ReaderAiFeature): Boolean {
     val sanitized = sanitized()
-    val model = readerAiModelById(sanitized.modelIdFor(feature)) ?: return false
+    val model = sanitized.modelOptionForId(sanitized.modelIdFor(feature)) ?: return false
     return sanitized.apiKeyFor(model.provider).isNotBlank()
 }
 
@@ -375,7 +613,7 @@ enum class ReaderExternalLookupAction(val title: String) {
     SEARCH("Search")
 }
 
-enum class ReaderExternalLookupService(val id: String, val title: String) {
+enum class ReaderExternalLookupService(val id: String, private val titleEn: String) {
     SYSTEM("system", "System Dictionary"),
     /**
      * In-app Safari (SFSafariViewController on iOS): renders the same web URL
@@ -412,6 +650,8 @@ enum class ReaderExternalLookupService(val id: String, val title: String) {
      */
     AI("ai", "Smart AI");
 
+    val title: String get() = com.aryan.reader.shared.ui.whitebear.wbLabel(titleEn)
+
     companion object {
         fun fromId(id: String?): ReaderExternalLookupService {
             return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: SYSTEM
@@ -419,12 +659,24 @@ enum class ReaderExternalLookupService(val id: String, val title: String) {
     }
 }
 
-// Temporary (external apps undecided): each action offers just the browser —
-// define keeps Smart AI first with the browser second.
+// Android benchmark: the Dict action opens the in-app AI definition by default
+// and falls back to the external app chooser when AI is unavailable. Smart AI is
+// listed first so the in-app route stays prominent; ANY_APP is the explicit
+// "choose each time" choice.
 val ReaderDictionaryServiceOptions = listOf(
     ReaderExternalLookupService.AI,
+    ReaderExternalLookupService.ANY_APP,
     ReaderExternalLookupService.SAFARI,
 )
+
+/**
+ * Engine used by the selection-menu "Dict" action when the user has never
+ * opened the lookup settings. Smart AI is the default on both mobile platforms:
+ * it is the product's headline feature and the Pro upsell rides on it, while
+ * unavailability (offline, AI hidden) still falls back to the app chooser.
+ * Hosts that persist an explicit choice must keep honoring it.
+ */
+val ReaderDefaultDictionaryLookupService = ReaderExternalLookupService.AI
 
 /**
  * Whether the selection-menu "Dict" action routes to the in-app AI definition
@@ -606,12 +858,23 @@ enum class ReaderAutoScrollBoundaryAction { NEXT_CHAPTER, STOP }
 fun readerAutoScrollBoundaryAction(
     currentChapterIndex: Int,
     chapterCount: Int,
+    autoAdvanceChapters: Boolean = true,
 ): ReaderAutoScrollBoundaryAction =
-    if (currentChapterIndex in 0 until (chapterCount - 1)) {
+    if (autoAdvanceChapters && currentChapterIndex in 0 until (chapterCount - 1)) {
         ReaderAutoScrollBoundaryAction.NEXT_CHAPTER
     } else {
         ReaderAutoScrollBoundaryAction.STOP
     }
+
+/**
+ * Manual Play is an explicit request to continue reading, so it may cross a
+ * chapter boundary that automatic advance is configured to stop at.
+ */
+fun readerAutoScrollManualStartAdvancesChapter(
+    atChapterEnd: Boolean,
+    currentChapterIndex: Int,
+    chapterCount: Int,
+): Boolean = atChapterEnd && currentChapterIndex in 0 until (chapterCount - 1)
 
 const val ReaderMusicianHoldDurationMillis = 1_000L
 const val ReaderMusicianTapPauseMillis = 600L
@@ -644,10 +907,12 @@ fun planReaderMusicianGesture(
     )
 }
 
-enum class ReaderTtsReadScope(val label: String) {
+enum class ReaderTtsReadScope(private val labelEn: String) {
     PAGE("Page"),
     CHAPTER("Chapter"),
-    BOOK("From here")
+    BOOK("From here");
+
+    val label: String get() = com.aryan.reader.shared.ui.whitebear.wbLabel(labelEn)
 }
 
 data class ReaderTtsChunk(
@@ -673,17 +938,20 @@ data class ReaderTtsChunk(
         )
     }
 
-    fun toHighlight(sessionId: Long): UserHighlight {
-        val locator = toLocator()
-        return UserHighlight(
-            id = "tts_${sessionId}_$index",
-            cfi = locator.cfi.orEmpty(),
+    /**
+     * The read-aloud band, painted through the shared transient-band builder.
+     *
+     * Goes through [toLocator] rather than rebuilding the locator from the chunk's own fields,
+     * because that is where the `desktop:chapter:start:end` cfi fallback lives. A band without it
+     * would have no position on the surfaces that resolve by cfi.
+     */
+    fun toHighlight(sessionId: Long): UserHighlight =
+        playbackBandHighlight(
+            sessionId = sessionId,
+            bandIndex = index,
             text = text,
-            color = HighlightColor.YELLOW,
-            chapterIndex = chapterIndex,
-            locator = locator
+            locator = toLocator()
         )
-    }
 }
 
 data class ReaderTtsProgress(
@@ -700,7 +968,7 @@ data class ReaderTtsProgress(
 
     val currentPositionLabel: String?
         get() = currentChunk?.let { chunk ->
-            "Part ${currentChunkIndex + 1}/${chunks.size} - ${chunk.chapterTitle.ifBlank { scope.label }}"
+            com.aryan.reader.shared.ui.whitebear.wbText("wb_up_part_of", "Part %1\$d/%2\$d", currentChunkIndex + 1, chunks.size) + " - " + chunk.chapterTitle.ifBlank { scope.label }
         }
 }
 
@@ -716,9 +984,9 @@ data class ReaderTtsCacheSummary(
 
     val currentVoiceLabel: String
         get() = if (hasCurrentVoiceCachedAudio) {
-            "$currentVoiceChunkCount chunks, ${formatReaderTtsBytes(currentVoiceSizeBytes)}"
+            com.aryan.reader.shared.ui.whitebear.wbText("wb_up_cache_parts", "%1\$d parts, %2\$s", currentVoiceChunkCount, formatReaderTtsBytes(currentVoiceSizeBytes))
         } else {
-            "No cached chunks for this voice"
+            com.aryan.reader.shared.ui.whitebear.wbText("wb_up_cache_none", "Nothing cached for this voice")
         }
 }
 
@@ -786,6 +1054,42 @@ object ReaderTtsPlanner {
         )
     }
 
+    /**
+     * Android benchmark (chapter chaining): read-aloud plans one chapter at
+     * a time instead of the rest of the book, so starting TTS stays fast on
+     * long books and the engine chains chapters on natural completion. When
+     * the session anchor sits inside [chapterIndex] the head is sliced at
+     * the anchor exactly like [chunksFromCurrentLocation]; otherwise the
+     * whole chapter is returned. Empty when the chapter has no pages or no
+     * speakable text (callers skip to the next chapter).
+     */
+    fun chunksForChapterFromLocation(session: ReaderSessionState, chapterIndex: Int): List<ReaderTtsChunk> {
+        val pages = session.reader.pages.filter { it.chapterIndex == chapterIndex }
+        if (pages.isEmpty()) return emptyList()
+        val chunks = chunksForPages(session.reader.book, pages)
+        if (chunks.isEmpty()) return emptyList()
+        val anchor = session.navigationLocator
+        if (anchor?.chapterIndex != chapterIndex) {
+            return chunks
+                .filter { it.text.isNotBlank() }
+                .mapIndexed { index, chunk -> chunk.copy(index = index) }
+        }
+        val target = anchor.toTtsChunkTarget()
+        val startChunkIndex = findReaderTtsChunkStartIndex(chunks, target)
+            ?: chunks.indexOfFirst { it.isOnOrAfterLocator(chapterIndex, anchor.startOffset) }.takeIf { it >= 0 }
+            ?: return emptyList()
+        val initialChunk = chunks[startChunkIndex].sliceFromLocator(anchor)
+        val sessionChunks = if (initialChunk == null) {
+            chunks.drop(startChunkIndex + 1)
+        } else {
+            chunks.withInitialChunkOverride(startChunkIndex, initialChunk).drop(startChunkIndex)
+        }
+        return sessionChunks
+            .filter { it.text.isNotBlank() }
+            .mergeTinyLeadingChunk()
+            .mapIndexed { index, chunk -> chunk.copy(index = index) }
+    }
+
     fun chunksFromCurrentLocation(session: ReaderSessionState): List<ReaderTtsChunk> {
         val anchor = session.navigationLocator
         val pageIndex = anchor?.pageIndex ?: session.reader.currentPageIndex
@@ -825,6 +1129,7 @@ object ReaderTtsPlanner {
         }
         return sessionChunks
             .filter { it.text.isNotBlank() }
+            .mergeTinyLeadingChunk()
             .mapIndexed { index, chunk -> chunk.copy(index = index) }
     }
 
@@ -1302,7 +1607,11 @@ data class ReaderCloudTtsState(
     val cacheSummary: ReaderTtsCacheSummary = ReaderTtsCacheSummary(),
     // USD session spend in micro-dollars (credited Fish path only; the worker
     // reports it per chunk via X-Tts-Cost-Micros). Android benchmark parity.
-    val cloudSessionSpendMicros: Long = 0L
+    val cloudSessionSpendMicros: Long = 0L,
+    // Increments only when every chunk finishes naturally (chapter chaining);
+    // explicit stop does not increment it. Lets readers chain the next
+    // chapter like the local completionCount.
+    val completionCount: Long = 0L
 )
 
 data class ReaderCloudTtsControlsModel(
@@ -1347,10 +1656,37 @@ data class ReaderAiResultState(
      */
     val cost: Double? = null,
     val freeRemaining: Int? = null,
-    val isCacheHit: Boolean = false
+    val isCacheHit: Boolean = false,
+    /**
+     * Android parity (executeRecapLogic progress): "Checking past
+     * chapters..." / "Analyzing Chapter N..." / "Reading current
+     * position..." / "Generating Recap...". Shown while [isLoading] with
+     * blank [text]; cleared on first streamed chunk.
+     */
+    val progressMessage: String? = null
 ) {
     val hasContent: Boolean get() = text.isNotBlank() || errorMessage != null || isLoading
 }
+
+/**
+ * Android parity (executeRecapLogic): a story-recap request carries past
+ * sections (summarized with cache read-through) plus the current section
+ * text, instead of one head-truncated blob. [summaryCache] is the host's
+ * instance so chained summaries land in the same store the hub reads.
+ */
+data class ReaderRecapSection(
+    val title: String,
+    val text: String
+)
+
+data class ReaderRecapRequest(
+    val bookTitle: String,
+    val sectionIndex: Int,
+    val pastSections: List<ReaderRecapSection>,
+    val currentText: String,
+    val currentTitle: String = "",
+    val summaryCache: SharedSummaryCache? = null
+)
 
 data class ReaderExtrasState(
     val autoScroll: ReaderAutoScrollState = ReaderAutoScrollState(),
@@ -1360,6 +1696,9 @@ data class ReaderExtrasState(
 
 data class ReaderByokTextRequest(
     val model: ReaderAiModelOption,
+    /** Wire shape + base URL for this model's provider. */
+    val provider: ReaderAiProvider,
+    val feature: ReaderAiFeature,
     val apiKey: String,
     val systemInstruction: String,
     val userPrompt: String,
@@ -1383,7 +1722,9 @@ object ReaderByokTextRequests {
     ): ReaderByokTextRequestResult {
         val sanitized = settings.sanitized()
         if (sanitized.hideReaderAiFeatures) return ReaderByokTextRequestResult.Hidden
-        val model = readerAiModelById(sanitized.modelIdFor(feature))
+        val model = sanitized.modelOptionForId(sanitized.modelIdFor(feature))
+            ?: return ReaderByokTextRequestResult.MissingModel(feature.displayName)
+        val provider = sanitized.providerById(model.provider)
             ?: return ReaderByokTextRequestResult.MissingModel(feature.displayName)
         val apiKey = sanitized.apiKeyFor(model.provider)
         if (apiKey.isBlank()) return ReaderByokTextRequestResult.MissingKey(model.provider)
@@ -1391,6 +1732,8 @@ object ReaderByokTextRequests {
         return ReaderByokTextRequestResult.Ready(
             ReaderByokTextRequest(
                 model = model,
+                provider = provider,
+                feature = feature,
                 apiKey = apiKey,
                 systemInstruction = prompt.systemInstruction,
                 userPrompt = prompt.userPrompt,

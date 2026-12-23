@@ -29,50 +29,34 @@ import android.text.style.URLSpan
 import android.view.View
 import android.widget.TextView
 import android.widget.Toast
-import timber.log.Timber
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import com.aryan.reader.shared.ui.whitebear.Button
 import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -80,21 +64,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.edit
 import androidx.core.text.HtmlCompat
 import androidx.core.net.toUri
-import com.aryan.reader.BrightnessSlider
-import com.aryan.reader.ColorComparePill
-import com.aryan.reader.HexInput
 import com.aryan.reader.R
-import com.aryan.reader.RgbInputColumn
-import com.aryan.reader.SpectrumBox
 import com.aryan.reader.copyPlainTextToClipboard
-import com.aryan.reader.readerModalMaxHeightDp
 import com.aryan.reader.epub.EpubChapter
 import com.aryan.reader.shared.EpubAnnotationSerializer
+import com.aryan.reader.shared.ReaderHighlightPalette
+import com.aryan.reader.shared.epubHighlightColorFromToken
+import com.aryan.reader.shared.ui.SharedMobileEpubAnnotationLabels
+import com.aryan.reader.shared.ui.SharedMobileEpubAnnotationSheet
+import com.aryan.reader.shared.ui.SharedMobileEpubHighlightColorRow
+import com.aryan.reader.shared.ui.SharedMobileEpubHighlightStyleRow
+import com.aryan.reader.shared.ui.SharedReaderHighlightPaletteDialog
 import com.aryan.reader.shared.ReaderLocator
 import com.aryan.reader.shared.DefaultEpubHighlightPaletteArgb
 import com.aryan.reader.shared.sanitizeEpubHighlightPalette
@@ -104,6 +87,7 @@ import com.aryan.reader.shared.epubHighlightColorTag
 import com.aryan.reader.shared.epubHighlightColorFromToken
 import com.aryan.reader.paginatedreader.isReaderExternalHref
 import com.aryan.reader.paginatedreader.readerExternalHrefForDisplay
+import com.aryan.reader.readerModalMaxHeightDp
 
 private const val BOOKMARK_PREFS_NAME = "epub_reader_bookmarks"
 
@@ -257,61 +241,15 @@ fun processAndAddHighlight(
 
 // --- UI Components ---
 
-@Composable
-fun BookmarkButton(
-    isBookmarked: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .width(48.dp)
-            .height(48.dp)
-            .clip(RectangleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        AnimatedVisibility(
-            visible = isBookmarked,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Icon(
-                painter = painterResource(id = R.drawable.bookmark),
-                contentDescription = stringResource(R.string.content_desc_bookmark_icon),
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
-    }
-}
-
-@Composable
-fun SpectrumButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    size: androidx.compose.ui.unit.Dp = 32.dp
-) {
-    val rainbowColors = listOf(
-        Color.Red, Color(0xFFFF7F00), Color.Yellow, Color.Green,
-        Color.Blue, Color(0xFF4B0082), Color(0xFF8B00FF)
-    )
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .background(
-                brush = Brush.sweepGradient(rainbowColors),
-                shape = CircleShape
-            )
-            .clickable(onClick = onClick)
-    )
-}
-
+/**
+ * EPUB highlight palette editor.
+ *
+ * Now a thin adapter over the shared [SharedHighlightPaletteSlotDialog]: this dialog was the
+ * original implementation, and the shared one carries the identical layout (all slots visible
+ * while one is edited, hex + RGB inputs, reset of the selected slot, Save / Cancel). Android stays
+ * the benchmark for behaviour — [initialSelection] and the ARGB list shape are preserved — while
+ * the ~200 lines of inline spectrum machinery now live in shared with a single implementation.
+ */
 @Composable
 fun PaletteManagerDialog(
     currentPalette: List<Int>,
@@ -319,203 +257,13 @@ fun PaletteManagerDialog(
     onSave: (List<Int>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var currentColors by remember { mutableStateOf(sanitizeHighlightPalette(currentPalette)) }
-    var selectedSlot by remember { mutableIntStateOf(initialSelection.coerceIn(0, currentColors.lastIndex)) }
-
-    val initialActiveColor = Color(currentColors[selectedSlot])
-    val initialHsv = remember(initialActiveColor) {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(initialActiveColor.toArgb(), hsv)
-        hsv
-    }
-
-    var hue by remember { mutableFloatStateOf(initialHsv[0]) }
-    var saturation by remember { mutableFloatStateOf(initialHsv[1]) }
-    var value by remember { mutableFloatStateOf(initialHsv[2]) }
-
-    LaunchedEffect(selectedSlot) {
-        val color = Color(currentColors[selectedSlot])
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(color.toArgb(), hsv)
-        hue = hsv[0]
-        saturation = hsv[1]
-        value = hsv[2]
-    }
-
-    val currentColor by remember {
-        derivedStateOf {
-            Color(android.graphics.Color.HSVToColor(255, floatArrayOf(hue, saturation, value)))
-        }
-    }
-
-    LaunchedEffect(currentColor) {
-        val next = currentColors.toMutableList()
-        next[selectedSlot] = currentColor.toArgb()
-        currentColors = next
-    }
-
-    fun updateFromColor(color: Color) {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(color.toArgb(), hsv)
-        hue = hsv[0]
-        saturation = hsv[1]
-        value = hsv[2]
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        val configuration = LocalConfiguration.current
-        val maxDialogHeight = readerModalMaxHeightDp(configuration.screenHeightDp).dp
-
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Color(0xFF2C2C2C),
-            modifier = Modifier
-                .fillMaxWidth(0.9f)
-                .padding(16.dp)
-                .heightIn(max = maxDialogHeight)
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(20.dp)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xFF3E3E3E), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 24.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.highlight_customize_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    currentColors.forEachIndexed { index, argb ->
-                        val slotColor = Color(argb)
-                        val isSelected = selectedSlot == index
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(slotColor)
-                                .clickable { selectedSlot = index }
-                                .border(
-                                    width = if (isSelected) 3.dp else 1.dp,
-                                    color = if (isSelected) Color.White else Color.Gray,
-                                    shape = CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = stringResource(R.string.content_desc_selected),
-                                    tint = if (slotColor.luminance() > 0.5f) Color.Black else Color.White
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                SpectrumBox(
-                    hue = hue,
-                    saturation = saturation,
-                    currentColor = currentColor,
-                    onHueSatChanged = { h, s -> hue = h; saturation = s },
-                    modifier = Modifier.fillMaxWidth().height(220.dp)
-                )
-
-                Spacer(Modifier.height(20.dp))
-
-                BrightnessSlider(
-                    hue = hue,
-                    saturation = saturation,
-                    value = value,
-                    onValueChanged = { value = it },
-                    modifier = Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(12.dp))
-                )
-
-                Spacer(Modifier.height(24.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    ColorComparePill(
-                        oldColor = Color(currentPalette.getOrNull(selectedSlot) ?: DefaultHighlightPaletteArgb[selectedSlot]),
-                        newColor = currentColor,
-                        modifier = Modifier.width(64.dp).height(36.dp)
-                    )
-
-                    Column(
-                        modifier = Modifier.weight(1.6f),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(stringResource(R.string.theme_color_hex), color = Color.Gray, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                        Spacer(Modifier.height(4.dp))
-                        HexInput(color = currentColor, onHexChanged = { updateFromColor(it) })
-                    }
-
-                    Row(
-                        modifier = Modifier.weight(2.4f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        RgbInputColumn(label = stringResource(R.string.color_r), value = currentColor.red,
-                            onValueChange = { r -> updateFromColor(currentColor.copy(red = r)) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        RgbInputColumn(label = stringResource(R.string.color_g), value = currentColor.green,
-                            onValueChange = { g -> updateFromColor(currentColor.copy(green = g)) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        RgbInputColumn(label = stringResource(R.string.color_b), value = currentColor.blue,
-                            onValueChange = { b -> updateFromColor(currentColor.copy(blue = b)) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(24.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = { updateFromColor(Color(DefaultHighlightPaletteArgb[selectedSlot])) }) {
-                        Text(stringResource(R.string.action_reset), color = Color(0xFFFF5252))
-                    }
-                    Row {
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.action_cancel), color = Color.Gray)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = { onSave(sanitizeHighlightPalette(currentColors)) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White)
-                        ) {
-                            Text(stringResource(R.string.action_save), color = Color.Black, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    SharedReaderHighlightPaletteDialog(
+        palette = ReaderHighlightPalette(colors = currentPalette),
+        onDismiss = onDismiss,
+        onSave = { saved -> onSave(saved.sanitized().colors) },
+        initialSelection = initialSelection,
+        maxDialogHeight = readerModalMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
+    )
 }
 
 fun highlightStyleIconRes(style: HighlightStyle): Int {
@@ -527,45 +275,33 @@ fun highlightStyleIconRes(style: HighlightStyle): Int {
     }
 }
 
+/**
+ * EPUB highlight palette row.
+ *
+ * Thin adapter over the shared [SharedMobileEpubHighlightColorRow]: this was the original
+ * implementation and the shared one carries the identical layout (four ARGB slots, 28dp swatches,
+ * 3dp selection border, check glyph, spectrum entry to the palette editor). Android stays the
+ * benchmark for behaviour — the ARGB list shape and the selection rule are unchanged — while the
+ * row itself now lives in one place for both hosts.
+ */
 @Composable
-private fun HighlightStyleRow(
-    selectedStyle: HighlightStyle,
-    effectiveText: Color,
-    onStyleSelect: (HighlightStyle) -> Unit,
-    modifier: Modifier = Modifier
+fun HighlightColorRow(
+    modifier: Modifier = Modifier,
+    activeHighlightPalette: List<Int>,
+    selectedColorArgb: Int? = null,
+    onColorSelect: (Int) -> Unit,
+    onOpenPaletteManager: (() -> Unit)? = null,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        HighlightStyle.entries.forEach { style ->
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        if (selectedStyle == style) effectiveText.copy(alpha = 0.16f)
-                        else effectiveText.copy(alpha = 0.06f)
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (selectedStyle == style) effectiveText.copy(alpha = 0.55f) else effectiveText.copy(alpha = 0.24f),
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                    .clickable { onStyleSelect(style) },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(id = highlightStyleIconRes(style)),
-                    contentDescription = style.id,
-                    tint = effectiveText,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-    }
+    SharedMobileEpubHighlightColorRow(
+        palette = ReaderHighlightPalette(colors = activeHighlightPalette),
+        // Null stays null: this row doubles as the chooser for a fresh selection, and marking a colour
+        // there announced a highlight state the text did not have. Hosts that are editing an existing
+        // highlight pass its colour, which is what the ring is for.
+        selectedColorArgb = selectedColorArgb,
+        onColorSelect = onColorSelect,
+        modifier = modifier,
+        onOpenPaletteManager = onOpenPaletteManager,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -586,162 +322,40 @@ fun AnnotationBottomSheet(
     onTranslate: () -> Unit,
     onSearch: () -> Unit
 ) {
-    val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var noteText by remember { mutableStateOf(highlight.note ?: "") }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = effectiveBg, // Matches user theme
-        contentColor = effectiveText,
-        contentWindowInsets = { WindowInsets.navigationBars }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp)
-        ) {
-            // Top: Highlight Style + Colors
-            HighlightStyleRow(
-                selectedStyle = highlight.style,
-                effectiveText = effectiveText,
-                onStyleSelect = {
-                    savePreferredHighlightStyle(context, it)
-                    onStyleChange(it)
-                },
-                modifier = Modifier.padding(bottom = 10.dp)
-            )
-            HighlightColorRow(
-                activeHighlightPalette = activeHighlightPalette,
-                selectedColorArgb = highlight.colorArgb ?: highlight.color.color.toArgb(),
-                onColorSelect = onColorChange,
-                onOpenPaletteManager = onOpenPaletteManager,
-                modifier = Modifier.padding(bottom = 16.dp)
-            )
-
-            // Middle: Elegant Highlight Snippet Card
-            Surface(
-                color = highlight.effectiveColor.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, highlight.effectiveColor.copy(alpha = 0.3f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                    // Left colored accent bar
-                    Box(
-                        modifier = Modifier
-                            .width(6.dp)
-                            .fillMaxHeight()
-                            .background(highlight.effectiveColor)
-                    )
-                    Text(
-                        text = "\"${highlight.text}\"",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
-                        maxLines = 4,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        color = effectiveText.copy(alpha = 0.9f),
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Action Tools Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                BottomSheetToolButton(icon = R.drawable.copy, label = stringResource(R.string.action_copy), onClick = onCopy, effectiveText = effectiveText)
-                BottomSheetToolButton(icon = R.drawable.dictionary, label = stringResource(R.string.label_dict), onClick = onDictionary, effectiveText = effectiveText)
-                BottomSheetToolButton(icon = R.drawable.translate, label = stringResource(R.string.dict_translate), onClick = onTranslate, effectiveText = effectiveText)
-                BottomSheetToolButton(icon = R.drawable.search, label = stringResource(R.string.action_search), onClick = onSearch, effectiveText = effectiveText)
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Note TextField
-            OutlinedTextField(
-                value = noteText,
-                onValueChange = { noteText = it },
-                placeholder = { Text(stringResource(R.string.placeholder_add_note), color = effectiveText.copy(alpha = 0.5f)) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 100.dp),
-                maxLines = 5,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = effectiveText.copy(alpha = 0.3f),
-                    focusedTextColor = effectiveText,
-                    unfocusedTextColor = effectiveText
-                ),
-                shape = RoundedCornerShape(12.dp)
-            )
-
-            Spacer(Modifier.height(24.dp))
-
-            // Bottom Actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = onDelete,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_delete))
-                }
-                Button(
-                    onClick = { onSave(noteText) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Text(stringResource(R.string.action_save_note))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BottomSheetToolButton(
-    icon: Int,
-    label: String,
-    onClick: () -> Unit,
-    effectiveText: Color
-) {
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            painter = painterResource(id = icon),
-            contentDescription = label,
-            tint = effectiveText.copy(alpha = 0.8f),
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = effectiveText.copy(alpha = 0.8f)
-        )
-    }
+    // Thin adapter over the shared sheet. This was the original implementation: the layout (style
+    // row, palette row, quoted snippet with its accent bar, tool row, note field, delete/save) is
+    // Android's, moved to `SharedMobileEpubAnnotationSheet` so both hosts render one surface.
+    //
+    // What still differs per host is behaviour, not layout: the tool callbacks stay Android's own
+    // (AI define / external dictionary packages / clipboard), and the labels come from Android
+    // resources rather than a shared lookup, because the Android reader composes without a
+    // LocalSharedStringResolver and would otherwise render the English fallbacks.
+    SharedMobileEpubAnnotationSheet(
+        highlight = highlight,
+        palette = ReaderHighlightPalette(colors = activeHighlightPalette),
+        effectiveBg = effectiveBg,
+        effectiveText = effectiveText,
+        labels = SharedMobileEpubAnnotationLabels(
+            copy = stringResource(R.string.action_copy),
+            speak = stringResource(R.string.label_speak),
+            dictionary = stringResource(R.string.label_dict),
+            translate = stringResource(R.string.dict_translate),
+            search = stringResource(R.string.action_search),
+            notePlaceholder = stringResource(R.string.placeholder_add_note),
+            delete = stringResource(R.string.action_delete),
+            saveNote = stringResource(R.string.action_save_note)
+        ),
+        onColorChange = onColorChange,
+        onStyleChange = onStyleChange,
+        onCopy = onCopy,
+        onDictionary = onDictionary,
+        onTranslate = onTranslate,
+        onSearch = onSearch,
+        onOpenPaletteManager = onOpenPaletteManager,
+        onDismiss = onDismiss,
+        onSave = onSave,
+        onDelete = onDelete
+    )
 }
 
 private class MenuActionItem(
@@ -751,62 +365,6 @@ private class MenuActionItem(
     val onClick: () -> Unit,
     val isError: Boolean = false
 )
-
-@Composable
-fun HighlightColorRow(
-    modifier: Modifier = Modifier,
-    activeHighlightPalette: List<Int>,
-    selectedColorArgb: Int? = null,
-    onColorSelect: (Int) -> Unit,
-    onOpenPaletteManager: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = modifier
-            .padding(vertical = 8.dp, horizontal = 10.dp)
-            .fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        activeHighlightPalette.forEach { argb ->
-            val swatchColor = Color(argb)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .size(28.dp)
-                    .testTag("HighlightColor_${highlightColorTag(argb)}")
-                    .clip(CircleShape)
-                    .background(swatchColor)
-                    .clickable {
-                        Timber.d("HighlightColorRow: Color clicked -> ${highlightColorTag(argb)}")
-                        onColorSelect(argb)
-                    }
-                    .border(
-                        width = if (selectedColorArgb == argb) 3.dp else 1.dp,
-                        color = if (selectedColorArgb == argb) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha=0.3f),
-                        shape = CircleShape
-                    )
-            ) {
-                if (selectedColorArgb == argb) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = stringResource(R.string.content_desc_selected),
-                        tint = if (swatchColor.luminance() > 0.5f) Color.Black else Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-
-        if (onOpenPaletteManager != null) {
-            Spacer(modifier = Modifier.width(6.dp))
-            SpectrumButton(
-                onClick = onOpenPaletteManager,
-                size = 28.dp
-            )
-        }
-    }
-}
 
 @Composable
 fun PaginatedTextSelectionMenu(
@@ -825,11 +383,18 @@ fun PaginatedTextSelectionMenu(
     onOpenPaletteManager: (() -> Unit)? = null,
     existingNote: String? = null,
     selectedColorArgb: Int? = null,
-    selectedStyle: HighlightStyle = HighlightStyle.BACKGROUND
+    /**
+     * The style to show as current, or null when the selection is not on a highlight.
+     *
+     * Null is not a synonym for [HighlightStyle.BACKGROUND]: a highlight styled with the background
+     * style has to render as background, while a fresh selection has no style of its own and falls
+     * back to the reader's preferred one.
+     */
+    selectedStyle: HighlightStyle? = null
 ) {
     val context = LocalContext.current
     var selectedHighlightStyle by remember(selectedStyle) {
-        mutableStateOf(if (selectedStyle == HighlightStyle.BACKGROUND) loadPreferredHighlightStyle(context) else selectedStyle)
+        mutableStateOf(selectedStyle ?: loadPreferredHighlightStyle(context))
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -840,7 +405,7 @@ fun PaginatedTextSelectionMenu(
         Column(modifier = Modifier.width(IntrinsicSize.Max).widthIn(min = 180.dp)) {
             // 1. Highlight style and colors row
             if (onHighlight != null) {
-                HighlightStyleRow(
+                SharedMobileEpubHighlightStyleRow(
                     selectedStyle = selectedHighlightStyle,
                     effectiveText = MaterialTheme.colorScheme.onSurface,
                     onStyleSelect = {

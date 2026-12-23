@@ -279,6 +279,34 @@ class SharedMobileLibraryMutationsTest {
     }
 
     @Test
+    fun `inside-files toggle flips flag through the shared action`() {
+        val enabled = SharedReaderScreenState()
+            .withMobileLibrarySearchInsideFiles(true)
+
+        assertTrue(enabled.searchInsideFiles)
+
+        val disabled = enabled.withMobileLibrarySearchInsideFiles(false)
+
+        assertFalse(disabled.searchInsideFiles)
+        // No-op toggle returns the same instance.
+        assertTrue(disabled.withMobileLibrarySearchInsideFiles(false) === disabled)
+    }
+
+    @Test
+    fun `library search actions clear stale content ids`() {
+        val state = LibraryState(
+            searchQuery = "history",
+            searchInsideFiles = true,
+            contentSearchResults = emptyList(),
+        )
+
+        assertTrue(state.reduce(LibraryAction.SearchChanged("rome")).contentSearchResults.isEmpty())
+        val toggled = state.reduce(LibraryAction.SearchInsideFilesChanged(false))
+        assertFalse(toggled.searchInsideFiles)
+        assertTrue(toggled.contentSearchResults.isEmpty())
+    }
+
+    @Test
     fun `folder sync toggle requests cloud work only when both toggles are enabled`() {
         assertTrue(shouldRequestCloudSyncAfterFolderSyncChange(true, true))
         assertFalse(shouldRequestCloudSyncAfterFolderSyncChange(true, false))
@@ -302,6 +330,32 @@ class SharedMobileLibraryMutationsTest {
         assertEquals(listOf("Second", "First"), replaced.map { it.folderName })
         assertFalse(replaced.last().succeeded)
         assertEquals(queued, enqueueMobileFolderScan(queued, first.copy(folderName = " ")))
+    }
+
+    @Test
+    fun `mobile folder scan status never infers deletions from incomplete scans`() {
+        assertEquals(LocalFolderScanStatus.COMPLETE, parseLocalFolderScanStatus("COMPLETE"))
+        assertEquals(LocalFolderScanStatus.COMPLETE, parseLocalFolderScanStatus(" complete "))
+        assertEquals(LocalFolderScanStatus.PARTIAL, parseLocalFolderScanStatus("PARTIAL"))
+        assertEquals(LocalFolderScanStatus.UNAVAILABLE, parseLocalFolderScanStatus("UNAVAILABLE"))
+        assertEquals(LocalFolderScanStatus.NOT_SCANNED, parseLocalFolderScanStatus("NOT_SCANNED"))
+        // Unknown or blank native values must fail safe: the engine treats
+        // only COMPLETE as proof that missing books were deleted.
+        assertEquals(LocalFolderScanStatus.PARTIAL, parseLocalFolderScanStatus("weird"))
+        assertEquals(LocalFolderScanStatus.PARTIAL, parseLocalFolderScanStatus(null))
+        assertEquals(LocalFolderScanStatus.PARTIAL, parseLocalFolderScanStatus(""))
+
+        val failed = SharedMobileFolderScanResult("Books", emptyList(), succeeded = false)
+        assertEquals(LocalFolderScanStatus.UNAVAILABLE, failed.effectiveScanStatus)
+        val partial = SharedMobileFolderScanResult(
+            "Books",
+            emptyList(),
+            succeeded = true,
+            scanStatus = LocalFolderScanStatus.PARTIAL,
+        )
+        assertEquals(LocalFolderScanStatus.PARTIAL, partial.effectiveScanStatus)
+        val complete = SharedMobileFolderScanResult("Books", emptyList())
+        assertEquals(LocalFolderScanStatus.COMPLETE, complete.effectiveScanStatus)
     }
 
     @Test
@@ -390,6 +444,41 @@ class SharedMobileLibraryMutationsTest {
     }
 
     @Test
+    fun `removing books from a shelf keeps them in the library`() {
+        val kept = BookItem("kept", "/managed/kept.epub", FileType.EPUB, "kept.epub", timestamp = 1L)
+        val removed = BookItem("removed", "/managed/removed.epub", FileType.EPUB, "removed.epub", timestamp = 2L)
+        val shelf = Shelf(
+            id = "reading",
+            name = "Reading",
+            type = ShelfType.MANUAL,
+            books = listOf(kept, removed),
+            directBooks = listOf(kept, removed),
+            directBookAddedAt = mapOf(kept.id to 1L, removed.id to 2L),
+        )
+        val other = Shelf("other", "Other", ShelfType.MANUAL, books = listOf(removed))
+        val state = SharedReaderScreenState(
+            shelves = listOf(shelf, other),
+            rawLibraryBooks = listOf(kept, removed),
+            libraryBooks = listOf(kept, removed),
+            selectedBookIds = setOf(kept.id, removed.id),
+            viewingShelfId = shelf.id,
+        )
+
+        val next = requireNotNull(SharedLibraryEditor.removeBooksFromShelf(state, shelf.id, setOf(kept.id, removed.id)))
+
+        // The shelf loses its members, but the books survive everywhere else.
+        assertEquals(emptyList(), next.shelves.first { it.id == shelf.id }.books)
+        assertEquals(emptyList(), next.shelves.first { it.id == shelf.id }.directBooks)
+        assertEquals(listOf(removed.id), next.shelves.first { it.id == other.id }.books.map { it.id })
+        assertEquals(listOf(kept.id, removed.id), next.rawLibraryBooks.map { it.id })
+        assertEquals(emptySet(), next.selectedBookIds)
+        assertEquals(shelf.id, next.viewingShelfId)
+
+        val noMembers = SharedLibraryEditor.removeBooksFromShelf(state, "missing", setOf(kept.id))
+        assertNull(noMembers)
+    }
+
+    @Test
     fun `mobile library navigation restores only an existing shelf`() {
         val shelf = Shelf("reading", "Reading", ShelfType.MANUAL, books = emptyList())
         val state = SharedReaderScreenState(shelves = listOf(shelf))
@@ -414,14 +503,14 @@ class SharedMobileLibraryMutationsTest {
     }
 
     @Test
-    fun `mobile PDF tab policy matches Android twenty tab limit`() {
-        val full = (1..MAX_OPEN_PDF_TABS).map { "book-$it" }
+    fun `mobile tab policy matches Android twenty tab per kind limit`() {
+        val full = (1..MAX_OPEN_TABS_PER_KIND).map { "book-$it" }
 
-        assertFalse(canOpenMobilePdfTab(full, "new-book"))
-        assertTrue(canOpenMobilePdfTab(full, "book-10"))
-        assertTrue(canOpenMobilePdfTab(full + " book-10 ", "book-10"))
-        assertFalse(canOpenMobilePdfTab(full, " "))
-        assertTrue(canOpenMobilePdfTab(full.dropLast(1), "new-book"))
+        assertFalse(canOpenMobileTab(full, "new-book"))
+        assertTrue(canOpenMobileTab(full, "book-10"))
+        assertTrue(canOpenMobileTab(full + " book-10 ", "book-10"))
+        assertFalse(canOpenMobileTab(full, " "))
+        assertTrue(canOpenMobileTab(full.dropLast(1), "new-book"))
     }
 
     @Test
@@ -521,7 +610,7 @@ class SharedMobileLibraryMutationsTest {
         assertEquals("second", state.activeTabBookId)
         assertEquals("second", state.selectedBookId)
 
-        val closed = state.withMobileBookClosed("second")
+        val closed = state.withMobileBookClosed(ReaderTabKind.FIXED_LAYOUT, "second")
 
         assertEquals(listOf("first"), closed.openTabIds)
         assertEquals(listOf("first"), closed.openTabs.map { it.id })
@@ -583,8 +672,8 @@ class SharedMobileLibraryMutationsTest {
             selectedFileType = FileType.PDF
         )
 
-        val opened = original.withMobileBookTabOpened("other")
-        val closed = opened.withMobileBookTabClosed("other")
+        val opened = original.withMobileBookTabOpened(ReaderTabKind.FIXED_LAYOUT, "other")
+        val closed = opened.withMobileBookTabClosed(ReaderTabKind.FIXED_LAYOUT, "other")
 
         assertEquals("selected", closed.selectedBookId)
         assertEquals("/books/selected.pdf", closed.selectedUriString)
@@ -597,7 +686,7 @@ class SharedMobileLibraryMutationsTest {
         val only = book(id = "only")
         val closed = SharedReaderScreenState(rawLibraryBooks = listOf(only))
             .withMobileBookOpened(only)
-            .withMobileBookClosed(only.id)
+            .withMobileBookClosed(ReaderTabKind.FIXED_LAYOUT, only.id)
 
         assertNull(closed.selectedBookId)
         assertNull(closed.selectedUriString)
@@ -676,6 +765,109 @@ class SharedMobileLibraryMutationsTest {
         assertEquals(listOf(stored), closed.recentBooks)
         assertEquals(listOf(stored.id), closed.openTabIds)
         assertEquals(stored.id, closed.activeTabBookId)
+    }
+
+    @Test
+    fun `disabling mobile tabs keeps the active pdf tab like android`() {
+        val first = book(id = "first", timestamp = 1L)
+        val second = book(id = "second", timestamp = 2L)
+        val state = SharedReaderScreenState(rawLibraryBooks = listOf(first, second))
+            .withMobileBookOpened(first)
+            .withMobileBookOpened(second)
+
+        val disabled = state.withMobileTabsEnabled(false)
+
+        assertFalse(disabled.isTabsEnabled)
+        assertEquals(listOf("second"), disabled.openTabIds)
+        assertEquals(listOf("second"), disabled.openTabs.map { it.id })
+        assertEquals("second", disabled.activeTabBookId)
+
+        val reEnabled = disabled.withMobileTabsEnabled(true)
+
+        assertTrue(reEnabled.isTabsEnabled)
+        assertEquals(listOf("second"), reEnabled.openTabIds)
+        assertEquals("second", reEnabled.activeTabBookId)
+    }
+
+    @Test
+    fun `disabling mobile tabs with no active tab clears tabs`() {
+        val state = SharedReaderScreenState(isTabsEnabled = true)
+
+        val disabled = state.withMobileTabsEnabled(false)
+
+        assertFalse(disabled.isTabsEnabled)
+        assertEquals(emptyList(), disabled.openTabIds)
+        assertNull(disabled.activeTabBookId)
+    }
+
+    @Test
+    fun `reconciling mobile tabs drops missing books and caps each set at twenty`() {
+        val library = (1..(MAX_OPEN_TABS_PER_KIND + 5)).map { book(id = "book-$it") }
+        val state = SharedReaderScreenState(
+            rawLibraryBooks = library,
+            openTabIds = listOf("missing") + library.map { it.id } + listOf(" book-1 "),
+            openTabs = emptyList(),
+            activeTabBookId = "missing",
+        )
+
+        val reconciled = state.withReconciledMobileTabs()
+
+        assertEquals((1..MAX_OPEN_TABS_PER_KIND).map { "book-$it" }, reconciled.openTabIds)
+        assertEquals((1..MAX_OPEN_TABS_PER_KIND).map { "book-$it" }, reconciled.openTabs.map { it.id })
+        assertNull(reconciled.activeTabBookId)
+    }
+
+    @Test
+    fun `reconciling mobile tabs keeps a surviving active tab`() {
+        val first = book(id = "first")
+        val second = book(id = "second")
+        val state = SharedReaderScreenState(
+            rawLibraryBooks = listOf(first, second),
+            openTabIds = listOf(first.id, "gone", second.id),
+            openTabs = listOf(first, second),
+            activeTabBookId = second.id,
+        )
+
+        val reconciled = state.withReconciledMobileTabs()
+
+        assertEquals(listOf(first.id, second.id), reconciled.openTabIds)
+        assertEquals(second.id, reconciled.activeTabBookId)
+    }
+
+    @Test
+    fun `folder scan failure text tells the user to re-link only when the grant is gone`() {
+        // Device-reported failure: every book was "not found" because the
+        // folder's access grant was never created. That has to say what to do
+        // about it; a transient scan failure must keep the retry wording.
+        assertEquals(
+            "Books is no longer accessible. Remove the folder and add it again to restore access.",
+            mobileFolderScanFailureMessage(
+                "Books",
+                "access_denied startAccessingSecurityScopedResource=false",
+            ),
+        )
+        assertEquals(
+            "Library is no longer accessible. Remove the folder and add it again to restore access.",
+            mobileFolderScanFailureMessage("Library", "no_bookmark: access was never granted"),
+        )
+        assertEquals(
+            "Could not refresh Books; keeping the previous scan",
+            mobileFolderScanFailureMessage("Books", "enumerator_nil"),
+        )
+    }
+
+    @Test
+    fun `only an unlinked folder whose books are unreadable needs a relink`() {
+        val readable: (String?) -> Boolean = { path -> path == "/im/Books/Book.epub" }
+        val refPath = "ios-folder-book://Books/Book.epub"
+
+        assertTrue(mobileFolderNeedsRelink(isLinked = false, bookPaths = listOf(refPath), isReadable = readable))
+        assertFalse(mobileFolderNeedsRelink(isLinked = true, bookPaths = listOf(refPath), isReadable = readable))
+        // A legacy folder still served by its managed copy is not broken.
+        assertFalse(
+            mobileFolderNeedsRelink(isLinked = false, bookPaths = listOf("/im/Books/Book.epub"), isReadable = readable),
+        )
+        assertFalse(mobileFolderNeedsRelink(isLinked = false, bookPaths = emptyList(), isReadable = readable))
     }
 
     private fun book(id: String, timestamp: Long = 0L): BookItem {

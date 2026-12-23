@@ -37,9 +37,9 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.DropdownMenu
+import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
@@ -93,15 +94,21 @@ import timber.log.Timber
 import com.aryan.reader.cardTitle
 import com.aryan.reader.data.RecentFileItem
 import com.aryan.reader.pdf.data.VirtualPage
+import com.aryan.reader.shared.ui.SharedDrawerScrollbar
 import com.aryan.reader.shared.filterReaderTocEntries
 import com.aryan.reader.shared.ReaderTheme
 import com.aryan.reader.shared.pdf.LegacyPdfPageBookmark
 import com.aryan.reader.shared.pdf.LegacyPdfPageBookmarkCodec
 import com.aryan.reader.shared.pdf.PdfReverseColorMode
+import com.aryan.reader.shared.pdfReadingProgressPercentage
+import com.aryan.reader.shared.reader.ReaderSettings
+import kotlin.math.roundToInt
 import com.aryan.reader.shared.pdf.pdfThumbnailNeedsBakedPreserve
 import com.aryan.reader.shared.pdf.PdfDrawerCapabilities
 import com.aryan.reader.shared.pdf.PdfDrawerSection
 import com.aryan.reader.shared.pdf.pdfDrawerSections
+import com.aryan.reader.shared.ui.SharedDrawerTabRow
+import com.aryan.reader.shared.ui.SharedDrawerTabsHeader
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -220,7 +227,7 @@ internal fun flattenToc(bookmarks: List<Bookmark>, level: Int = 0): List<TocEntr
     Timber.tag("PdfTocDebug").d("Processing level $level with ${bookmarks.size} items")
     val entries = mutableListOf<TocEntry>()
     for ((index, bookmark) in bookmarks.withIndex()) {
-        val title = bookmark.title ?: "Untitled Chapter"
+        val title = bookmark.title ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_untitled_chapter)
         val childCount = bookmark.children.size
 
         Timber.tag("PdfTocDebug").d(
@@ -294,6 +301,8 @@ private fun PdfTabsDrawerPage(
     activeTabBookId: String?,
     currentPage: Int,
     totalPages: Int,
+    displayMode: DisplayMode,
+    spreadSettings: ReaderSettings,
     isTopTabStripVisible: Boolean,
     onTabSelected: (String) -> Unit,
     onTabClosed: (String) -> Unit,
@@ -302,39 +311,12 @@ private fun PdfTabsDrawerPage(
     usePdfFileNameAsDisplayName: Boolean
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.active_tabs),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            ) {
-                Text(
-                    text = openTabs.size.toString(),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            IconButton(
-                onClick = onNewTabClick,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = stringResource(R.string.content_desc_new_tab)
-                )
-            }
-        }
+        SharedDrawerTabsHeader(
+            title = stringResource(R.string.active_tabs),
+            openTabCount = openTabs.size,
+            newTabContentDescription = stringResource(R.string.content_desc_new_tab),
+            onNewTab = onNewTabClick,
+        )
 
         HorizontalDivider()
 
@@ -384,6 +366,8 @@ private fun PdfTabsDrawerPage(
                         isSelected = tab.bookId == activeTabBookId,
                         currentPage = currentPage,
                         totalPages = totalPages,
+                        displayMode = displayMode,
+                        spreadSettings = spreadSettings,
                         onTabSelected = onTabSelected,
                         onTabClosed = onTabClosed,
                         usePdfFileNameAsDisplayName = usePdfFileNameAsDisplayName
@@ -400,40 +384,33 @@ private fun PdfDrawerTabItem(
     isSelected: Boolean,
     currentPage: Int,
     totalPages: Int,
+    displayMode: DisplayMode,
+    spreadSettings: ReaderSettings,
     onTabSelected: (String) -> Unit,
     onTabClosed: (String) -> Unit,
     usePdfFileNameAsDisplayName: Boolean
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        label = "PdfDrawerTabContainer"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-        },
-        label = "PdfDrawerTabBorder"
-    )
-    val contentColor = if (isSelected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val progressPercent = remember(isSelected, currentPage, totalPages, tab.progressPercentage) {
+    val progressPercent = remember(
+        isSelected,
+        currentPage,
+        totalPages,
+        displayMode,
+        spreadSettings.pageSpreadMode,
+        spreadSettings.pdfFirstPageStandaloneInSpread,
+        tab.progressPercentage,
+    ) {
         when {
-            isSelected && totalPages > 0 -> (((currentPage + 1).toFloat() / totalPages.toFloat()) * 100f)
+            isSelected && totalPages > 0 -> pdfReadingProgressPercentage(
+                pageIndex = currentPage,
+                totalPages = totalPages,
+                displayMode = displayMode,
+                spreadSettings = spreadSettings,
+            )
                 .coerceIn(0f, 100f)
-                .toInt()
+                .roundToInt()
             else -> tab.progressPercentage
                 ?.coerceIn(0f, 100f)
-                ?.toInt()
+                ?.roundToInt()
         }
     }
     val pageLabel = when {
@@ -450,88 +427,17 @@ private fun PdfDrawerTabItem(
             .joinToString(" - ")
     }
 
-    Column(
-        modifier = Modifier
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .clip(shape)
-            .background(containerColor)
-            .border(1.dp, borderColor, shape)
-            .clickable { onTabSelected(tab.bookId) }
-            .testTag("PdfDrawerTab_${tab.bookId}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 68.dp)
-                .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        if (isSelected) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Description,
-                    contentDescription = null,
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = tab.cardTitle(usePdfFileNameAsDisplayName),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = contentColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (supportingText.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = supportingText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = contentColor.copy(alpha = 0.72f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = { onTabClosed(tab.bookId) },
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = stringResource(R.string.close_tab),
-                    tint = contentColor.copy(alpha = 0.8f)
-                )
-            }
-        }
-
-        progressPercent
-            ?.takeIf { it > 0 }
-            ?.let { percent ->
-                LinearProgressIndicator(
-                    progress = { percent / 100f },
-                    modifier = Modifier.fillMaxWidth().height(3.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                    trackColor = Color.Transparent
-                )
-            }
-    }
+    SharedDrawerTabRow(
+        title = tab.cardTitle(usePdfFileNameAsDisplayName),
+        supportingText = supportingText,
+        isSelected = isSelected,
+        progress = progressPercent?.takeIf { it > 0 }?.let { (it / 100f).coerceIn(0f, 1f) },
+        onSelect = { onTabSelected(tab.bookId) },
+        onClose = { onTabClosed(tab.bookId) },
+        closeContentDescription = stringResource(R.string.close_tab),
+        testTag = "PdfDrawerTab_${tab.bookId}",
+        closeTestTag = "PdfDrawerTabClose_${tab.bookId}",
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -544,6 +450,8 @@ internal fun PdfNavigationDrawerContent(
     userHighlights: List<PdfUserHighlight>,
     currentPage: Int,
     totalPages: Int,
+    displayMode: DisplayMode = DisplayMode.PAGINATION,
+    spreadSettings: ReaderSettings = ReaderSettings(),
     virtualPages: List<VirtualPage> = emptyList(),
     isDrawerOpen: Boolean = true,
     isTabsEnabled: Boolean = false,
@@ -614,6 +522,8 @@ internal fun PdfNavigationDrawerContent(
                     activeTabBookId = activeTabBookId,
                     currentPage = currentPage,
                     totalPages = totalPages,
+                    displayMode = displayMode,
+                    spreadSettings = spreadSettings,
                     isTopTabStripVisible = isTopTabStripVisible,
                     onTabSelected = { bookId ->
                         if (bookId == activeTabBookId) {
@@ -852,7 +762,7 @@ internal fun PdfNavigationDrawerContent(
                                     }
                                 }
 
-                                VerticalScrollbar(
+                                SharedDrawerScrollbar(
                                     listState = listState,
                                     modifier = Modifier.align(Alignment.CenterEnd)
                                 )
@@ -904,6 +814,8 @@ internal fun PdfNavigationDrawerContent(
                             empty = stringResource(R.string.no_highlights_yet),
                             allFilter = stringResource(R.string.read_status_all),
                             withNotesFilter = stringResource(R.string.filter_with_notes),
+                            noMatchingFilters = stringResource(R.string.no_annotations_match_filters),
+                            clearFilters = stringResource(R.string.action_clear_filters),
                             defaultHighlight = stringResource(R.string.msg_highlighted_section_default),
                             optionsDescription = stringResource(R.string.content_desc_options),
                             addNoteAction = stringResource(R.string.menu_add_note),
@@ -920,7 +832,8 @@ internal fun PdfNavigationDrawerContent(
                         pageLabel = { highlight ->
                             context.resources.getString(R.string.pdf_page_short, highlight.pageIndex + 1)
                         },
-                        color = { highlight -> highlight.resolvedColor(customHighlightColors) },
+                        color = { highlight -> highlight.displayColor(customHighlightColors) },
+                        colorArgb = { highlight -> highlight.displayColor(customHighlightColors).toArgb() },
                         onNavigateToHighlight = { highlight ->
                             onCloseDrawer()
                             onPageSelected(highlight.pageIndex)
@@ -1238,7 +1151,7 @@ internal fun PdfNavigationDrawerContent(
                                     }
                                 }
                             }
-                            VerticalScrollbar(
+                            SharedDrawerScrollbar(
                                 listState = listState,
                                 modifier = Modifier.align(Alignment.CenterEnd)
                             )

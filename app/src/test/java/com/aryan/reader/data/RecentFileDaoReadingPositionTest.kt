@@ -54,8 +54,8 @@ class RecentFileDaoReadingPositionTest {
         assertEquals(42, saved.locatorBlockIndex)
         assertEquals(33, saved.locatorCharOffset)
         assertEquals(58.5f, saved.progressPercentage)
-        assertEquals(9_000L, saved.timestamp)
-        assertEquals(9_000L, saved.lastModifiedTimestamp)
+        assertEquals(1_000L, saved.timestamp)
+        assertEquals(1_000L, saved.lastModifiedTimestamp)
         assertEquals(9_000L, saved.readingPositionModifiedTimestamp)
     }
 
@@ -79,6 +79,67 @@ class RecentFileDaoReadingPositionTest {
         assertEquals(9, saved.locatorBlockIndex)
         assertEquals(0, saved.locatorCharOffset)
         assertEquals(12f, saved.progressPercentage)
+    }
+
+    @Test
+    fun `position survives process death because room write precedes any cloud push`() = runTest {
+        // The reading-position flush redesign makes Room the durable record and
+        // pushes to the cloud only on a slow cadence. That is only safe if the
+        // local write is committed independently of any network call, so a
+        // kill before the first flush must still find the position on disk.
+        dao.insertOrUpdateFile(recentFileEntity())
+        dao.updateEpubReadingPosition(
+            bookId = "book-1",
+            cfi = "/4/2:99",
+            chapterIndex = 5,
+            blockIndex = 77,
+            charOffset = 99,
+            progress = 61f,
+            timestamp = 7_000L
+        )
+
+        // Simulate the process being killed: a fresh read of the row, with no
+        // in-memory state carried over, must yield the final position.
+        val recovered = dao.getFileByBookId("book-1")!!
+        assertEquals("/4/2:99", recovered.lastPositionCfi)
+        assertEquals(5, recovered.lastChapterIndex)
+        assertEquals(61f, recovered.progressPercentage)
+        // The position clock moves without touching the library's modification clock.
+        assertTrue(recovered.readingPositionModifiedTimestamp > recovered.lastModifiedTimestamp)
+    }
+
+    @Test
+    fun `position writes report their affected row count so no caller needs a read-back`() = runTest {
+        dao.insertOrUpdateFile(recentFileEntity())
+
+        val pdfRows = dao.updatePdfReadingPosition(
+            bookId = "book-1",
+            page = 12,
+            progress = 34f,
+            timestamp = 5_000L
+        )
+        val epubRows = dao.updateEpubReadingPosition(
+            bookId = "book-1",
+            cfi = "/3/1:5",
+            chapterIndex = 3,
+            blockIndex = 1,
+            charOffset = 5,
+            progress = 40f,
+            timestamp = 6_000L
+        )
+        val missingPdfRows = dao.updatePdfReadingPosition(
+            bookId = "missing-book",
+            page = 1,
+            progress = 1f,
+            timestamp = 7_000L
+        )
+
+        assertEquals(1, pdfRows)
+        assertEquals(1, epubRows)
+        assertEquals(0, missingPdfRows)
+        val saved = dao.getFileByBookId("book-1")!!
+        assertEquals(12, saved.lastPage)
+        assertEquals(40f, saved.progressPercentage)
     }
 
     @Test
@@ -106,7 +167,7 @@ class RecentFileDaoReadingPositionTest {
     }
 
     @Test
-    fun `recent file summary keeps only description previews while full lookup keeps metadata`() = runTest {
+    fun `recent file summary omits descriptions while full lookup keeps metadata`() = runTest {
         val longDescription = "Summary ".repeat(2_000)
         val longOriginalDescription = "Original ".repeat(2_000)
         dao.insertOrUpdateFile(
@@ -119,8 +180,8 @@ class RecentFileDaoReadingPositionTest {
         val summary = dao.getRecentFiles().first().single()
         val full = dao.getFileByBookId("book-1")!!
 
-        assertEquals(512, summary.description?.length)
-        assertEquals(512, summary.originalDescription?.length)
+        assertNull(summary.description)
+        assertNull(summary.originalDescription)
         assertEquals(longDescription, full.description)
         assertEquals(longOriginalDescription, full.originalDescription)
     }

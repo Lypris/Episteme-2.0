@@ -42,11 +42,27 @@ internal fun readerHtmlSelectionScript(): String = """
                 return false;
               }
               document.addEventListener('click', function (event) {
+                if (window.readerSuppressClickAfterSelectionTap) {
+                  // A tap that dismissed the selection menu must not also follow a link or open a
+                  // highlight underneath; the platform bridge flags the click that belongs to it.
+                  window.readerSuppressClickAfterSelectionTap = false;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  return;
+                }
                 var target = event.target;
                 if (!target || !target.closest) return;
+                // `menu` is resolved once at script start. A document that has not built the in-page
+                // selection toolbar yet leaves it null, and `menu.contains(...)` then throws — which
+                // aborts this listener before the registry branch below ever runs, so a tap on a
+                // registry-painted highlight silently did nothing. Guarded rather than assumed.
+                var inMenu = function (node) { return !!(menu && node && menu.contains(node)); };
                 var highlight = target.closest('.reader-user-highlight[data-reader-highlight-id], span[class*="user-highlight-"][data-reader-highlight-id]');
-                if (highlight && !menu.contains(highlight)) {
+                if (highlight && !inMenu(highlight)) {
                   var highlightId = highlight.getAttribute('data-reader-highlight-id') || '';
+                  try {
+                    if (window.readerHighlightShiftLog) readerHighlightShiftLog('tap_marker', 'id=' + highlightId);
+                  } catch (ignored) {}
                   if (highlightId && sendReaderHighlightClick(highlightId)) {
                     event.preventDefault();
                     event.stopPropagation();
@@ -57,11 +73,11 @@ internal fun readerHtmlSelectionScript(): String = """
                 // the tap point to a painted range instead (same bridge event).
                 try {
                   if (typeof userHighlightRegistryUsable === 'function' && userHighlightRegistryUsable() &&
-                    typeof userHighlightIdFromPoint === 'function' && !menu.contains(target)) {
+                    typeof userHighlightIdFromPoint === 'function' && !inMenu(target)) {
                     var registryHitId = userHighlightIdFromPoint(event.clientX, event.clientY);
                     if (registryHitId) {
                       try {
-                        if (window.readerHighlightShiftLog) readerHighlightShiftLog('registry_hit', 'id=' + registryHitId);
+                        if (window.readerHighlightShiftLog) readerHighlightShiftLog('tap_registry', 'id=' + registryHitId);
                       } catch (ignored) {}
                       if (sendReaderHighlightClick(registryHitId)) {
                         event.preventDefault();
@@ -72,7 +88,7 @@ internal fun readerHtmlSelectionScript(): String = """
                   }
                 } catch (error) {}
                 var anchor = target.closest('a[href]');
-                if (!anchor || menu.contains(anchor)) return;
+                if (!anchor || inMenu(anchor)) return;
                 var href = anchor.getAttribute('href') || '';
                 if (!href) return;
                 var readerHost = nearestReaderHost(anchor);
@@ -1157,21 +1173,29 @@ internal fun readerHtmlSelectionScript(): String = """
                 if (offsets.start === null || offsets.end === null) return false;
                 return Math.abs(offsets.start - startOffset) <= 1 && Math.abs(offsets.end - endOffset) <= 1;
               }
-              function readerHighlightCssColor(colorArgb) {
+              function readerHighlightCssColor(colorArgb, fillCss) {
+                // Resolved by the native side, alpha included, so a marker matches the tone the other
+                // surfaces paint. Falling through to colorArgb yields #RRGGBB, which has no alpha.
+                if (typeof fillCss === 'string' && fillCss) return fillCss;
                 if (colorArgb === undefined || colorArgb === null) return null;
                 var value = Number(colorArgb);
                 if (!Number.isFinite(value)) return null;
                 var rgb = (value >>> 0) & 0xFFFFFF;
                 return '#' + rgb.toString(16).padStart(6, '0').toUpperCase();
               }
-              function createReaderHighlightMarker(highlightId, colorId, startOffset, endOffset, colorArgb, styleId) {
+              function createReaderHighlightMarker(highlightId, colorId, startOffset, endOffset, colorArgb, styleId, fillCss) {
                 var marker = document.createElement('span');
                 marker.className = 'reader-user-highlight user-highlight-' + (colorId || 'yellow');
-                var cssColor = readerHighlightCssColor(colorArgb);
+                var cssColor = readerHighlightCssColor(colorArgb, fillCss);
                 var styleDeclarations = readerHighlightStyleDeclarations(styleId || 'background', cssColor);
                 if (styleDeclarations) marker.style.cssText = styleDeclarations;
                 if (highlightId) marker.setAttribute('data-reader-highlight-id', highlightId);
                 marker.setAttribute('data-reader-highlight-style', styleId || 'background');
+                // Recorded so a reconcile can tell two colours apart: the CSS class only carries the
+                // named colour, so two custom palette colours both read as the same id.
+                if (colorArgb !== undefined && colorArgb !== null && Number.isFinite(Number(colorArgb))) {
+                  marker.setAttribute('data-reader-highlight-color-argb', String(Number(colorArgb) >>> 0));
+                }
                 if (startOffset !== undefined && startOffset !== null) {
                   marker.setAttribute('data-reader-start-offset', String(startOffset));
                 }

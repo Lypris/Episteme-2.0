@@ -26,7 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -168,7 +168,7 @@ fun SharedMobileAiHubSheet(
                                 isMainTtsActive = isMainTtsActive,
                                 ttsBookTitle = bookTitle,
                                 ttsChapterTitle = cachedSummary.sectionTitle,
-showUsageBadge = credits != null,
+showUsageBadge = true,
                                 walletMigrated = walletMigrated,
                             )
                         } else {
@@ -226,8 +226,9 @@ showUsageBadge = credits != null,
                             isMainTtsActive = isMainTtsActive,
                             ttsBookTitle = bookTitle,
                             ttsChapterTitle = sectionTitle,
-                            showUsageBadge = credits != null,
+                            showUsageBadge = true,
                             walletMigrated = walletMigrated,
+                            progressMessage = summaryLive?.progressMessage,
                         )
                     }
                 }
@@ -286,8 +287,9 @@ showUsageBadge = credits != null,
                             isMainTtsActive = isMainTtsActive,
                             ttsBookTitle = bookTitle,
                             ttsChapterTitle = readerString("ai_output_title", "AI Output"),
-                            showUsageBadge = credits != null,
+                            showUsageBadge = true,
                             walletMigrated = walletMigrated,
+                            progressMessage = recapLive?.progressMessage,
                         )
                     }
                 }
@@ -324,6 +326,7 @@ private fun SharedMobileAiCacheTab(
                 var expanded by remember(entry.sectionIndex) { mutableStateOf(false) }
                 Column(modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
                     ListItem(
+                        leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.Sparkle, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.View)) },
                         headlineContent = {
                             Text(
                                 entry.sectionTitle,

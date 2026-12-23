@@ -26,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import androidx.compose.ui.graphics.toArgb
 
 class ReaderHtmlDocumentBuilderTest {
 
@@ -38,6 +39,30 @@ class ReaderHtmlDocumentBuilderTest {
         assertTrue(script.contains("document.execCommand('copy')"))
         assertTrue(script.contains("readerCopyText"))
         assertTrue(script.contains("READER_COPY failed"))
+    }
+
+    @Test
+    fun `reader font override lives in a removable style element`() {
+        val customHtml = ReaderHtmlDocumentBuilder.verticalDocument(
+            book = repeatedWordBook("alpha beta"),
+            settings = ReaderSettings(
+                fontFamily = "Imported",
+                customFontPath = "/fonts/Imported-Regular.ttf",
+            ),
+        )
+
+        assertTrue(customHtml.contains("id=\"reader-custom-font-style\""))
+        assertTrue(customHtml.contains("--reader-family: 'ReaderCustomFont', Georgia"))
+        // Android benchmark (epub_reader.js updateReaderStyles): publication
+        // font rules never win over the reader's chosen family.
+        assertTrue(customHtml.contains("font-family: var(--reader-family) !important"))
+
+        val originalHtml = ReaderHtmlDocumentBuilder.verticalDocument(
+            book = repeatedWordBook("alpha beta"),
+            settings = ReaderSettings(fontFamily = "Original"),
+        )
+        assertFalse(originalHtml.contains("reader-custom-font-style"))
+        assertFalse(originalHtml.contains("font-family: var(--reader-family) !important"))
     }
 
     @Test
@@ -206,7 +231,7 @@ class ReaderHtmlDocumentBuilderTest {
         )
 
         assertEquals(1, Regex("<span class=\"reader-user-highlight").findAll(html).count())
-        assertTrue(html.contains("""alpha beta <span class="reader-user-highlight user-highlight-yellow" style="background-color:#12ABEF !important" data-reader-highlight-style="background" data-reader-highlight-id="highlight-1" data-cfi="desktop:0:11:16" data-reader-start-offset="11" data-reader-end-offset="16">alpha</span> beta"""))
+        assertTrue(html.contains("""alpha beta <span class="reader-user-highlight user-highlight-yellow" style="background-color:rgba(18,171,239,0.4) !important" data-reader-highlight-style="background" data-reader-highlight-color-argb="4279413743" data-reader-highlight-id="highlight-1" data-cfi="desktop:0:11:16" data-reader-start-offset="11" data-reader-end-offset="16">alpha</span> beta"""))
     }
 
     @Test
@@ -262,7 +287,16 @@ class ReaderHtmlDocumentBuilderTest {
         assertTrue(html.contains("var sourceCfiBases = readerCfiBases(sourceCfi);"))
         assertTrue(html.contains("return readerHostMatchesCfi(host, sourceCfiBases);"))
         assertTrue(html.contains("if (cfiOffsets) {"))
-        assertTrue(html.contains("if (hasPreciseOffsets) return;"))
+        // A highlight whose offsets address nothing in this document is placed from its stored text
+        // instead of being dropped. It used to return early whenever the offsets looked precise, which
+        // left a highlight unpainted in this surface and placed correctly in every other one, because
+        // the same offsets addressed a chapter split differently here.
+        assertFalse(
+            html.contains("if (hasPreciseOffsets) return;"),
+            "precise offsets must not abandon a highlight; they only say where it was recorded"
+        )
+        assertTrue(html.contains("logHighlightWebDecision(highlight, 'no_target_chapters'"))
+        assertTrue(html.contains("logHighlightWebDecision(highlight, 'no_segments_applied'"))
     }
 
     @Test
@@ -499,7 +533,7 @@ class ReaderHtmlDocumentBuilderTest {
     }
 
     @Test
-    fun `vertical document centers followed tts locator without changing active locator scroll`() {
+    fun `vertical document follows tts locator only when it is not already visible`() {
         val html = ReaderHtmlDocumentBuilder.verticalDocument(
             book = repeatedWordBook("alpha beta gamma"),
             settings = ReaderSettings(readingMode = ReaderReadingMode.VERTICAL)
@@ -516,9 +550,51 @@ class ReaderHtmlDocumentBuilderTest {
         assertTrue(html.contains("function shouldCenterScrollTarget(options)"))
         assertTrue(html.contains("function shouldTrackScrollRestore(options)"))
         assertTrue(html.contains("return documentTop - Math.round((viewportHeight - rectHeight) / 2);"))
-        assertTrue(html.contains("if (follow && locator) scrollToLocator(locator, { align: 'center', trackRestore: false });"))
+        // Android parity (keepVisible = true): the TTS follow must not
+        // unconditionally re-center the spoken chunk, and when it does move the
+        // page it animates instead of jumping.
+        assertTrue(html.contains("function ttsLocatorNeedsFollowScroll(locator)"))
+        assertTrue(html.contains("if (ttsLocatorNeedsFollowScroll(locator))"))
+        assertTrue(html.contains("scrollToLocator(locator, { align: 'nearest', smooth: true, trackRestore: false })"))
+        assertFalse(html.contains("if (follow && locator) scrollToLocator(locator, { align: 'center', trackRestore: false });"))
         assertFalse(activeScrollCall.contains("align: 'center'"))
         assertFalse(activeScrollCall.contains("trackRestore: false"))
+    }
+
+    @Test
+    fun `vertical document reasserts restore landing while chunks settle`() {
+        val body = (0 until 45).joinToString("") { index -> "<p id=\"p$index\">Paragraph $index</p>" }
+        val book = SharedEpubBook(
+            id = "restore-settle-book",
+            fileName = "restore-settle.epub",
+            title = "Restore settle",
+            chapters = listOf(SharedEpubChapter("chapter", "Chapter", "Paragraph", htmlContent = body))
+        )
+        val chunks = ReaderHtmlDocumentBuilder.verticalChapterChunks(book, chapterIndex = 0)
+        val html = ReaderHtmlDocumentBuilder.verticalDocument(
+            book = book,
+            settings = ReaderSettings(readingMode = ReaderReadingMode.VERTICAL),
+            renderedChapterRange = 0..0,
+            virtualizedChapterChunks = mapOf(0 to chunks),
+        )
+
+        // Restore settling contract (a reopen must not fall back to the
+        // chapter top after an exact landing): the window-load boot scroll
+        // skips once a landing is recorded, above-viewport chunk fills are
+        // traced, and each fill re-asserts the latest tracked landing
+        // exact-only while no takeover happened. Skipped exact scrolls
+        // return false so the didFinish navigation script keeps polling for
+        // the target chunk (Android scrollToCfi retry-loop parity).
+        assertTrue(html.contains("function restoreLandingUsable()"))
+        assertTrue(html.contains("function reassertRestoreLanding(reason)"))
+        assertTrue(html.contains("function scheduleRestoreSettle()"))
+        assertTrue(html.contains("reason=already_landed"))
+        assertTrue(html.contains("event=web_chunk_compensate index="))
+        assertTrue(html.contains("reassertRestoreLanding('chunk_settle')"))
+        assertTrue(html.contains("reassertRestoreLanding('fonts_ready')"))
+        assertTrue(html.contains("event=web_restore_settled"))
+        assertTrue(html.contains("reason=exact_only_no_range"))
+        assertTrue(html.contains("return false;"))
     }
 
     @Test
@@ -620,7 +696,7 @@ class ReaderHtmlDocumentBuilderTest {
         )
         val verticalExpansionCss = Regex(
             "body\\.reader-vertical > \\.chapter,\\s*" +
-                "body\\.reader-vertical > :not\\(\\.chapter\\):not\\(#reader-selection-menu\\):not\\(\\.reader-selection-handle\\):not\\(script\\):not\\(style\\),\\s*" +
+                "body\\.reader-vertical > :not\\(\\.chapter\\):not\\(#reader-selection-menu\\):not\\(\\.reader-selection-handle\\):not\\(#reader-tts-highlight-layer\\):not\\(#reader-note-badge-layer\\):not\\(#reader-media-overlay-highlight-layer\\):not\\(script\\):not\\(style\\),\\s*" +
                 "body\\.reader-vertical > \\.chapter > :not\\(\\.reader-content\\),\\s*" +
                 "body\\.reader-vertical > \\.chapter > \\.chapter-title,\\s*" +
                 "body\\.reader-vertical > \\.chapter > \\.reader-content \\{\\s*" +
@@ -634,7 +710,7 @@ class ReaderHtmlDocumentBuilderTest {
                 "margin: 0 !important;"
         )
         val verticalContentCss = Regex(
-            "body\\.reader-vertical > :not\\(\\.chapter\\):not\\(#reader-selection-menu\\):not\\(\\.reader-selection-handle\\):not\\(script\\):not\\(style\\),\\s*" +
+            "body\\.reader-vertical > :not\\(\\.chapter\\):not\\(#reader-selection-menu\\):not\\(\\.reader-selection-handle\\):not\\(#reader-tts-highlight-layer\\):not\\(#reader-note-badge-layer\\):not\\(#reader-media-overlay-highlight-layer\\):not\\(script\\):not\\(style\\),\\s*" +
                 "body\\.reader-vertical > \\.chapter > :not\\(\\.reader-content\\),\\s*" +
                 "body\\.reader-vertical > \\.chapter > \\.chapter-title,\\s*" +
                 "body\\.reader-vertical > \\.chapter > \\.reader-content \\{\\s*" +
@@ -982,15 +1058,16 @@ class ReaderHtmlDocumentBuilderTest {
 
     @Test
     fun `vertical selection menu renders every configured highlight palette slot`() {
+        val customArgb = 0xFF123456.toInt()
         val html = ReaderHtmlDocumentBuilder.verticalDocument(
             book = repeatedWordBook("alpha beta"),
             settings = ReaderSettings(readingMode = ReaderReadingMode.VERTICAL),
             highlightPalette = ReaderHighlightPalette(
                 listOf(
-                    HighlightColor.CYAN,
-                    HighlightColor.MAGENTA,
-                    HighlightColor.LIME,
-                    HighlightColor.PINK
+                    HighlightColor.CYAN.color.toArgb(),
+                    HighlightColor.MAGENTA.color.toArgb(),
+                    customArgb,
+                    HighlightColor.PINK.color.toArgb()
                 )
             )
         )
@@ -998,6 +1075,10 @@ class ReaderHtmlDocumentBuilderTest {
         assertEquals(4, Regex("""class="reader-selection-color"""").findAll(html).count())
         assertTrue(html.contains("""data-color-id="cyan""""))
         assertTrue(html.contains("""data-color-id="pink""""))
+        // A slot the named enum cannot express keeps its own token and its own hex, which is the
+        // point of the palette being ARGB slots.
+        assertTrue(html.contains("""data-color-id="custom_ff123456""""))
+        assertTrue(html.contains("--selection-color:#123456"))
         assertTrue(html.contains("""class="reader-selection-spectrum""""))
         assertTrue(html.contains("""data-action="palette""""))
     }
@@ -1007,10 +1088,10 @@ class ReaderHtmlDocumentBuilderTest {
         val script = ReaderHtmlDocumentBuilder.highlightPaletteUpdateScript(
             ReaderHighlightPalette(
                 listOf(
-                    HighlightColor.CYAN,
-                    HighlightColor.MAGENTA,
-                    HighlightColor.LIME,
-                    HighlightColor.PINK
+                    HighlightColor.CYAN.color.toArgb(),
+                    HighlightColor.MAGENTA.color.toArgb(),
+                    HighlightColor.LIME.color.toArgb(),
+                    HighlightColor.PINK.color.toArgb()
                 )
             )
         )
@@ -1099,6 +1180,70 @@ class ReaderHtmlDocumentBuilderTest {
         assertTrue(script.contains("var styleId = readerSelectedHighlightStyle();"))
         assertTrue(script.contains("styleId: styleId,"))
         assertTrue(script.contains("highlight.colorArgb, highlight.style || 'background'"))
+    }
+
+    @Test
+    fun `registry paint records the highlight id rather than a boolean flag`() {
+        // Every caller passes the highlight's id as `realId`, but the params coerced it with `!!` and
+        // the entry was built as `id: p.realId || ''` — so a registry-painted highlight carried the
+        // literal boolean `true` as its id. The tap hit-test returned that, native looked up
+        // `{"id":"true"}`, matched no highlight, and the sheet silently never opened. Only highlights
+        // that went through adoption escaped it, because adoption assigns a real id by hand.
+        val script = readerHtmlAnnotationScript()
+
+        assertTrue(script.contains("id: realId || '',"))
+        assertTrue(script.contains("temp: !p.realId, id: p.id || ''"))
+        assertFalse(
+            script.contains("id: p.realId || ''"),
+            "the id must not be read off the boolean realId flag"
+        )
+    }
+
+    @Test
+    fun `registry adopts a freshly made highlight even after its colour changed`() {
+        // A highlight made in the WebView is painted as a temp entry keyed by its cfi, with no id, and
+        // only becomes tappable once the reconcile adopts it. Adoption matched on colourId, so a
+        // recolour — which changes the incoming colourId while the temp entry still holds the old
+        // one — left the entry stranded under its `local:` key: never adopted, so never tappable,
+        // and its previous paint still sitting in the CSS highlight group underneath.
+        val script = readerHtmlAnnotationScript()
+
+        assertTrue(script.contains("function findIncomingForPaintedEntryByCfi(incoming, entry)"))
+        // The colour match stays a preference; the cfi is the fallback that rescues a recolour.
+        assertTrue(script.contains("findIncomingForPaintedEntry(list, entry) ||"))
+        assertTrue(script.contains("findIncomingForPaintedEntryByCfi(list, entry);"))
+        // Adopting settles identity, not appearance: a recoloured entry still has to be repainted,
+        // or it comes back tappable while showing the colour it had before.
+        assertTrue(script.contains("if (!paintedEntryMatches(entry, match)) {"))
+        assertTrue(script.contains("unpaintUserHighlightByKey(match.id);"))
+    }
+
+    @Test
+    fun `registry paint identity includes the argb and not only the named colour`() {
+        // Every custom palette colour reports the same fallback colourId, so comparing that alone
+        // cannot tell two of them apart. Compared strictly, missing included: an entry painted with
+        // no argb of its own is a different colour from one painted with a custom argb.
+        val script = readerHtmlAnnotationScript()
+
+        assertTrue(script.contains("function readerHighlightArgbValue(value)"))
+        assertTrue(script.contains("colorArgb: readerHighlightArgbValue(p.colorArgb),"))
+        assertTrue(script.contains("colorArgb: highlight.colorArgb,"))
+        assertTrue(script.contains("if (incomingArgb !== entryArgb) return false;"))
+        assertTrue(script.contains("if (incomingArgb !== markerArgb) return false;"))
+    }
+
+    @Test
+    fun `highlight tap does not depend on the selection menu existing`() {
+        // `menu` is resolved once, when the scripts run. A document that has not built the in-page
+        // selection toolbar yet leaves it null, and the unguarded `menu.contains(...)` threw — which
+        // aborted the click listener before the registry branch, so a tap on a registry-painted
+        // highlight did nothing at all. Every use is now null-guarded.
+        val script = readerHtmlSelectionScript()
+
+        assertTrue(script.contains("var inMenu = function (node) { return !!(menu && node && menu.contains(node)); };"))
+        assertTrue(script.contains("if (highlight && !inMenu(highlight)) {"))
+        assertTrue(script.contains("typeof userHighlightIdFromPoint === 'function' && !inMenu(target)) {"))
+        assertTrue(script.contains("if (!anchor || inMenu(anchor)) return;"))
     }
 
     @Test

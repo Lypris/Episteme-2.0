@@ -37,7 +37,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import com.aryan.reader.shared.ui.whitebear.Button
 import androidx.compose.material3.ButtonDefaults
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
@@ -106,6 +106,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.testTag
+import com.aryan.reader.shared.ui.readerColorWheelBackground
 import com.aryan.reader.shared.pdf.PdfInkTool
 import com.aryan.reader.shared.pdf.PdfPageBounds
 import com.aryan.reader.shared.pdf.PdfToolConfig
@@ -529,6 +531,7 @@ fun SharedPdfInteractionDock(
 
     if (showClearPageConfirmation) {
         AlertDialog(
+            destructive = true,
             onDismissRequest = { showClearPageConfirmation = false },
             title = { Text(readerString("pdf_clear_page_annotations", "Clear page annotations")) },
             text = {
@@ -950,6 +953,9 @@ internal fun SharedPdfAnnotationToolSettingsPanel(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .size(28.dp)
+                                        // Android benchmark (`ToolSettingsPopup.kt`):
+                                        // UI tests address palette swatches by index.
+                                        .testTag("Palette_Item_$index")
                                         .pointerInput(argb, index) {
                                             detectTapGestures(
                                                 onTap = { selectPaletteColor(argb) },
@@ -984,19 +990,7 @@ internal fun SharedPdfAnnotationToolSettingsPanel(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(CircleShape)
-                            .background(
-                                Brush.sweepGradient(
-                                    listOf(
-                                        Color.Red,
-                                        Color.Magenta,
-                                        Color.Blue,
-                                        Color.Cyan,
-                                        Color.Green,
-                                        Color.Yellow,
-                                        Color.Red
-                                    )
-                                )
-                            )
+                            .then(readerColorWheelBackground())
                             .clickable {
                                 if (selectedPaletteIndex != -1) {
                                     openColorPicker(selectedPaletteIndex)
@@ -1133,6 +1127,9 @@ private fun SharedPdfSettingsToolItem(
             .width(44.dp)
             .height(150.dp)
             .scale(scale)
+            // Stable handle for the PDF annotation instrumentation tests; the panel carried this
+            // tag in Android before it moved into shared.
+            .testTag("SettingsItem_${tool.name}")
             .semantics { selected = isSelected }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.BottomCenter
@@ -1151,7 +1148,7 @@ private fun SharedPdfSettingsToolItem(
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-internal fun SharedPdfStyledPropertySlider(
+fun SharedPdfStyledPropertySlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float>,
@@ -1172,6 +1169,9 @@ internal fun SharedPdfStyledPropertySlider(
         Box(
             modifier = Modifier
                 .size(32.dp)
+                // Stable handles for the PDF annotation instrumentation tests, which drove the
+                // thickness stepper before this panel moved from Android into shared.
+                .testTag("Property_Minus")
                 .clickable(enabled = canDecrease) {
                     onValueChange((value - onePercentDelta).coerceAtLeast(valueRange.start))
                 },
@@ -1288,6 +1288,7 @@ internal fun SharedPdfStyledPropertySlider(
         Box(
             modifier = Modifier
                 .size(32.dp)
+                .testTag("Property_Plus")
                 .clickable(enabled = canIncrease) {
                     onValueChange((value + onePercentDelta).coerceAtMost(valueRange.endInclusive))
                 },
@@ -2098,7 +2099,7 @@ fun SharedPdfTextStyleControls(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                DropdownMenu(
+                SharedDropdownMenu(
                     expanded = fontMenuExpanded,
                     onDismissRequest = { fontMenuExpanded = false }
                 ) {

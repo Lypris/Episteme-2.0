@@ -1,11 +1,13 @@
 package com.aryan.reader.shared.ui
 
+import com.aryan.reader.shared.readerShadowColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -16,6 +18,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.aryan.reader.pdf.MagnifierContentSource
+import com.aryan.reader.pdf.calculateMagnifierSampleGeometry
 import kotlin.math.roundToInt
 
 /**
@@ -42,17 +46,22 @@ internal fun SharedTextMagnifier(
         modifier = modifier
             .width(magnifierWidth)
             .height(magnifierHeight)
-            .shadow(4.dp, lensShape)
+            .shadow(
+                4.dp,
+                lensShape,
+                ambientColor = readerShadowColor(),
+                spotColor = readerShadowColor(),
+            )
             .clip(lensShape)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val lensWidthPx = size.width
             val lensHeightPx = size.height
             if (lensWidthPx <= 0f || lensHeightPx <= 0f || zoomFactor <= 0f) return@Canvas
-            val sample = calculateSharedPdfMagnifierSampleGeometry(
+            val sample = calculateMagnifierSampleGeometry(
                 centerContentX = magnifierCenter.x,
                 centerContentY = magnifierCenter.y,
-                contentSource = SharedPdfMagnifierContentSource(
+                contentSource = MagnifierContentSource(
                     sourceWidth = sourceBitmap.width,
                     sourceHeight = sourceBitmap.height,
                     contentLeft = 0f,

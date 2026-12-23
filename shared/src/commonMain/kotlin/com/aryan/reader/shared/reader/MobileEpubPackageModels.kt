@@ -107,6 +107,68 @@ data class MobileEpubTocEntry(
     val depth: Int
 )
 
+/**
+ * Class names publishers use on a section that belongs in the reading order but
+ * not in the table of contents. Without honouring them the drawer shows the row
+ * as a gap: an entry that navigates nowhere the reader asked to go.
+ */
+val mobileEpubUnlistedChapterClasses: Set<String> = setOf(
+    "unlisted",
+    "hidden",
+    "notintoc",
+    "not-in-toc",
+    "exclude-from-toc",
+    "excluded-from-toc"
+)
+
+/**
+ * Drops the TOC rows that point at chapters the book keeps out of the TOC
+ * ([hiddenChapterPaths] are the `isInToc == false` chapters).
+ *
+ * Removing a row must not strand its children: a surviving row's depth is
+ * re-based on the nearest surviving ancestor, so `H2` under a hidden `H1`
+ * becomes a top-level row instead of an orphan indented into nothing.
+ * Aliases of a hidden chapter that the book still lists are kept, because the
+ * chapter itself is readable — only its TOC flag says otherwise.
+ */
+/**
+ * Whether a spine document is *unlisted*: it keeps its place in the reading order but the
+ * publisher left it out of the table of contents.
+ *
+ * Only the document's own landmark heading is consulted — the first `h1`..`h6` — because that
+ * is where a book declares what a section is. Without this the drawer shows such a section as an
+ * unlabelled gap: a row for a front-matter crumb nobody asked to browse.
+ */
+internal fun String.isMobileEpubUnlistedSection(): Boolean {
+    val heading = parseSharedXmlDocumentFragment(this)
+        ?.descendants()
+        ?.firstOrNull { it.localName in MobileEpubHeadingElementNames }
+        ?: return false
+    return heading.attribute("class")
+        .orEmpty()
+        .split(SharedReaderClassSplitRegex)
+        .any { it.lowercase() in mobileEpubUnlistedChapterClasses }
+}
+
+private val MobileEpubHeadingElementNames = setOf("h1", "h2", "h3", "h4", "h5", "h6")
+
+fun filteredMobileEpubTocRows(
+    entries: List<MobileEpubTocEntry>,
+    hiddenChapterPaths: Set<String>
+): List<MobileEpubTocEntry> {
+    if (entries.isEmpty() || hiddenChapterPaths.isEmpty()) return entries
+    val survivors = entries.filter { it.absolutePath !in hiddenChapterPaths }
+    if (survivors.size == entries.size) return entries
+
+    val depthStack = mutableListOf<Int>()
+    return survivors.map { entry ->
+        while (depthStack.isNotEmpty() && depthStack.last() >= entry.depth) depthStack.removeAt(depthStack.lastIndex)
+        val depth = depthStack.size
+        depthStack.add(entry.depth)
+        if (entry.depth == depth) entry else entry.copy(depth = depth)
+    }
+}
+
 data class MobileEpubLogicalSectionRange<T>(
     val entry: T,
     val startChildIndex: Int,
@@ -268,9 +330,17 @@ fun <T> mobileEpubLogicalSectionRanges(
             ?.let { entry to it }
     }.sortedBy { it.second }
     if (starts.size < 2 || starts.map { it.second }.distinct().size < 2) return emptyList()
-    return starts.mapIndexedNotNull { index, (entry, startIndex) ->
+    val ranges = starts.mapIndexedNotNull { index, (entry, startIndex) ->
         val endIndex = starts.getOrNull(index + 1)?.second ?: bodyChildCount
+        // An entry whose anchor shares a child with a later entry owns no children and is not a
+        // section; the collision winner that follows it opens the document instead.
         if (startIndex >= endIndex) null else MobileEpubLogicalSectionRange(entry, startIndex, endIndex, index)
+    }
+    // The document opening (title, imprint, a chapter heading that carries no id) precedes the
+    // first anchor and belongs to the first section: leaving it out silently removed the start of
+    // the book from every split file.
+    return ranges.mapIndexed { index, range ->
+        if (index == 0) range.copy(startChildIndex = 0) else range
     }
 }
 
@@ -308,24 +378,30 @@ data class MobileEpubNcxNavigationNode(
 )
 
 /**
- * Preserves Android's NCX flattening semantics: only nodes with a content target are emitted,
- * and a target-less node's descendants are deliberately not traversed.
+ * Preserves Android's NCX flattening semantics: only nodes with a content target are emitted.
+ * A target-less node still owns its level of the tree, so its children surface one deeper rather
+ * than being dropped with it — that is the only way an EPUB 3 `<li><span>` group header can keep
+ * the rows it groups (`EPUB 2` NCX trees never produce target-less nodes).
  */
 fun flattenMobileEpubNcxNavigation(
     roots: List<MobileEpubNcxNavigationNode>
 ): List<MobileEpubTocEntry> {
     val entries = mutableListOf<MobileEpubTocEntry>()
 
-    fun append(nodes: List<MobileEpubNcxNavigationNode>, depth: Int) {
-        nodes.forEach { node ->
-            val path = node.absolutePath ?: return@forEach
-            entries += MobileEpubTocEntry(
-                label = node.label ?: "Untitled",
-                absolutePath = path,
-                fragmentId = node.fragmentId,
-                depth = depth
-            )
-            append(node.children, depth + 1)
+    fun append(nodes: List<MobileEpubNcxNavigationNode>, depth: Int, underGroup: Boolean = false) {
+        for (node in nodes) {
+            val path = node.absolutePath
+            if (path != null) {
+                entries += MobileEpubTocEntry(
+                    label = node.label ?: "Untitled",
+                    absolutePath = path,
+                    fragmentId = node.fragmentId,
+                    depth = depth
+                )
+            }
+            // A group header owns no row, so it never consumes a level: the rows it groups surface
+            // where the header sits. Any other node nests its children one level deeper.
+            append(node.children, if (path == null || underGroup) depth else depth + 1, path == null)
         }
     }
 
@@ -647,10 +723,33 @@ data class MobileEpubManifestItem(
     val id: String,
     val absPath: String,
     val mediaType: String,
-    val properties: String
+    val properties: String,
+    /**
+     * The `media-overlay` attribute: the manifest id of the `application/smil+xml` item that
+     * narrates this one, or null when the item has no overlay.
+     *
+     * A reader that does not support overlays must ignore both this attribute and the smil items
+     * (`EPUB RS §9`), so this is purely additive and never changes how a book opens.
+     */
+    val mediaOverlay: String? = null
 )
 
-const val MOBILE_EPUB_EXTRACTION_CACHE_VERSION = 3
+// 3 -> 4: `MobileEpubManifestItem` gained `mediaOverlay`, so a cached manifest written by 3 would
+// deserialize with the attribute silently absent and the book would look like it has no narration.
+// 4 -> 5: `EpubBook` gained `mediaOverlays`. The extracted-book cache is the whole `EpubBook`, and
+// a copy written by 4 has no overlay index field, so a narrated book would open mute until its
+// cache happened to be rewritten. Bumping the version is what makes the index appear immediately.
+// 6 -> 7: split-document TOC rows are remapped to the section that holds them (a row whose
+// document was split used to keep the original path and find no chapter, so its tap did nothing)
+// and the first section now keeps the document opening. Books extracted by 6 keep the orphaned
+// rows and the dropped opening until they are re-extracted, so re-extract them once.
+// 7 -> 8: the EPUB 3 navigation document now supplies the TOC when a book has no NCX, and rows
+// grouped under a target-less `<li><span>` header are no longer dropped with it. Books extracted
+// by 7 keep an empty or truncated TOC (and their auto-generated chapter titles) until re-extracted.
+// 白い熊: + 1000 for each fork-side change to what the parser produces (chapter titles inherited
+// from the table of contents; the contents page standing in for a poor NCX), so books cached
+// by an older build are parsed again.
+const val MOBILE_EPUB_EXTRACTION_CACHE_VERSION = 8 + 2000
 
 @Serializable
 data class MobileEpubExtractionCacheManifest(
@@ -850,6 +949,18 @@ fun resolveMobileEpubNcxManifestId(
         it.absPath.endsWith(".ncx", ignoreCase = true)
     }?.id
 }
+
+/**
+ * Token-list membership for an OPF attribute that holds several space-separated values, the form
+ * `manifest/item@properties` takes per EPUB 3 (`properties="nav scripted"`). Never match such a
+ * value by equality: one extra token would hide the item. Case-insensitive, like the reader's
+ * other vocabulary lookups: `properties="Nav"` means the same thing, and no real book is served
+ * by losing its navigation document over the difference.
+ */
+fun mobileEpubHasPropertyToken(properties: String?, token: String): Boolean =
+    properties.orEmpty()
+        .split(' ', '\t', '\n', '\r', '\u000B', '\u000C')
+        .any { it.equals(token, ignoreCase = true) }
 
 /** Android uses the first container rootfile and removes only leading slashes. */
 fun resolveMobileEpubOpfPath(rootfilePaths: List<String?>): String? =

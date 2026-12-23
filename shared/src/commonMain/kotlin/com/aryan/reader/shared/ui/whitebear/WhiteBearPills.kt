@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
@@ -120,8 +121,23 @@ private fun Pill(
     // A filled caller's container colour was its accent; an outlined caller's content colour was.
     val accent = colors?.let { c ->
         c.containerColor.takeIf { it != Color.Transparent && it.alpha > 0f } ?: c.contentColor
-    } ?: MaterialTheme.colorScheme.primary
-    val ink = if (enabled) accent else accent.copy(alpha = DISABLED_ALPHA)
+    }
+    // In a dialog the slot decides: the confirming button is the main one, the dismissing never.
+    val main = when (LocalWhiteBearDialogSlot.current) {
+        WhiteBearDialogSlot.Confirm -> true
+        WhiteBearDialogSlot.Dismiss -> false
+        null -> main
+    }
+    // The confirming button of a dialog that destroys something lends the delete red.
+    val colors = if (LocalWhiteBearDestructive.current && LocalWhiteBearDialogSlot.current == WhiteBearDialogSlot.Confirm) {
+        ButtonDefaults.outlinedButtonColors(contentColor = MenuRole.Delete.color())
+    } else colors
+    val items = LocalWhiteBearItemColors.current
+    // A caller's own colour (a destructive red) goes to frame and label alike; otherwise each
+    // takes its own role.
+    val frame = accent ?: items.buttonFrame.orElse(MaterialTheme.colorScheme.primary)
+    val label = accent ?: items.buttonText.orElse(MaterialTheme.colorScheme.primary)
+    val ink = if (enabled) frame else frame.copy(alpha = DISABLED_ALPHA)
     androidx.compose.material3.OutlinedButton(
         onClick = onClick,
         modifier = modifier,
@@ -129,9 +145,9 @@ private fun Pill(
         shape = PILL_SHAPE,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = Color.Transparent,
-            contentColor = accent,
+            contentColor = label,
             disabledContainerColor = Color.Transparent,
-            disabledContentColor = accent.copy(alpha = DISABLED_ALPHA),
+            disabledContentColor = label.copy(alpha = DISABLED_ALPHA),
         ),
         border = BorderStroke(if (main) PILL_STROKE_MAIN else PILL_STROKE, ink),
         contentPadding = contentPadding,
@@ -145,10 +161,50 @@ private fun Pill(
 }
 
 /** Colour of a switch that is off; the app's theme provides its settable role. */
-val LocalWhiteBearSwitchOff = compositionLocalOf { Color(0xFF8C8C00) }
+val LocalWhiteBearSwitchOff = compositionLocalOf { Color.Unspecified }
 
 /** Dim gold of explanations and of the rule down their left edge; provided by the app's theme. */
-val LocalWhiteBearNote = compositionLocalOf { Color(0xFFC8C800) }
+val LocalWhiteBearNote = compositionLocalOf { Color.Unspecified }
+
+/**
+ * The roles of single items, as the app's theme provides them from its role table. No colour
+ * is written here: without a provider every one falls back to the Material scheme.
+ */
+data class WhiteBearItemColors(
+    val buttonFrame: Color = Color.Unspecified,
+    val buttonText: Color = Color.Unspecified,
+    val switchOn: Color = Color.Unspecified,
+    val menuGround: Color = Color.Unspecified,
+    val menuLabel: Color = Color.Unspecified,
+    val menuFrame: Color = Color.Unspecified,
+    val divider: Color = Color.Unspecified,
+    val heading: Color = Color.Unspecified,
+    val dialogFrame: Color = Color.Unspecified,
+    val sheetFrame: Color = Color.Unspecified,
+    val warning: Color = Color.Unspecified,
+)
+
+val LocalWhiteBearItemColors = compositionLocalOf { WhiteBearItemColors() }
+
+fun Color.orElse(other: Color): Color = if (this == Color.Unspecified) other else this
+
+/** The line between sections and groups: its own role, else an opaque darker accent. */
+@Composable
+fun whiteBearDividerColor(): Color = LocalWhiteBearItemColors.current.divider.orElse(
+    androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.primary, 0.7f)
+)
+
+/** A switch that is off: its own role, else 55 % of the way from the background to the text. */
+@Composable
+fun whiteBearSwitchOffColor(): Color = LocalWhiteBearSwitchOff.current.orElse(
+    androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.onBackground, 0.55f)
+)
+
+/** Dim gold of explanations: its own role, else 78 % of the way from the background to the text. */
+@Composable
+fun whiteBearNoteInk(): Color = LocalWhiteBearNote.current.orElse(
+    androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.onBackground, 0.78f)
+)
 
 /**
  * The switch: an outlined pill with the background showing through and a solid dot — right and
@@ -165,8 +221,8 @@ fun Switch(
     @Suppress("UNUSED_PARAMETER") colors: SwitchColors? = null,
     @Suppress("UNUSED_PARAMETER") interactionSource: MutableInteractionSource? = null,
 ) {
-    val on = MaterialTheme.colorScheme.primary
-    val off = LocalWhiteBearSwitchOff.current
+    val on = LocalWhiteBearItemColors.current.switchOn.orElse(MaterialTheme.colorScheme.primary)
+    val off = whiteBearSwitchOffColor()
     val base = if (checked) on else off
     val ink = if (enabled) base else base.copy(alpha = DISABLED_ALPHA)
     val position by animateFloatAsState(
@@ -202,4 +258,100 @@ internal fun WhiteBearSwitchTrack(position: Float, ink: Color, modifier: Modifie
         val x = inset + (size.width - 2 * inset) * position
         drawCircle(color = ink, radius = radius, center = Offset(x, size.height / 2))
     }
+}
+
+/**
+ * The tri-state checkbox, outlined like the switch and never filled: a 2 dp rounded square,
+ * accent with a check mark when on, accent with a dash when only some of the items have it,
+ * empty in the darker switch-off yellow when off. 20 × 20 dp inside a 48 dp touch target when
+ * it is clickable, else 20 dp on its own (the row toggles it).
+ */
+@Composable
+fun TriStateCheckbox(
+    state: androidx.compose.ui.state.ToggleableState,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val on = LocalWhiteBearItemColors.current.switchOn.orElse(MaterialTheme.colorScheme.primary)
+    val base = if (state == androidx.compose.ui.state.ToggleableState.Off) whiteBearSwitchOffColor() else on
+    val ink = if (enabled) base else base.copy(alpha = DISABLED_ALPHA)
+    val toggle = if (onClick != null) {
+        Modifier
+            .size(48.dp)
+            .whiteBearTriStateToggleable(state, enabled, onClick)
+    } else {
+        Modifier
+    }
+    androidx.compose.foundation.layout.Box(
+        modifier.then(toggle),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        Canvas(Modifier.size(20.dp)) {
+            val stroke = 2.dp.toPx()
+            drawRoundRect(
+                color = ink,
+                topLeft = Offset(stroke / 2, stroke / 2),
+                size = Size(size.width - stroke, size.height - stroke),
+                cornerRadius = CornerRadius(4.dp.toPx()),
+                style = Stroke(width = stroke)
+            )
+            val w = size.width
+            when (state) {
+                androidx.compose.ui.state.ToggleableState.On -> {
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(w * 0.24f, w * 0.52f)
+                        lineTo(w * 0.42f, w * 0.70f)
+                        lineTo(w * 0.76f, w * 0.32f)
+                    }
+                    drawPath(
+                        path,
+                        color = ink,
+                        style = Stroke(
+                            width = stroke,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                            join = androidx.compose.ui.graphics.StrokeJoin.Round
+                        )
+                    )
+                }
+                androidx.compose.ui.state.ToggleableState.Indeterminate -> drawLine(
+                    color = ink,
+                    start = Offset(w * 0.28f, w / 2),
+                    end = Offset(w * 0.72f, w / 2),
+                    strokeWidth = stroke,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+                androidx.compose.ui.state.ToggleableState.Off -> Unit
+            }
+        }
+    }
+}
+
+private fun Modifier.whiteBearTriStateToggleable(
+    state: androidx.compose.ui.state.ToggleableState,
+    enabled: Boolean,
+    onClick: () -> Unit,
+): Modifier = clip(RoundedCornerShape(percent = 50)).then(
+    Modifier.triStateToggleable(state = state, enabled = enabled, role = Role.Checkbox, onClick = onClick)
+)
+
+/**
+ * The two-state checkbox: [TriStateCheckbox] without the dash, a drop-in replacement for
+ * Material's. A caller's `colors` is ignored — the theme decides.
+ */
+@Composable
+fun Checkbox(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") colors: androidx.compose.material3.CheckboxColors? = null,
+    @Suppress("UNUSED_PARAMETER") interactionSource: MutableInteractionSource? = null,
+) {
+    TriStateCheckbox(
+        state = androidx.compose.ui.state.ToggleableState(checked),
+        onClick = onCheckedChange?.let { change -> { change(!checked) } },
+        modifier = modifier,
+        enabled = enabled,
+    )
 }

@@ -2,6 +2,7 @@ package com.aryan.reader.shared.pdf
 
 import com.aryan.reader.shared.reader.ReaderSettings
 import com.aryan.reader.shared.PdfDisplayMode
+import com.aryan.reader.shared.pdfReadingProgressPercentage
 import com.aryan.reader.shared.SearchHighlightMode
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -428,7 +429,17 @@ data class SharedPdfReaderState(
     val canGoNext: Boolean get() = pageIndex < lastPageIndex
     val canUndoAnnotationEdit: Boolean get() = annotationUndoStack.isNotEmpty()
     val canRedoAnnotationEdit: Boolean get() = annotationRedoStack.isNotEmpty()
-    val progressPercent: Float get() = ((pageIndex + 1).toFloat() / displayPageCount.coerceAtLeast(1)) * 100f
+    val progressPercent: Float get() = progressPercent(ReaderSettings())
+
+    /** Spread-aware progress, matching the pages visible on screen. */
+    fun progressPercent(settings: ReaderSettings): Float {
+        return pdfReadingProgressPercentage(
+            pageIndex = pageIndex,
+            totalPages = displayPageCount,
+            displayMode = displayMode,
+            spreadSettings = settings,
+        )
+    }
     val virtualPageLayout: List<SharedPdfVirtualPage>
         get() = buildSharedPdfVirtualPageLayout(pageCount, blankPageInsertions)
     val currentPdfPageIndex: Int? get() = sharedPdfPdfPageIndexAt(virtualPageLayout, pageIndex)
@@ -497,7 +508,33 @@ fun initialSharedPdfReaderState(
     initialPageIndex: Int,
     highlighterPalette: SharedPdfHighlighterPalette = SharedPdfHighlighterPalette(),
     isHighlighterSnapEnabled: Boolean = false,
+    isLocalTheme: Boolean = false,
+    localThemeSettings: ReaderSettings? = null,
 ): SharedPdfReaderState {
+    if (isLocalTheme) {
+        val local = localThemeSettings
+        return persistedState
+            ?.copy(
+                themeId = local?.themeId ?: persistedState.themeId,
+                reverseColorMode = local?.pdfReverseColorMode ?: persistedState.reverseColorMode,
+                preserveImageColors = local?.pdfPreserveImageColors ?: persistedState.preserveImageColors,
+                highlighterPalette = highlighterPalette.sanitized().colors,
+                isHighlighterSnapEnabled = isHighlighterSnapEnabled,
+            )
+            ?.coerced()
+            ?: SharedPdfReaderState.initial(
+                pageCount = (initialPageIndex.coerceAtLeast(0) + 1).coerceAtLeast(1),
+                initialPageIndex = initialPageIndex,
+            )
+                .copy(
+                    displayMode = PdfDisplayMode.VERTICAL_SCROLL,
+                    themeId = local?.themeId ?: defaults.themeId ?: "no_theme",
+                    reverseColorMode = local?.pdfReverseColorMode ?: defaults.pdfReverseColorMode,
+                    preserveImageColors = local?.pdfPreserveImageColors ?: defaults.pdfPreserveImageColors,
+                    highlighterPalette = highlighterPalette.sanitized().colors,
+                    isHighlighterSnapEnabled = isHighlighterSnapEnabled,
+                )
+    }
     return persistedState
         ?.copy(
             themeId = defaults.themeId ?: persistedState.themeId,

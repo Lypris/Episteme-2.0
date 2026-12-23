@@ -3,11 +3,14 @@
 package com.aryan.reader.shared.ios
 
 import kotlin.time.Clock
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,7 +60,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
+import com.aryan.reader.shared.ui.whitebear.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,6 +83,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -95,9 +100,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.ComposeUIViewController
+import com.aryan.reader.shared.MobileStartupBehavior
+import com.aryan.reader.shared.mobileStartupBehaviorAllowsReaderRestore
 import com.aryan.reader.shared.AppAction
 import com.aryan.reader.shared.parentDestination
 import com.aryan.reader.shared.AddBooksSource
@@ -119,7 +127,7 @@ import com.aryan.reader.shared.ImportedBookFile
 import com.aryan.reader.shared.LibraryAction
 import com.aryan.reader.shared.LibraryFilters
 import com.aryan.reader.shared.LocalFolderSyncEngine
-import com.aryan.reader.shared.MAX_OPEN_PDF_TABS
+import com.aryan.reader.shared.MAX_OPEN_TABS_PER_KIND
 import com.aryan.reader.shared.MobileExternalFileCloseAction
 import com.aryan.reader.shared.MobileHandoffCleanupPolicy
 import com.aryan.reader.shared.MobileHandoffEnvelope
@@ -134,8 +142,10 @@ import com.aryan.reader.shared.MobileHandoffTtsTarget
 import com.aryan.reader.shared.MobilePdfLifecycleAction
 import com.aryan.reader.shared.mobilePdfLifecycleAction
 import com.aryan.reader.shared.SharedLibrarySnapshot
+import com.aryan.reader.shared.SharedListeningActivity
 import com.aryan.reader.shared.SharedLibrarySnapshotJson
 import com.aryan.reader.shared.SharedSummaryCache
+import com.aryan.reader.shared.withoutTags
 import com.aryan.reader.shared.SharedLegalProfile
 import com.aryan.reader.shared.SharedLibraryEditor
 import com.aryan.reader.shared.SharedImportPlanner
@@ -144,6 +154,7 @@ import com.aryan.reader.shared.SharedFolderScannedFile
 import com.aryan.reader.shared.SharedMobileFolderScanResult
 import com.aryan.reader.shared.availableMobileFolderName
 import com.aryan.reader.shared.SharedReaderScreenState
+import com.aryan.reader.shared.sharedNowListeningBarState
 import com.aryan.reader.shared.SharedSettingsAction
 import com.aryan.reader.shared.SharedSettingsDestination
 import com.aryan.reader.shared.SharedSettingsHubInput
@@ -151,14 +162,23 @@ import com.aryan.reader.shared.SharedSettingsPlatform
 import com.aryan.reader.shared.Shelf
 import com.aryan.reader.shared.ShelfType
 import com.aryan.reader.shared.SharedAudiobook
+import com.aryan.reader.shared.SharedAudiobookGroupingMode
 import com.aryan.reader.shared.SharedAudiobookImportMetadata
+import com.aryan.reader.shared.SharedAudiobookProbe
+import com.aryan.reader.shared.SharedAudiobookTagRoleConvention
+import com.aryan.reader.shared.planSharedAudiobookImport
+import com.aryan.reader.shared.toSharedAudiobook
 import com.aryan.reader.shared.SharedAudiobookImportRequest
 import com.aryan.reader.shared.SharedAudiobookImportStatus
 import com.aryan.reader.shared.SharedAudiobookFormats
+import com.aryan.reader.shared.effectiveParts
+import com.aryan.reader.shared.sortBooks
 import com.aryan.reader.shared.splitFilesByAudiobookDecodability
 import com.aryan.reader.shared.SharedAudiobookPlaybackRequest
+import com.aryan.reader.shared.toPlaybackRequest
 import com.aryan.reader.shared.SharedAudiobookPlaybackState
 import com.aryan.reader.shared.SharedTtsListenStartPolicy
+import com.aryan.reader.shared.isOverlay
 import com.aryan.reader.shared.sharedAudiobookResumePosition
 import com.aryan.reader.shared.SyncedFolder
 import com.aryan.reader.shared.UserData
@@ -170,22 +190,50 @@ import com.aryan.reader.shared.ReaderTtsOverlaySize
 import com.aryan.reader.shared.resolveReaderTtsOverlaySize
 import com.aryan.reader.shared.ReaderAiByokSettings
 import com.aryan.reader.shared.ReaderAiFeature
+import com.aryan.reader.shared.ReaderTtsEngineOverride
+import com.aryan.reader.shared.SharedListeningArbiter
+import com.aryan.reader.shared.reader.IosMediaOverlayNarrationProgressStore
+import com.aryan.reader.shared.reader.IosSharedMediaOverlayPlayback
+import com.aryan.reader.shared.reader.SharedMediaOverlayClip
+import com.aryan.reader.shared.SharedListeningSurface
+import com.aryan.reader.shared.SharedTtsEngine
+import com.aryan.reader.shared.sharedListeningSurfaceForTag
+import com.aryan.reader.shared.SHARED_TTS_PLAYBACK_SOURCE_AUDIOBOOK
+import com.aryan.reader.shared.isCloudTtsModelEnabled
 import com.aryan.reader.shared.readerAiModelById
+import com.aryan.reader.shared.readerAiFeatureRequiresCreditBalance
+import com.aryan.reader.shared.readerAiFeatureRequiresPro
+import com.aryan.reader.shared.parseSpendGuardSentinel
+import com.aryan.reader.shared.formatSpendGuardCountdown
+import com.aryan.reader.shared.formatMicrosUsd
 import com.aryan.reader.shared.SummarizationResult
 import com.aryan.reader.shared.AiDefinitionResult
 import com.aryan.reader.shared.RecapResult
 import com.aryan.reader.shared.ReaderExternalLookupService
+import com.aryan.reader.shared.ReaderDefaultDictionaryLookupService
 import com.aryan.reader.shared.ui.IosReaderLookupServices
 import com.aryan.reader.shared.ui.iosInstalledLookupAppSchemes
 import com.aryan.reader.shared.migrateLegacyIosReaderAutoScrollSpeed
 import com.aryan.reader.shared.migrateAndroidEpubFormatSettings
 import com.aryan.reader.shared.currentTimestamp
-import com.aryan.reader.shared.canOpenMobilePdfTab
+import com.aryan.reader.shared.SharedFontFiles
+import com.aryan.reader.shared.SharedGoogleFontsDownloadOutcome
+import com.aryan.reader.shared.googleFontCatalogEntry
+import com.aryan.reader.shared.canOpenMobileTab
 import com.aryan.reader.shared.canUseCloudSync
 import com.aryan.reader.shared.cloudSyncSetupRoute
 import com.aryan.reader.shared.cloudSnapshotHasLocalUpdates
+import com.aryan.reader.shared.booksRemovedByCloudTombstones
 import com.aryan.reader.shared.mergeCloudLibrarySnapshotWithDownloadedBooks
 import com.aryan.reader.shared.enqueueMobileFolderScan
+import com.aryan.reader.shared.mobileFolderNeedsRelink
+import com.aryan.reader.shared.mobileFolderScanFailureMessage
+import com.aryan.reader.shared.LOCAL_FOLDER_SCAN_LOG_TAG
+import com.aryan.reader.shared.LIBRARY_COVER_LOG_TAG
+import com.aryan.reader.shared.LocalFolderRescanPolicy
+import com.aryan.reader.shared.toSharedFolderBookMetadata
+import com.aryan.reader.shared.effectiveScanStatus
+import com.aryan.reader.shared.parseLocalFolderScanStatus
 import com.aryan.reader.shared.mobileExternalFileCloseAction
 import com.aryan.reader.shared.MobileExternalOpenAction
 import com.aryan.reader.shared.mobileExternalOpenAction
@@ -202,7 +250,11 @@ import com.aryan.reader.shared.MobileBookOpenPreflightAction
 import com.aryan.reader.shared.reduce
 import com.aryan.reader.shared.withMobileBookOpened
 import com.aryan.reader.shared.withMobileBookClosed
+import com.aryan.reader.shared.withMobileTabsReordered
+import com.aryan.reader.shared.withMobileTabsEnabled
+import com.aryan.reader.shared.withReconciledMobileTabs
 import com.aryan.reader.shared.withMobileLibrarySearchActive
+import com.aryan.reader.shared.withMobileLibrarySearchInsideFiles
 import com.aryan.reader.shared.withMobileLibrarySearchQuery
 import com.aryan.reader.shared.withMobileFolderFileTypes
 import com.aryan.reader.shared.withMobileTemporaryBookClosed
@@ -226,6 +278,7 @@ import com.aryan.reader.shared.withNewerReaderSession
 import com.aryan.reader.shared.withPdfReadingProgress
 import com.aryan.reader.shared.withReaderSessionState
 import com.aryan.reader.shared.toSharedMobileLibrarySnapshot
+import com.aryan.reader.shared.preservingSessionFrom
 import com.aryan.reader.shared.toSharedMobileReaderState
 import com.aryan.reader.shared.sharedSettingsHubModel
 import com.aryan.reader.shared.sharedLegalLinksForProfile
@@ -243,6 +296,10 @@ import com.aryan.reader.shared.opds.SharedOpdsStreamUri
 import com.aryan.reader.shared.opds.opdsStreamBooksForCatalog
 import com.aryan.reader.shared.pdf.SharedPdfReaderState
 import com.aryan.reader.shared.pdf.SharedPdfExportSnapshot
+import com.aryan.reader.shared.search.SharedGlobalSearchBookResult
+import com.aryan.reader.shared.search.SharedGlobalSearchHit
+import com.aryan.reader.shared.search.SharedGlobalSearchPolicy
+import com.aryan.reader.shared.search.SharedLibrarySearchDeepLink
 import com.aryan.reader.shared.pdf.SharedPdfReaderStateSerializer
 import com.aryan.reader.shared.pdf.SharedPdfCloudSidecarCodec
 import com.aryan.reader.shared.pdf.SharedPdfCloudSidecarSnapshot
@@ -258,10 +315,12 @@ import com.aryan.reader.shared.pdf.SharedPdfReaderSessionKey
 import com.aryan.reader.shared.pdf.PdfAutoScrollProfile
 import com.aryan.reader.shared.pdf.generateIosPdfReflowHtml
 import com.aryan.reader.shared.ui.SharedAppTheme
+import com.aryan.reader.shared.ui.rememberReaderMotionPolicy
 import com.aryan.reader.shared.ui.SharedAppThemeBottomSheet
 import com.aryan.reader.shared.ui.SharedGoogleFontsBottomSheet
 import com.aryan.reader.shared.ui.SharedGoogleFontsLabels
 import com.aryan.reader.shared.ui.SharedMobileFontsScreen
+import com.aryan.reader.shared.ui.normalizeBookCoverBytesWithSkia
 import com.aryan.reader.shared.ui.SharedMobileFontsStrings
 import com.aryan.reader.shared.ui.SharedMobileLanguageSelectionList
 import com.aryan.reader.shared.ui.SharedMobileTopAppBar
@@ -275,6 +334,7 @@ import com.aryan.reader.shared.ui.MobileAccountLegalDisclosure
 import com.aryan.reader.shared.ui.MobileAccountPresentation
 import com.aryan.reader.shared.ui.SharedMobileEpubReaderScreen
 import com.aryan.reader.shared.ui.SharedMobileReaderTtsSettingsSheet
+import com.aryan.reader.shared.ui.toggleSharedMobileTtsVoiceFavorite
 import com.aryan.reader.shared.ui.SharedMobilePdfReaderHost
 import com.aryan.reader.shared.ui.SharedMobilePdfReflowUiState
 import com.aryan.reader.shared.ui.SharedPdfTtsOverlaySize
@@ -292,10 +352,11 @@ import com.aryan.reader.shared.ui.SharedMobileHomeScreen
 import com.aryan.reader.shared.ui.SharedMobileHomeActions
 import com.aryan.reader.shared.ui.SharedMobileHomeOverflowCapabilities
 import com.aryan.reader.shared.ui.SharedMobileLibraryScreen
+import com.aryan.reader.shared.ui.SharedMobileTagSheet
 import com.aryan.reader.shared.ui.SharedMobileUnifiedLibraryScreen
 import com.aryan.reader.shared.ui.SharedMobileUnifiedLibraryActions
-import com.aryan.reader.shared.ui.SharedMobileTtsBookPickerSheet
 import com.aryan.reader.shared.ui.SharedMobileBookCover
+import com.aryan.reader.shared.ui.BookCoverImageCache
 import com.aryan.reader.shared.ui.MobileAppDrawerCapabilities
 import com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerCapabilities
 import com.aryan.reader.shared.ui.SharedOpdsScreen
@@ -304,25 +365,43 @@ import com.aryan.reader.shared.ui.SharedMobileLibraryTab
 import com.aryan.reader.shared.ui.SharedMobileMainDestination
 import com.aryan.reader.shared.ui.SharedMobileMainScaffold
 import com.aryan.reader.shared.ui.SharedSettingsHub
+import com.aryan.reader.shared.ui.rememberSharedSettingsItemValues
+import com.aryan.reader.shared.ui.rememberStartupBehaviorValue
+import com.aryan.reader.shared.ui.sharedFadeThrough
+import com.aryan.reader.shared.ui.sharedReducedMotionSwap
+import com.aryan.reader.shared.ui.sharedScreenEnter
+import com.aryan.reader.shared.ui.sharedScreenExit
+import com.aryan.reader.shared.ui.DuoLayoutPolicy
+import com.aryan.reader.shared.ui.LocalSharedDeviceLayout
 import com.aryan.reader.shared.ui.LocalSharedStringResolver
 import com.aryan.reader.shared.ui.SharedStringResolver
 import com.aryan.reader.shared.ui.formatSharedMobileDateTime
-import com.aryan.reader.shared.ui.SharedSupportProjectScreen
+
 import com.aryan.reader.shared.ui.mobileRecentBooks
 import com.aryan.reader.shared.ui.readerBannerMessage
 import com.aryan.reader.shared.ui.readerLiteral
+import com.aryan.reader.shared.ui.readerSharedText
 import com.aryan.reader.shared.ui.readerString
 import com.aryan.reader.shared.ui.openSharedMobileExternalUrl
 import com.aryan.reader.shared.ui.rememberSharedMobileEpubLocalTts
 import com.aryan.reader.shared.ui.SharedMobileEpubLocalTtsState
-import com.aryan.reader.shared.ui.withoutIosFolderFilter
+import com.aryan.reader.shared.ui.withoutFolderFilter
 import com.aryan.reader.shared.reader.ReaderScreenOrientationMode
+import com.aryan.reader.shared.reader.ReaderPerceptionLinesSettings
+import com.aryan.reader.shared.reader.DefaultPerceptionLinesColorArgb
+import com.aryan.reader.shared.reader.DefaultPerceptionLinesInsetFraction
+import com.aryan.reader.shared.reader.DefaultPerceptionLinesOpacity
+import com.aryan.reader.shared.reader.DefaultPerceptionLinesWidthDp
+import com.aryan.reader.shared.reader.epubPositionSummary
+import com.aryan.reader.shared.reader.logEpubPositionSave
 import com.aryan.reader.shared.reader.sharedEpubOpenTrace
 import com.aryan.reader.shared.reader.sharedEpubOpenTraceElapsedMs
 import com.aryan.reader.shared.reader.sharedEpubOpenTraceMark
 import com.aryan.reader.shared.reader.sharedEpubOpenTraceMs
 import com.aryan.reader.shared.ui.SharedMobilePdfNativeAction
 import com.aryan.reader.shared.CloudFolderConflictResolution
+import com.aryan.reader.shared.compareByNatural
+import com.aryan.reader.shared.compareNatural
 import com.aryan.reader.shared.CloudFolderConflictUiItem
 import com.aryan.reader.shared.CloudFolderDeviceBinding
 import com.aryan.reader.shared.CloudFolderIncomingChoice
@@ -348,6 +427,11 @@ import com.aryan.reader.shared.toLocalBindingView
 import com.aryan.reader.shared.PdfSplitPane
 import com.aryan.reader.shared.PdfSplitWorkspaceAction
 import com.aryan.reader.shared.PdfSplitWorkspaceState
+import com.aryan.reader.shared.ReaderTabKind
+import com.aryan.reader.shared.activeTabFor
+import com.aryan.reader.shared.openTabIdsFor
+import com.aryan.reader.shared.isDerivedReflowBookId
+import com.aryan.reader.shared.readerTabKind
 import com.aryan.reader.shared.samePdfDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -381,6 +465,7 @@ import platform.UIKit.UIViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIDocumentPickerViewController
+import platform.UIKit.UIDevice
 import platform.UIKit.UIModalPresentationFullScreen
 import platform.UIKit.UIPrintInteractionController
 import platform.UIKit.UIWindow
@@ -462,6 +547,46 @@ class ReaderIosBridge internal constructor(
     /** Android-parity unified library grid/list toggle, persisted per device. */
     internal var iosUnifiedLibraryListView by mutableStateOf(loadIosUnifiedLibraryListView())
 
+    /**
+     * Shelf surfaces default to the row layout (Android parity) instead of the
+     * grid Beta shipped with, while keeping the grid one tap away.
+     */
+    internal var iosUnifiedShelfListView by mutableStateOf(loadIosUnifiedShelfListView())
+
+    /**
+     * Fold geometry reported by the iOS host (`ReaderStatusBarHostController`), driving
+     * the Duo-only layout branches. Stays [IosDeviceLayoutSnapshot]'s default on every
+     * other device, which maps to [com.aryan.reader.shared.ui.SharedDeviceLayout.None].
+     */
+    internal var iosDeviceLayout by mutableStateOf(IosDeviceLayoutSnapshot())
+        private set
+
+    fun updateIosDeviceLayout(
+        foldPresent: Boolean,
+        foldActive: Boolean,
+        foldLeftFraction: Double,
+        foldTopFraction: Double,
+        foldWidthFraction: Double,
+        foldHeightFraction: Double,
+        controlColumnWidthFraction: Float,
+        controlColumnTopFraction: Float,
+        controlColumnOnTrailing: Boolean,
+        isDuoDevice: Boolean,
+    ) {
+        iosDeviceLayout = IosDeviceLayoutSnapshot(
+            foldPresent = foldPresent,
+            foldActive = foldActive,
+            foldLeftFraction = foldLeftFraction,
+            foldTopFraction = foldTopFraction,
+            foldWidthFraction = foldWidthFraction,
+            foldHeightFraction = foldHeightFraction,
+            controlColumnWidthFraction = controlColumnWidthFraction,
+            controlColumnTopFraction = controlColumnTopFraction,
+            controlColumnOnTrailing = controlColumnOnTrailing,
+            isDuoDevice = isDuoDevice,
+        )
+    }
+
     internal var localStoreKitState by mutableStateOf(IosLocalStoreKitState())
         private set
     internal var accountState by mutableStateOf(IosAccountState())
@@ -513,12 +638,120 @@ class ReaderIosBridge internal constructor(
     internal var audiobookMetadataHandler: ((String, String, (String, String?, String?, Long) -> Unit) -> Unit)? = null
     private var audiobookPositionPersistenceHandler: ((SharedAudiobookPlaybackState) -> Unit)? = null
 
+    // --- EPUB media overlay (publisher narration) -----------------------------------------------
+    //
+    // Kotlin owns the sequencing and Swift owns the AVPlayer, mirroring the audiobook split. The
+    // audio itself never crosses this boundary as bytes: the resource loader asks Kotlin for a byte
+    // range of a zip entry (`mediaOverlayReadEntryRangeHandler`), because the archive is Kotlin's
+    // and a whole recording crossing the bridge per request would be absurd.
+
+    internal var mediaOverlayPlayHandler: ((SharedIosMediaOverlayPlaybackSetup) -> Unit)? = null
+    internal var mediaOverlayPauseHandler: (() -> Unit)? = null
+    internal var mediaOverlayResumeHandler: (() -> Unit)? = null
+    internal var mediaOverlayStopHandler: (() -> Unit)? = null
+    internal var mediaOverlaySpeedHandler: ((Float) -> Unit)? = null
+    internal var mediaOverlayRestartClipHandler: (() -> Unit)? = null
+    internal var mediaOverlaySeekToClipHandler: ((Int, Int) -> Unit)? = null
+    internal var mediaOverlayReadEntryRangeHandler: ((String, Long, Long) -> NSData?)? = null
+    internal var mediaOverlayEntryLengthHandler: ((String) -> Long)? = null
+
+    /**
+     * A native playback transition, as Swift reports it.
+     *
+     * Deliberately *not* a `SharedMediaOverlayPlaybackState`: the clip bounds are not sent, because
+     * the engine that owns the plan is the only thing that can answer them, and a bounds value
+     * crossing the bridge would be a second copy of the plan that could disagree with it. The engine
+     * fills them in from the clips it was handed.
+     */
+    data class SharedIosMediaOverlayUpdate(
+        val spineItemIndex: Int,
+        val clipIndex: Int,
+        val positionMs: Long,
+        val isPlaying: Boolean,
+        val isLoading: Boolean,
+        val error: String?,
+    )
+
+    /**
+     * One chapter's narration, as Swift receives it.
+     *
+     * The clip list arrives whole because `AVPlayer` is told to seek per clip rather than to play a
+     * playlist: `AVPlayerItem` has no clipping configuration, so the bound is enforced from Swift's
+     * periodic observer and the sequence is Kotlin's. Android gets the same list as one `MediaItem`
+     * per clip and lets ExoPlayer do the same job natively.
+     */
+    class SharedIosMediaOverlayPlaybackSetup(
+        val spineItemIndex: Int,
+        val bookTitle: String,
+        val narrator: String?,
+        val startClipIndex: Int,
+        val playWhenReady: Boolean,
+        val clips: List<SharedMediaOverlayClip>,
+    )
+
+    /**
+     * The app-level narration engine, so native reports have somewhere to go.
+     *
+     * Set by the app composable rather than looked up, because there is exactly one engine and it
+     * has to be the same instance the arbiter stops — a second lookup would be a second engine, and
+     * the one being stopped would not be the one making noise.
+     */
+    internal var mediaOverlayEngine: IosSharedMediaOverlayPlayback? = null
+
+    /**
+     * Publishes a native playback transition into shared state.
+     *
+     * Ignored when no engine is installed rather than throwing: Swift's callbacks outlive any single
+     * composition, so a transition can arrive after the reader that owned the engine has gone.
+     */
+    fun updateMediaOverlayPlayback(
+        spineItemIndex: Int,
+        clipIndex: Int,
+        positionMs: Double,
+        isPlaying: Boolean,
+        isLoading: Boolean,
+        error: String?,
+    ) {
+        mediaOverlayEngine?.onNativeUpdate(
+            SharedIosMediaOverlayUpdate(
+                spineItemIndex = spineItemIndex,
+                clipIndex = clipIndex,
+                positionMs = positionMs.toLong().coerceAtLeast(0L),
+                isPlaying = isPlaying,
+                isLoading = isLoading,
+                error = error,
+            )
+        )
+    }
+
+    /**
+     * The loaded chapter's clips played out.
+     *
+     * Reported rather than acted on: whether that means "the next narrated chapter" or "the book is
+     * done" is `SharedMediaOverlaySession`'s decision, and it is the same one Android makes.
+     */
+    fun notifyMediaOverlayChapterFinished(spineItemIndex: Int) {
+        mediaOverlayEngine?.onNativeChapterFinished(spineItemIndex)
+    }
+
+    /** The native player tore itself down; the state must not keep claiming a book is loaded. */
+    fun notifyMediaOverlaySessionEnded() {
+        mediaOverlayEngine?.onNativeSessionEnded()
+    }
+
     /**
      * Native capture of the process unified log for diagnostics export. Swift owns
      * OSLogStore (not exposed to Kotlin/Native platform libraries); Android parity
      * target is `logcat -d -t 5000`.
      */
     internal var unifiedDiagnosticsProvider: (() -> String?)? = null
+
+    /**
+     * Swift-owned "Linked folders" section for the diagnostics export: every
+     * stored bookmark re-verified (resolve, scope, root) at export time. The
+     * bookmarks live in Swift, so the verdict has to come from there.
+     */
+    internal var folderDiagnosticsProvider: (() -> String?)? = null
     internal var audiobookPlaybackSnapshot by mutableStateOf(SharedAudiobookPlaybackState())
         private set
     internal var pendingCloudSync by mutableStateOf<IosPendingCloudSync?>(null)
@@ -621,10 +854,11 @@ class ReaderIosBridge internal constructor(
         )
     }
 
-    internal fun markAudiobookConnected(bookId: String) {
+    internal fun markAudiobookConnected(bookId: String, title: String? = null) {
         audiobookPlaybackSnapshot = audiobookPlaybackSnapshot.copy(
             connected = true,
             bookId = bookId,
+            title = title?.takeIf(String::isNotBlank),
             error = null,
         )
     }
@@ -733,6 +967,8 @@ class ReaderIosBridge internal constructor(
         fileSizes: List<String> = emptyList(),
         lastModifiedTimestamps: List<String> = emptyList(),
         scanSucceeded: Boolean = true,
+        scanStatusRaw: String = "COMPLETE",
+        scanDetail: String = "",
     ) {
         val imported = fileNames.mapIndexed { index, fileName ->
             IosImportedFile(
@@ -762,16 +998,25 @@ class ReaderIosBridge internal constructor(
                 lastModified = file.lastModifiedTimestamp,
             )
         }
+        val reportedStatus = parseLocalFolderScanStatus(scanStatusRaw)
         pendingFolderScans = enqueueMobileFolderScan(
             pendingFolderScans,
             SharedMobileFolderScanResult(
                 folderName = folderName,
                 files = scannedFiles,
                 succeeded = scanSucceeded,
+                scanStatus = reportedStatus,
+                scanDetail = scanDetail,
             ),
         )
+        IosDiagnosticLogStore.record(
+            LOCAL_FOLDER_SCAN_LOG_TAG,
+            "record folder=$folderName succeeded=$scanSucceeded " +
+                "status=$reportedStatus files=${imported.size} " +
+                "detail=${scanDetail.take(300).replace('\n', ' ')}",
+        )
         latestNativeEvent = if (!scanSucceeded) {
-            "Could not refresh $folderName; keeping the previous scan"
+            mobileFolderScanFailureMessage(folderName, scanDetail)
         } else if (imported.isEmpty()) {
             "No supported files found in $folderName"
         } else {
@@ -784,26 +1029,60 @@ class ReaderIosBridge internal constructor(
         existingNames: List<String>,
     ): String = availableMobileFolderName(preferredName, existingNames)
 
-    fun recordImportedFonts(fileNames: List<String>, filePaths: List<String> = fileNames) {
-        if (fileNames.isEmpty()) {
+    /**
+     * Folders the library should ask the user to re-link, given the folder
+     * names Swift still has a usable bookmark for.
+     *
+     * iOS keeps the access grant in Swift (a security-scoped bookmark), so a
+     * folder that has none can never be scanned or read in place. Counting the
+     * links here keeps the decision next to the book state that actually
+     * depends on it: a folder whose books are still served by an app-managed
+     * copy is not "broken" and must not be reported as such.
+     */
+    fun foldersNeedingRelink(linkedFolderNames: List<String>): List<String> {
+        val linked = linkedFolderNames.toSet()
+        val snapshot = loadIosLibrarySnapshot()
+        return snapshot.syncedFolders
+            .map { folder -> folder.name }
+            .distinct()
+            .filter { folderName ->
+                mobileFolderNeedsRelink(
+                    isLinked = folderName in linked,
+                    bookPaths = snapshot.books
+                        .filter { book -> book.sourceFolder == folderName }
+                        .map { book -> book.path },
+                    isReadable = { path -> path.isIosReadableBookPath() },
+                )
+            }
+    }
+
+    fun recordImportedFonts(
+        fileNames: List<String>,
+        filePaths: List<String> = fileNames,
+        wasCancelled: Boolean = false,
+    ) {
+        if (wasCancelled) {
             latestNativeEvent = "Font import cancelled"
             return
         }
         val imported = fileNames.mapIndexedNotNull { index, fileName ->
             val path = filePaths.getOrNull(index) ?: return@mapIndexedNotNull null
-            val extension = fileName.substringAfterLast('.', "").lowercase()
-            if (extension !in setOf("ttf", "otf", "woff", "woff2")) return@mapIndexedNotNull null
+            if (!SharedFontFiles.isSupportedFileName(fileName)) return@mapIndexedNotNull null
             CustomFontItem(
                 id = "ios-font-${path.hashCode()}",
                 displayName = fileName.substringBeforeLast('.').ifBlank { fileName },
                 fileName = fileName,
-                fileExtension = extension,
+                fileExtension = SharedFontFiles.extensionOf(fileName),
                 path = path,
                 timestamp = currentTimestamp()
             )
         }
+        if (imported.isEmpty()) {
+            latestNativeEvent = "No supported font files selected"
+            return
+        }
         importedFonts = (imported + importedFonts).distinctBy { it.path }
-        latestNativeEvent = if (imported.isEmpty()) "No supported font files selected" else "Imported ${imported.size} font(s)"
+        latestNativeEvent = "Imported ${imported.size} font(s)"
     }
 
     fun deleteImportedFont(path: String) {
@@ -815,6 +1094,16 @@ class ReaderIosBridge internal constructor(
     fun recordNativeEvent(message: String) {
         latestNativeEvent = message
         IosDiagnosticLogStore.record("ReaderIosNative", message)
+    }
+
+    /**
+     * Swift-side folder-scan pipeline logs with the shared [LOCAL_FOLDER_SCAN_LOG_TAG]
+     * so the native copy/swap stages appear in the exported diagnostics next to
+     * the Kotlin record/consume lines. Single-line messages only; the caller
+     * keeps dynamic values compact.
+     */
+    fun logFolderScanDiagnostic(message: String) {
+        IosDiagnosticLogStore.record(LOCAL_FOLDER_SCAN_LOG_TAG, message.replace('\n', ' '))
     }
 
     fun externalFileBehavior(): String = loadIosLibrarySnapshot().externalFileBehavior
@@ -830,6 +1119,9 @@ class ReaderIosBridge internal constructor(
             .distinct()
             .sorted()
     }
+
+    /** Font extensions the picker may offer; mirrors Android's MIME filter. */
+    fun supportedFontExtensions(): List<String> = SharedFontFiles.supportedExtensions.sorted()
 
     fun importedFilePathsMissingContentId(): List<String> {
         return importedFiles.filter { it.contentId.isBlank() }.map { it.path }
@@ -958,8 +1250,135 @@ class ReaderIosBridge internal constructor(
         latestNativeEvent = "Removed ${filePaths.size} file(s) from iOS library"
     }
 
+    /**
+     * Deletes every local artifact that belongs to a book that is going away.
+     *
+     * Android parity: `RecentFilesRepository.deleteFilePermanently` runs
+     * `bookImporter.deleteBookByUriString` and then
+     * `cleanupLocalBookArtifacts`, which drops the cached cover, all six PDF
+     * sidecar files, the PDF text cache and the pagination cache. iOS only
+     * dropped the library row, so the bytes under `Imports/`, the cover under
+     * `Covers/` and the `PdfSidecars/` file all survived a delete. That is not
+     * cosmetic: a later re-import of the same file resolves to the same
+     * content-hash id and silently re-adopts the orphan, so the book the user
+     * deleted on device A quietly comes back on device B.
+     *
+     * Only paths inside `Imports/` are removed. Books can still reference a file
+     * under `Documents/` (older installs, external files the user owns), and
+     * deleting those would destroy a file the app does not own. Skipped paths
+     * are reported in the log rather than silently orphaned.
+     */
+    fun purgeDeletedBookArtifacts(
+        bookIds: List<String>,
+        bookPaths: List<String>,
+        coverPaths: List<String>,
+        notifyNativeEvent: Boolean = false,
+    ): Int {
+        if (bookIds.isEmpty() && bookPaths.isEmpty() && coverPaths.isEmpty()) return 0
+        val importsRoot = iosImportsDirectoryPath()?.canonicalIosFilePath()
+        val coversRoot = iosCoversDirectoryPath()?.canonicalIosFilePath()
+        var removedFiles = 0
+        val skipped = mutableListOf<String>()
+
+        bookPaths.forEach { path ->
+            val canonicalPath = path.canonicalIosFilePath()
+            if (importsRoot != null && canonicalPath.startsWith("$importsRoot/")) {
+                if (NSFileManager.defaultManager.fileExistsAtPath(canonicalPath)) {
+                    val ok = runCatching {
+                        NSFileManager.defaultManager.removeItemAtPath(canonicalPath, error = null)
+                    }.isSuccess
+                    if (ok) removedFiles++
+                }
+            } else {
+                skipped += canonicalPath
+            }
+        }
+
+        coverPaths.forEach { path ->
+            val canonicalPath = path.canonicalIosFilePath()
+            if (coversRoot != null && canonicalPath.startsWith("$coversRoot/")) {
+                runCatching {
+                    NSFileManager.defaultManager.removeItemAtPath(canonicalPath, error = null)
+                }
+            }
+        }
+
+        bookIds.forEach { bookId ->
+            IosPdfCloudSidecarStore.delete(bookId)
+            NSUserDefaults.standardUserDefaults.removeObjectForKey(
+                IosPdfReaderSidecarTimestampDefaultsPrefix + bookId.normalizedId(),
+            )
+        }
+
+        if (bookPaths.isNotEmpty()) {
+            importedFiles = importedFiles.filterNot { it.path in bookPaths }
+            persistImportedFiles(importedFiles)
+        }
+
+        IosDiagnosticLogStore.record(
+            "CloudKitSync",
+            "delete_purge ids=${bookIds.joinToString(",")} files=$removedFiles " +
+                "covers=${coverPaths.size} sidecars=${bookIds.size}" +
+                if (skipped.isEmpty()) "" else " skippedOutsideImports=${skipped.size}",
+        )
+        if (notifyNativeEvent) {
+            latestNativeEvent = "Removed ${bookIds.size} book(s) from iOS library"
+        }
+        return removedFiles
+    }
+
     fun setFolderFileDeletionHandler(handler: (String, List<String>) -> Unit) {
         folderFileDeletionHandler = handler
+    }
+
+    /**
+     * Per-folder `lastScanTime` snapshot published by the screen so the bridge
+     * can answer the foreground-rescan question without owning `state`.
+     */
+    internal var folderScanWatermarks: Map<String, Long> = emptyMap()
+
+    /**
+     * Whether a lifecycle-triggered refresh is worth running right now.
+     *
+     * `scenePhase == .active` fires on every app switch and notification
+     * dismissal, not just on a cold start, so scanning unconditionally made a
+     * directory walk the app's dominant foreground cost. The watermark is per
+     * folder so one recently-scanned folder does not hold up the rest.
+     *
+     * The bridge does not own `state`, so the caller publishes the watermarks
+     * via [publishFolderScanWatermarks] whenever the screen state changes.
+     */
+    fun shouldRescanFoldersOnForeground(): Boolean =
+        shouldRescanFoldersOnForeground(currentTimestamp())
+
+    fun shouldRescanFoldersOnForeground(nowMillis: Long): Boolean {
+        val watermarks = folderScanWatermarks
+        if (watermarks.isEmpty()) return false
+        val due = watermarks.filter { (_, lastScanTime) ->
+            LocalFolderRescanPolicy.shouldScanOnForeground(
+                lastScanTimeMillis = lastScanTime,
+                nowMillis = nowMillis,
+            )
+        }
+        if (due.isEmpty()) {
+            val soonest = watermarks.values.minOf { lastScanTime ->
+                LocalFolderRescanPolicy.remainingCooldownMillis(lastScanTime, nowMillis)
+            }
+            IosDiagnosticLogStore.record(
+                LOCAL_FOLDER_SCAN_LOG_TAG,
+                "foreground.skipped folders=${watermarks.size} cooldownRemainingMs=$soonest",
+            )
+            return false
+        }
+        IosDiagnosticLogStore.record(
+            LOCAL_FOLDER_SCAN_LOG_TAG,
+            "foreground.scan folders=${due.size} of ${watermarks.size}",
+        )
+        return true
+    }
+
+    fun publishFolderScanWatermarks(folders: Map<String, Long>) {
+        folderScanWatermarks = folders
     }
 
     fun setFolderFileReplacementHandler(handler: (String, String) -> String?) {
@@ -970,12 +1389,70 @@ class ReaderIosBridge internal constructor(
         folderFileAdditionHandler = handler
     }
 
+    /**
+     * Installs the native bookmark lookup that turns a `ios-folder-book://`
+     * ref into a real path. Swift owns the bookmarks, so it has to supply this;
+     * without it a linked-folder ref can never be resolved and every such book
+     * reads as unavailable.
+     */
+    fun setFolderBookmarkResolver(handler: ((String) -> String?)?) {
+        IosFolderBookScope.install(
+            handler?.let { resolve -> IosFolderBookmarkResolver { folderName -> resolve(folderName) } }
+                ?: IosFolderBookmarkResolver { null }
+        )
+    }
+
+    /**
+     * Installs the Swift-owned scope driver that holds the bookmark-resolved
+     * `NSURL` across an acquire/release pair. Android needs nothing here (its
+     * SAF grant is process-wide); iOS needs it for every byte read through a
+     * File Provider or sandboxed location. Without it, a path resolved by
+     * [setFolderBookmarkResolver] is dead by the time the caller reads.
+     *
+     * Split into two setters (rather than one two-closure method) to match
+     * the existing single-closure handler pattern Swift already uses.
+     */
+    fun setFolderScopeAcquireHandler(handler: ((String) -> String?)?) {
+        val release = currentScopeReleaseHandler
+        installScopeDriver(acquire = handler, release = release)
+    }
+
+    fun setFolderScopeReleaseHandler(handler: ((String) -> Unit)?) {
+        val acquire = currentScopeAcquireHandler
+        installScopeDriver(acquire = acquire, release = handler)
+    }
+
+    private var currentScopeAcquireHandler: ((String) -> String?)? = null
+    private var currentScopeReleaseHandler: ((String) -> Unit)? = null
+
+    private fun installScopeDriver(
+        acquire: ((String) -> String?)?,
+        release: ((String) -> Unit)?,
+    ) {
+        currentScopeAcquireHandler = acquire
+        currentScopeReleaseHandler = release
+        if (acquire == null || release == null) {
+            IosFolderBookScope.installDriver(null)
+            return
+        }
+        IosFolderBookScope.installDriver(
+            object : IosFolderScopeDriver {
+                override fun acquire(folderName: String): String? = acquire(folderName)
+                override fun release(folderName: String) = release(folderName)
+            }
+        )
+    }
+
     internal fun addFolderManagedFile(folderName: String, sourcePath: String, fileName: String): String? {
         return folderFileAdditionHandler?.invoke(folderName, sourcePath, fileName)
     }
 
     fun setUnifiedDiagnosticsProvider(handler: (() -> String?)?) {
         unifiedDiagnosticsProvider = handler
+    }
+
+    fun setFolderDiagnosticsProvider(handler: (() -> String?)?) {
+        folderDiagnosticsProvider = handler
     }
 
     fun setAudiobookPlayHandler(handler: (filePath: String, positionMs: Double, speed: Double) -> Unit) {
@@ -1015,6 +1492,77 @@ class ReaderIosBridge internal constructor(
     ) {
         audiobookMetadataHandler = handler
     }
+
+    // --- EPUB media overlay bridge ---------------------------------------------------------------
+
+    fun setMediaOverlayPlayHandler(handler: (SharedIosMediaOverlayPlaybackSetup) -> Unit) {
+        mediaOverlayPlayHandler = handler
+    }
+
+    fun setMediaOverlayPauseHandler(handler: () -> Unit) {
+        mediaOverlayPauseHandler = handler
+    }
+
+    fun setMediaOverlayResumeHandler(handler: () -> Unit) {
+        mediaOverlayResumeHandler = handler
+    }
+
+    fun setMediaOverlayStopHandler(handler: () -> Unit) {
+        mediaOverlayStopHandler = handler
+    }
+
+    fun setMediaOverlaySpeedHandler(handler: (speed: Float) -> Unit) {
+        mediaOverlaySpeedHandler = handler
+    }
+
+    fun setMediaOverlayRestartClipHandler(handler: () -> Unit) {
+        mediaOverlayRestartClipHandler = handler
+    }
+
+    fun setMediaOverlaySeekToClipHandler(handler: (spineItemIndex: Int, clipIndex: Int) -> Unit) {
+        mediaOverlaySeekToClipHandler = handler
+    }
+
+    /**
+     * Installs the archive byte-range service the native resource loader asks for.
+     *
+     * Called by the narration engine when a reader attaches its archive, and deliberately *not* by
+     * Swift: the reader screen owns which book is open, so the source follows the book rather than
+     * the host process. Swift reaches it back through [mediaOverlayReadEntry] and
+     * [mediaOverlayEntryLength].
+     *
+     * Reinstalled on every attach rather than registered once, because the callbacks close over the
+     * engine's current archive — there is then no handler to unregister and nothing to leak, and a
+     * detached engine answers with a null range rather than with stale bytes.
+     *
+     * Callbacks rather than a handed-over archive because the bytes are Kotlin's: an
+     * `IosZipEpubArchive` holds the zip in memory, and giving Swift the whole of it would defeat the
+     * reason the recording is never extracted to disk. One range at a time is what AVFoundation
+     * asks for, in uncompressed coordinates because a clip's `clipBegin` is an offset into decoded
+     * audio.
+     */
+    internal fun setMediaOverlayAudioSource(
+        readEntryRange: (entryPath: String, offset: Long, length: Long) -> NSData?,
+        entryLength: (entryPath: String) -> Long,
+    ) {
+        mediaOverlayReadEntryRangeHandler = readEntryRange
+        mediaOverlayEntryLengthHandler = entryLength
+    }
+
+    /**
+     * Reads a byte range of one archive entry for the native resource loader.
+     *
+     * Null when no archive is attached, which the loader reports as a missing file — the honest
+     * answer for a reader screen that has gone away mid-playback. This is also what detaching is:
+     * the engine keeps its callbacks installed and simply has nothing behind them, so there is no
+     * window in which a loader could still be answered for a book the reader no longer shows.
+     */
+    fun mediaOverlayReadEntry(entryPath: String, offset: Double, length: Long): NSData? =
+        mediaOverlayReadEntryRangeHandler?.invoke(entryPath, offset.toLong(), length)
+
+    /** An entry's uncompressed length, which AVFoundation requires before it can seek. */
+    fun mediaOverlayEntryLength(entryPath: String): Double =
+        (mediaOverlayEntryLengthHandler?.invoke(entryPath) ?: 0L).toDouble()
 
     internal fun replaceFolderManagedFile(folderName: String, managedPath: String): IosFolderReplacement? {
         val fields = folderFileReplacementHandler?.invoke(folderName, managedPath)
@@ -1089,19 +1637,34 @@ class ReaderIosBridge internal constructor(
      * Shares the bounded, app-owned iOS diagnostic stream. Android can dump
      * logcat; iOS cannot safely read the system log, so this export contains
      * recent reader/native events collected in-process.
+     *
+     * Two sections exist specifically for linked-folder regressions: the app
+     * build/OS line ties the file to one TestFlight build, and "Linked
+     * folders" re-verifies every bookmark (resolve, scope, root) at export
+     * time so one user-triggered share separates a broken link from a broken
+     * read.
      */
     fun exportDiagnosticLogs(): Boolean {
         val entries = IosDiagnosticLogStore.snapshot()
         val unifiedEntries = IosDiagnosticLogStore.unifiedLogSnapshot(unifiedDiagnosticsProvider)
+        val folderEntries = folderDiagnosticsProvider?.invoke()?.trim().orEmpty()
         val content = buildString {
             appendLine("Episteme iOS diagnostics")
             appendLine("Generated at: ${currentTimestamp()}")
+            appendLine("Build: ${iosDiagnosticsBuildDescription()}")
             appendLine("Entries: ${entries.size}")
             appendLine()
             if (entries.isEmpty()) {
                 appendLine("No in-process diagnostic events have been collected yet.")
             } else {
                 entries.forEach(::appendLine)
+            }
+            appendLine()
+            appendLine("=== Linked folders ===")
+            if (folderEntries.isEmpty()) {
+                appendLine("No linked-folder diagnostics available.")
+            } else {
+                folderEntries.lineSequence().forEach(::appendLine)
             }
             appendLine()
             appendLine("=== Unified log (last 24h, process scope) ===")
@@ -1123,6 +1686,17 @@ class ReaderIosBridge internal constructor(
             NSURL.fileURLWithPath(path),
             iosFileTransferPresentation(IosFileTransferIntent.DIAGNOSTIC_EXPORT),
         )
+    }
+
+    private fun iosDiagnosticsBuildDescription(): String {
+        val version = (NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String)
+            ?.takeIf(String::isNotBlank)
+            ?: "unknown"
+        val build = (NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleVersion") as? String)
+            ?.takeIf(String::isNotBlank)
+            ?: "unknown"
+        val device = UIDevice.currentDevice
+        return "app=$version($build) system=${device.systemName} ${device.systemVersion} model=${device.model}"
     }
 
     fun setKeepScreenOn(enabled: Boolean) {
@@ -1469,6 +2043,11 @@ class ReaderIosBridge internal constructor(
                 inDomains = NSUserDomainMask,
             ).firstOrNull() as? NSURL
             )?.path
+        // `LocalFolders` only ever held the managed copy of a linked folder.
+        // Once books are read in place nothing is written there, so removing it
+        // is a no-op — but it is listed defensively rather than left to a
+        // future edit that could turn it into a recursive delete of a path the
+        // user owns.
         listOf("Imports", "Documents", "Covers", "Fonts", "LocalFolders", "PdfSidecars", "MetadataBackups")
             .mapNotNull { directoryName -> appSupportPath?.let { "$it/$directoryName" } }
             .forEach { path -> fileManager.removeItemAtPath(path, error = null) }
@@ -1487,6 +2066,10 @@ class ReaderIosBridge internal constructor(
         listOf(
             "reader_ios_library_snapshot_v1",
             "reader_ios_reader_preferences_v1",
+            // Reset the one-time default-tag seed with the library, matching the
+            // fresh-install state Android's `KEY_DEFAULT_TAGS_SEEDED` ends in when
+            // its data is cleared.
+            "reader_ios_default_tags_seeded_v1",
             IosSyncEnabledDefaultsKey,
         ).forEach(defaults::removeObjectForKey)
         val perBookPrefixes = listOf(
@@ -1573,9 +2156,16 @@ class ReaderIosBridge internal constructor(
         private set
     private var cloudFolderSyncRequestHandler: ((String, String?, Boolean) -> Unit)? = null
     private var cloudFolderBindHandler: ((String, String) -> Unit)? = null
+    private var cloudFolderMaterializationHandler: ((String, String, Long) -> Unit)? = null
     private var cloudFolderConflictResolveHandler: ((String, String, String) -> Unit)? = null
     private var cloudFolderDeleteHandler: ((String, Boolean) -> Unit)? = null
 
+    /**
+     * Arms [cloudFolderSyncEligible] with Android's account + Pro + sync
+     * gates. The app composes every part when it calls this, so Swift only
+     * ever reads one plain boolean and never touches Compose state from the
+     * executor queue.
+     */
     fun armFolderSyncExecution(eligible: Boolean) {
         folderSyncExecutionArmed = eligible
     }
@@ -1601,6 +2191,43 @@ class ReaderIosBridge internal constructor(
         cloudFolderBindHandler?.invoke(rootId, folderName)
     }
 
+    fun setCloudFolderMaterializationHandler(handler: (String, String, Long) -> Unit) {
+        cloudFolderMaterializationHandler = handler
+    }
+
+    /**
+     * Publish this device's materialized folders as `{folderName: rootPath}`.
+     *
+     * Android keeps a mirrored folder in app storage readable with no grant;
+     * iOS must do the same, but folder-book sidecars resolve their root through
+     * the scope registry, which only knows picker bookmarks. Registering these
+     * paths keeps cloud-folder books on the same sidecar path Android uses.
+     */
+    fun publishCloudFolderLocalRoots(json: String) {
+        val paths = parseCloudFolderLocalRoots(json)
+        IosFolderScopeRegistry.replacePlainPaths(paths)
+        paths.values.forEach(IosBackupExclusionPolicy::exclude)
+    }
+
+    private fun parseCloudFolderLocalRoots(json: String): Map<String, String> = runCatching {
+        Json.parseToJsonElement(json).jsonObject.mapNotNull { (name, value) ->
+            val path = value.jsonPrimitive.contentOrNull?.trim().orEmpty()
+            name.trim().takeIf { it.isNotEmpty() && path.isNotEmpty() }?.let { it to path }
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    /**
+     * Persist this device's materialization mode for a discovered root.
+     * Android's `recordIncomingCloudFolderChoice` writes the binding *before*
+     * it pulls; without it DOWNLOAD_ALL has no local target and CLOUD_ONLY
+     * keeps re-prompting on every discovery pass. [revision] is the revision
+     * the choice was made against: CLOUD_ONLY acknowledges it immediately
+     * because that mode transfers nothing (Android does the same).
+     */
+    fun requestCloudFolderMaterialization(rootId: String, modeRaw: String, revision: Long) {
+        cloudFolderMaterializationHandler?.invoke(rootId, modeRaw, revision)
+    }
+
     fun setCloudFolderConflictResolveHandler(handler: (String, String, String) -> Unit) {
         cloudFolderConflictResolveHandler = handler
     }
@@ -1613,7 +2240,7 @@ class ReaderIosBridge internal constructor(
         cloudFolderDeleteHandler = handler
     }
 
-    /** deleteEverywhere=true removes the Drive copy account-wide; false detaches this device only. */
+    /** deleteEverywhere=true removes the cloud copy account-wide; false detaches this device only. */
     fun requestCloudFolderDelete(rootId: String, deleteEverywhere: Boolean) {
         cloudFolderDeleteHandler?.invoke(rootId, deleteEverywhere)
     }
@@ -1644,9 +2271,12 @@ class ReaderIosBridge internal constructor(
         }.map { record ->
             cloudFolderConflictUiItem(record, folderNames[record.rootId] ?: record.rootId)
         }.sortedWith(
-            compareBy<CloudFolderConflictUiItem> { it.normalizedFolderName.lowercase() }
-                .thenBy { it.normalizedPath.lowercase() }
-                .thenBy { it.conflictId },
+            Comparator { a, b ->
+                val nameCmp = compareNatural(a.normalizedFolderName, b.normalizedFolderName)
+                if (nameCmp != 0) return@Comparator nameCmp
+                val pathCmp = compareNatural(a.normalizedPath, b.normalizedPath)
+                if (pathCmp != 0) pathCmp else a.conflictId.compareTo(b.conflictId)
+            },
         )
     }
 
@@ -1705,6 +2335,19 @@ class ReaderIosBridge internal constructor(
     fun updateAppCheckToken(token: String?) {
         appCheckToken = token?.takeIf { it.isNotBlank() }
         appCheckTokenFetchedAtMs = Clock.System.now().toEpochMilliseconds()
+    }
+
+    /**
+     * Live network reachability pushed from Swift (NWPathMonitor). Android
+     * parity (`areReaderAiFeaturesEnabled` offline leg): the AI adapter
+     * hides entries while offline. Defaults true until Swift starts the
+     * monitor.
+     */
+    internal var readerAiNetworkAvailable by mutableStateOf(true)
+        private set
+
+    fun updateReaderAiNetworkAvailable(available: Boolean) {
+        readerAiNetworkAvailable = available
     }
 
     /**
@@ -1785,7 +2428,7 @@ private data class IosAppSystemUiState(
     val backgroundArgb: Long
 )
 
-private enum class IosUtilityScreen {
+internal enum class IosUtilityScreen {
     ACCOUNT,
     PRO,
     SETTINGS,
@@ -1794,9 +2437,33 @@ private enum class IosUtilityScreen {
     LANGUAGE,
     FONTS,
     FEEDBACK,
-    SUPPORT,
     ABOUT,
     FOLDER_SYNC,
+}
+
+/**
+ * Direction of the route swap, mirroring `SharedSettingsDestination.navigationDepth()`: home is the
+ * shallowest route, Language is opened from Settings or home, and every other utility screen is a
+ * sibling. A deeper target slides forward; returning to a shallower one slides back.
+ */
+internal fun IosUtilityScreen?.iosUtilityNavigationDepth(): Int = when (this) {
+    null -> 0
+    IosUtilityScreen.LANGUAGE -> 2
+    else -> 1
+}
+
+/**
+ * Whether a route change is a push. Opening from home is always forward, closing to home is always
+ * back, and a sibling utility screen counts as forward so two peer pages never animate backwards.
+ * Kept separate from the transition so the direction can be unit tested without a composition.
+ */
+internal fun iosUtilitySwapForwards(
+    initial: IosUtilityScreen?,
+    target: IosUtilityScreen?,
+): Boolean = when {
+    initial == null -> true
+    target == null -> false
+    else -> target.iosUtilityNavigationDepth() >= initial.iosUtilityNavigationDepth()
 }
 
 data class IosImportedFile(
@@ -1932,6 +2599,9 @@ private const val IosImportedFilesDefaultsKey = "reader_ios_imported_files_v1"
 private const val IosImportsRelativePrefix = "Imports/"
 private const val IosDocumentsRelativePrefix = "Documents/"
 private const val IosCoversRelativePrefix = "Covers/"
+
+/** Bounds the per-snapshot `queue.snapshot` line so a large library cannot flood the buffer. */
+private const val MaxCoverQueueLogEntries = 20
 private const val IosPdfReaderStateDefaultsPrefix = "reader_ios_pdf_state_v2_"
 private const val IosPdfLegacyReaderStateDefaultsPrefix = "reader_ios_pdf_state_v1_"
 private const val IosPdfReaderSidecarTimestampDefaultsPrefix = "reader_ios_pdf_sidecar_timestamp_v1_"
@@ -1952,6 +2622,7 @@ private const val IosReaderAutoScrollMinDefaultsKey = "reader_ios_auto_scroll_mi
 private const val IosReaderAutoScrollMaxDefaultsKey = "reader_ios_auto_scroll_max_v1"
 private const val IosReaderAutoScrollSliderDefaultsKey = "reader_ios_auto_scroll_slider_v1"
 private const val IosReaderAutoScrollMusicianDefaultsKey = "reader_ios_auto_scroll_musician_v1"
+private const val IosReaderAutoScrollAdvanceChaptersDefaultsKey = "reader_ios_auto_scroll_advance_chapters_v1"
 private const val IosReaderTtsOverlaySizeDefaultsKey = "reader_ios_tts_overlay_size_v1"
 private const val IosPdfAutoScrollSpeedDefaultsKey = "reader_ios_pdf_auto_scroll_speed_v1"
 private const val IosPdfAutoScrollMinDefaultsKey = "reader_ios_pdf_auto_scroll_min_v1"
@@ -1960,6 +2631,11 @@ private const val IosPdfAutoScrollMusicianDefaultsKey = "reader_ios_pdf_auto_scr
 private const val IosPdfAutoScrollSliderDefaultsKey = "reader_ios_pdf_auto_scroll_slider_v1"
 private const val IosReaderOrientationDefaultsKey = "reader_ios_reader_orientation_v1"
 private const val IosKeepScreenOnDefaultsKey = "reader_ios_keep_screen_on_v1"
+private const val IosPerceptionLinesEnabledDefaultsKey = "reader_ios_perception_lines_enabled_v1"
+private const val IosPerceptionLinesColorDefaultsKey = "reader_ios_perception_lines_color_v1"
+private const val IosPerceptionLinesOpacityDefaultsKey = "reader_ios_perception_lines_opacity_v1"
+private const val IosPerceptionLinesWidthDefaultsKey = "reader_ios_perception_lines_width_v1"
+private const val IosPerceptionLinesInsetDefaultsKey = "reader_ios_perception_lines_inset_v1"
 private const val IosNativeVerticalRendererDefaultsKey = "reader_native_vertical_renderer"
 private const val IosStylusOnlyModeDefaultsKey = "reader_ios_stylus_only_mode_v1"
 private const val IosPendingExternalBookIdDefaultsKey = "reader_ios_pending_external_book_id_v1"
@@ -1969,6 +2645,8 @@ private const val IosAddingBooksToShelfDefaultsKey = "reader_ios_adding_books_to
 private const val IosAddBooksSourceDefaultsKey = "reader_ios_add_books_source_v1"
 private const val IosUnifiedLibrarySectionDefaultsKey = "reader_ios_unified_library_section_v1"
 private const val IosSyncEnabledDefaultsKey = "reader_ios_sync_enabled_v1"
+/** Library "search inside files" toggle. False preserves metadata-only search (Android parity). */
+private const val IosSearchInsideFilesDefaultsKey = "reader_ios_search_inside_files_v1"
 
 private fun loadPendingIosExternalFileRemoval(): IosPendingExternalFileRemoval? {
     val defaults = NSUserDefaults.standardUserDefaults
@@ -2051,6 +2729,22 @@ private fun persistIosUnifiedLibraryListView(useListView: Boolean) {
     NSUserDefaults.standardUserDefaults.setBool(useListView, forKey = IosUnifiedLibraryListViewDefaultsKey)
 }
 
+private const val IosUnifiedShelfListViewDefaultsKey = "reader_ios_unified_shelf_list_view_v1"
+
+/**
+ * Shelves default to rows, so an absent preference must read as `true`:
+ * `boolForKey` alone would report `false` for a key that was never written.
+ */
+private fun loadIosUnifiedShelfListView(): Boolean {
+    val defaults = NSUserDefaults.standardUserDefaults
+    return defaults.objectForKey(IosUnifiedShelfListViewDefaultsKey) == null ||
+        defaults.boolForKey(IosUnifiedShelfListViewDefaultsKey)
+}
+
+private fun persistIosUnifiedShelfListView(useListView: Boolean) {
+    NSUserDefaults.standardUserDefaults.setBool(useListView, forKey = IosUnifiedShelfListViewDefaultsKey)
+}
+
 private fun loadIosSyncEnabled(): Boolean {
     return NSUserDefaults.standardUserDefaults.boolForKey(IosSyncEnabledDefaultsKey)
 }
@@ -2059,16 +2753,91 @@ private fun persistIosSyncEnabled(enabled: Boolean) {
     NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = IosSyncEnabledDefaultsKey)
 }
 
+/**
+ * One-time migration off the managed copy.
+ *
+ * Books added before in-place reads carry an absolute path under
+ * `Application Support/LocalFolders/<folder>/`, so the same book has two
+ * possible identities: the old row keyed by that path, and the new row keyed by
+ * a provider ref. The engine matches on `sourceFolder` and stable id, so the
+ * old rows must be re-pointed rather than left to be re-added.
+ *
+ * The relative path is recovered from the managed path by locating the
+ * `LocalFolders` component and taking everything after the folder segment, which
+ * keeps this correct when the app container moves.
+ */
+internal fun SharedReaderScreenState.migratedIosFolderBooks(
+    folderName: String
+): SharedReaderScreenState {
+    val managedRootFragment = "/LocalFolders/${safeIosManagedFolderName(folderName)}/"
+    var migratedCount = 0
+    val migratedBooks = rawLibraryBooks.map { book ->
+        val path = book.path
+        if (book.sourceFolder != folderName || path == null || !SharedIosBookSourceRef.isManagedCopyPath(path)) {
+            return@map book
+        }
+        val relativePath = path.substringAfter(managedRootFragment, "")
+        if (relativePath.isBlank()) {
+            return@map book
+        }
+        migratedCount++
+        book.copy(
+            path = SharedIosBookSourceRef.encode(folderName, relativePath),
+            coverImagePath = book.coverImagePath,
+        )
+    }
+    if (migratedCount == 0) return this
+    IosDiagnosticLogStore.record(
+        LOCAL_FOLDER_SCAN_LOG_TAG,
+        "migrate folder=$folderName books=$migratedCount",
+    )
+    purgeIosManagedFolderCopy(folderName)
+    return copy(rawLibraryBooks = migratedBooks)
+}
+
+/**
+ * Deletes the managed copy of a linked folder once every book in it has been
+ * re-pointed at the provider.
+ *
+ * This is the point where the duplicate finally goes away, and the reason the
+ * whole migration exists: until now the user's books existed twice on the
+ * device. Only the folder named here is removed, and only after the rewrite
+ * above succeeded, so a failed migration never destroys the copy that is still
+ * being read from.
+ */
+private fun purgeIosManagedFolderCopy(folderName: String) {
+    val appSupport = (NSFileManager.defaultManager.URLsForDirectory(
+        directory = NSApplicationSupportDirectory,
+        inDomains = NSUserDomainMask,
+    ).firstOrNull() as? NSURL)?.path ?: return
+    val managedRoot = "$appSupport/LocalFolders/${safeIosManagedFolderName(folderName)}"
+    if (!NSFileManager.defaultManager.fileExistsAtPath(managedRoot)) return
+    val removed = NSFileManager.defaultManager.removeItemAtPath(managedRoot, error = null)
+    IosDiagnosticLogStore.record(
+        LOCAL_FOLDER_SCAN_LOG_TAG,
+        "migrate.purge folder=$folderName root=$managedRoot removed=$removed",
+    )
+}
+
+/** Mirrors Swift's `safeLocalFolderName`; keep the two in step. */
+internal fun safeIosManagedFolderName(name: String): String {
+    val cleaned = name.replace("/", "_").trim()
+    return cleaned.ifEmpty { "Imported Folder" }
+}
+
 internal fun SharedLibrarySnapshot.withResolvedIosBookPaths(): SharedLibrarySnapshot {
     val resolvedBooks = books
         .map { book ->
+            // A linked-folder ref resolves through its bookmark, so
+            // availability has to be decided by the ref-aware check rather
+            // than a bare `fileExistsAtPath` on the ref string (which is never
+            // a path and would report every linked-folder book as missing).
             val resolvedPath = book.path?.resolvedIosImportedFilePath()
             book.copy(
                 path = resolvedPath,
-                coverImagePath = book.coverImagePath?.resolvedIosCoverPath(),
+                coverImagePath = book.coverImagePath?.resolvedIosCoverPathOrNull(),
                 isAvailable = resolvedPath?.startsWith("opds-pse://") == true ||
-                    (!resolvedPath.isNullOrBlank() &&
-                        NSFileManager.defaultManager.fileExistsAtPath(resolvedPath)),
+                    resolvedPath.isIosReadableBookPath(),
             )
         }
         .distinctBy { book -> book.path?.takeIf(String::isNotBlank)?.let { "path:$it" } ?: "id:${book.id}" }
@@ -2156,12 +2925,13 @@ private const val IosLookupSearchServiceKey = "ios_reader_lookup_search_service"
 
 private fun loadIosReaderLookupServices():
     Triple<ReaderExternalLookupService, ReaderExternalLookupService, ReaderExternalLookupService> {
-    // Android parity (PdfPreferences): the dictionary engine defaults to the
-    // in-app Smart AI (use_online_dictionary = true); translate/search fall
-    // back to in-app Safari when nothing is persisted. Only fresh installs
-    // (nothing stored) see these; explicit user picks are never migrated.
+    // Android benchmark (use_online_dictionary defaults to true): with nothing
+    // persisted the Dict action opens the in-app AI definition, so the router
+    // (readerLookupUsesAiDictionary) is true until another engine is explicitly
+    // stored. Translate/search fall back to in-app Safari when nothing is
+    // persisted. Explicit user picks are never migrated.
     return Triple(
-        loadIosLookupService(IosLookupDictionaryServiceKey, ReaderExternalLookupService.AI),
+        loadIosLookupService(IosLookupDictionaryServiceKey, ReaderDefaultDictionaryLookupService),
         loadIosLookupService(IosLookupTranslateServiceKey, ReaderExternalLookupService.SAFARI),
         loadIosLookupService(IosLookupSearchServiceKey, ReaderExternalLookupService.SAFARI),
     )
@@ -2231,6 +3001,21 @@ private fun persistIosReaderAutoScrollMusicianMode(enabled: Boolean) {
     NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = IosReaderAutoScrollMusicianDefaultsKey)
 }
 
+private fun loadIosReaderAutoScrollAdvanceChapters(): Boolean {
+    val defaults = NSUserDefaults.standardUserDefaults
+    // boolForKey returns false for a missing key, so an explicit nil check is required to keep
+    // the Android default (advance chapters) for existing installs.
+    if (defaults.objectForKey(IosReaderAutoScrollAdvanceChaptersDefaultsKey) == null) return true
+    return defaults.boolForKey(IosReaderAutoScrollAdvanceChaptersDefaultsKey)
+}
+
+private fun persistIosReaderAutoScrollAdvanceChapters(enabled: Boolean) {
+    NSUserDefaults.standardUserDefaults.setBool(
+        enabled,
+        forKey = IosReaderAutoScrollAdvanceChaptersDefaultsKey,
+    )
+}
+
 private fun loadIosReaderTtsOverlaySize(): ReaderTtsOverlaySize =
     resolveReaderTtsOverlaySize(
         NSUserDefaults.standardUserDefaults.stringForKey(IosReaderTtsOverlaySizeDefaultsKey),
@@ -2296,6 +3081,44 @@ private fun loadIosKeepScreenOn(): Boolean {
 
 private fun persistIosKeepScreenOn(enabled: Boolean) {
     NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = IosKeepScreenOnDefaultsKey)
+}
+
+/**
+ * Android parity (`loadPerceptionLinesSettings`): the rails are a global overlay preference, stored
+ * next to the other reader toggles rather than in the saved [ReaderSettings], so toggling them can
+ * never change a persisted format or force a re-paginate.
+ */
+private fun loadIosPerceptionLines(): ReaderPerceptionLinesSettings {
+    val defaults = NSUserDefaults.standardUserDefaults
+    val color = if (defaults.objectForKey(IosPerceptionLinesColorDefaultsKey) == null) {
+        DefaultPerceptionLinesColorArgb
+    } else {
+        defaults.stringForKey(IosPerceptionLinesColorDefaultsKey)?.toLongOrNull()
+            ?: DefaultPerceptionLinesColorArgb
+    }
+    val opacity = defaults.stringForKey(IosPerceptionLinesOpacityDefaultsKey)?.toFloatOrNull()
+        ?: DefaultPerceptionLinesOpacity
+    val width = defaults.stringForKey(IosPerceptionLinesWidthDefaultsKey)?.toFloatOrNull()
+        ?: DefaultPerceptionLinesWidthDp
+    val inset = defaults.stringForKey(IosPerceptionLinesInsetDefaultsKey)?.toFloatOrNull()
+        ?: DefaultPerceptionLinesInsetFraction
+    return ReaderPerceptionLinesSettings(
+        enabled = defaults.boolForKey(IosPerceptionLinesEnabledDefaultsKey),
+        colorArgb = color,
+        opacity = opacity,
+        lineWidthDp = width,
+        insetFraction = inset,
+    ).sanitized()
+}
+
+private fun persistIosPerceptionLines(settings: ReaderPerceptionLinesSettings) {
+    val sanitized = settings.sanitized()
+    val defaults = NSUserDefaults.standardUserDefaults
+    defaults.setBool(sanitized.enabled, forKey = IosPerceptionLinesEnabledDefaultsKey)
+    defaults.setObject(sanitized.colorArgb.toString(), forKey = IosPerceptionLinesColorDefaultsKey)
+    defaults.setObject(sanitized.opacity.toString(), forKey = IosPerceptionLinesOpacityDefaultsKey)
+    defaults.setObject(sanitized.lineWidthDp.toString(), forKey = IosPerceptionLinesWidthDefaultsKey)
+    defaults.setObject(sanitized.insetFraction.toString(), forKey = IosPerceptionLinesInsetDefaultsKey)
 }
 
 private fun loadIosNativeVerticalRenderer(): Boolean {
@@ -2424,6 +3247,78 @@ private fun String.stableIosImportedFilePath(): String {
     }
 }
 
+/**
+ * Copies audio found by a linked-folder scan into app-owned storage.
+ *
+ * Linked folders are book roots: their audio must never become generic
+ * library rows. Staging the bytes under Imports keeps playback working when
+ * the provider scope is not held, and gives repeated scans a stable path to
+ * de-duplicate against.
+ */
+private fun stageIosFolderAudiobooks(
+    folderName: String,
+    files: List<SharedFolderScannedFile>,
+    folderRoot: String,
+    knownSources: Set<String>,
+): List<IosImportedFile> {
+    val importsRoot = iosImportsDirectoryPath() ?: return emptyList()
+    val fileManager = NSFileManager.defaultManager
+    val safeFolder = folderName
+        .replace(Regex("""[^A-Za-z0-9._ -]"""), "_")
+        .trim()
+        .take(80)
+        .ifBlank { "Folder" }
+    return files.mapNotNull { file ->
+        if (!SharedAudiobookFormats.supportsFileName(file.name)) return@mapNotNull null
+        val relative = file.relativePath
+            .split('/')
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+            .joinToString("/")
+        if (relative.isBlank()) return@mapNotNull null
+        val destination = "$importsRoot/FolderAudio/$safeFolder/$relative"
+        if (destination.stableIosImportedFilePath() in knownSources) return@mapNotNull null
+        val source = "$folderRoot/$relative"
+        if (!fileManager.fileExistsAtPath(source)) return@mapNotNull null
+        val parent = destination.substringBeforeLast('/', missingDelimiterValue = "")
+        if (parent.isNotBlank()) {
+            fileManager.createDirectoryAtPath(
+                path = parent,
+                withIntermediateDirectories = true,
+                attributes = null,
+                error = null,
+            )
+        }
+        if (fileManager.fileExistsAtPath(destination)) {
+            val currentSize = (fileManager.attributesOfItemAtPath(destination, error = null)
+                ?.get(NSFileSize) as? NSNumber)?.longLongValue
+            if (file.size <= 0L || currentSize == file.size) {
+                return@mapNotNull IosImportedFile(
+                    name = file.name,
+                    path = destination,
+                    sourceFolder = folderName,
+                    contentId = "folder-audio:${folderName.normalizedId()}:$relative",
+                    relativePath = relative,
+                    fileSize = file.size,
+                    lastModifiedTimestamp = file.lastModified,
+                )
+            }
+            fileManager.removeItemAtPath(destination, error = null)
+        }
+        if (!fileManager.copyItemAtPath(source, toPath = destination, error = null)) {
+            return@mapNotNull null
+        }
+        IosImportedFile(
+            name = file.name,
+            path = destination,
+            sourceFolder = folderName,
+            contentId = "folder-audio:${folderName.normalizedId()}:$relative",
+            relativePath = relative,
+            fileSize = file.size,
+            lastModifiedTimestamp = file.lastModified,
+        )
+    }
+}
+
 private fun String.canonicalIosFilePath(): String =
     when {
         startsWith("/private/var/") -> removePrefix("/private")
@@ -2446,8 +3341,33 @@ private fun String.resolvedIosCoverPath(): String {
         ?: this
 }
 
-private fun String.stableIosCoverPath(): String {
-    val canonicalPath = canonicalIosFilePath()
+/**
+ * The cover path only if it actually points at a file on this device.
+ *
+ * Covers sync as a portable path *reference*, not as bytes, so a device that
+ * receives a book has a cover path naming a file it does not have. Returning
+ * that unusable reference made the cover look present: the extraction queue
+ * gates on `coverImagePath.isNullOrBlank()`, so a non-blank-but-dead path
+ * permanently skipped cover generation and the grid stayed empty until the book
+ * was re-imported. Reporting "no cover" instead lets extraction run and
+ * generate a local one.
+ */
+private fun String.resolvedIosCoverPathOrNull(): String? {
+    val resolved = resolvedIosCoverPath()
+    val exists = NSFileManager.defaultManager.fileExistsAtPath(resolved)
+    // A cover dropped here is invisible downstream: the book simply renders with
+    // no image and no error. Log the raw reference too, because a synced relative
+    // "Covers/x.png" that resolves to the wrong container is the likely culprit.
+    if (!exists) {
+        IosDiagnosticLogStore.record(
+            LIBRARY_COVER_LOG_TAG,
+                "resolve.drop raw=$this resolved=$resolved exists=false",
+        )
+    }
+    return resolved.takeIf { exists }
+}
+
+private fun String.stableIosCoverPath(): String {    val canonicalPath = canonicalIosFilePath()
     val coversPath = iosCoversDirectoryPath()?.canonicalIosFilePath() ?: return canonicalPath
     return if (canonicalPath.startsWith("$coversPath/")) {
         IosCoversRelativePrefix + canonicalPath.removePrefix("$coversPath/")
@@ -2702,13 +3622,25 @@ private fun loadPersistedIosEpubBookState(book: BookItem): BookItem {
     try {
         val encoded = NSUserDefaults.standardUserDefaults.stringForKey(book.iosEpubReaderStateKey())
         encodedChars = encoded?.length ?: 0
-        if (encoded == null) return book
-        val decoded = SharedLibrarySnapshotJson.decodeOrEmpty(encoded).books.firstOrNull() ?: return book
+        if (encoded == null) {
+            logEpubPositionSave("event=restore_empty bookId=${book.id}")
+            return book
+        }
+        val decoded = SharedLibrarySnapshotJson.decodeOrEmpty(encoded).books.firstOrNull()
+        if (decoded == null) {
+            logEpubPositionSave("event=restore_decode_empty bookId=${book.id} encodedChars=$encodedChars")
+            return book
+        }
         val normalized = decoded.migrateAndroidEpubFormatSettings()
         val restored = book.withNewerReaderSession(normalized)
         if (normalized != decoded) {
             persistIosEpubBookState(normalized)
         }
+        logEpubPositionSave(
+            "event=restore bookId=${book.id} keptCurrent=${restored === book} " +
+                "hasPosition=${restored.readerPosition != null} " +
+                "restored=${restored.readerPosition.epubPositionSummary()} lastPage=${restored.lastPageIndex}"
+        )
         return restored
     } finally {
         sharedEpubOpenTrace { "library persistedStateRestore bookId=${book.id} encodedChars=$encodedChars ms=${sharedEpubOpenTraceMs(sharedEpubOpenTraceElapsedMs(restoreMark))}" }
@@ -2718,6 +3650,47 @@ private fun loadPersistedIosEpubBookState(book: BookItem): BookItem {
 private fun persistIosEpubBookState(book: BookItem) {
     val encoded = SharedLibrarySnapshotJson.encode(SharedLibrarySnapshot(books = listOf(book)))
     NSUserDefaults.standardUserDefaults.setObject(encoded, forKey = book.iosEpubReaderStateKey())
+    persistIosFolderSidecar(book)
+}
+
+/**
+ * Writes a folder book's sidecar so its reading state travels with the file.
+ *
+ * Android parity: `RecentFilesRepository.syncLocalMetadataToFolder` on reader
+ * close, and on a custom rename. The same "not dirty means no sidecar" gate
+ * applies, so a book that was merely opened and closed leaves no litter.
+ *
+ * Failures are logged and swallowed. The in-memory and snapshot state is
+ * already correct, and a sidecar that cannot be written must not interrupt
+ * reading — the next close will retry.
+ */
+private fun persistIosFolderSidecar(book: BookItem) {
+    val folderName = book.sourceFolder?.takeIf { it.isNotBlank() } ?: return
+    if (!SharedIosBookSourceRef.isProviderRef(book.path)) return
+    val metadata = book.toSharedFolderBookMetadata() ?: return
+    // Hold scope across the write; resolving first then writing after stop is
+    // the device-only failure. Android writes through its held SAF grant.
+    val written = withIosFolderScope(folderName) { folderRoot ->
+        IosFolderSidecarStore.writeMetadata(folderRoot, metadata)
+    }
+    if (written == null) {
+        IosDiagnosticLogStore.record(
+            LOCAL_FOLDER_SCAN_LOG_TAG,
+            "sidecar.skip folder=$folderName id=${book.id} reason=unresolved",
+        )
+        return
+    }
+    if (written) {
+        IosDiagnosticLogStore.record(
+            LOCAL_FOLDER_SCAN_LOG_TAG,
+            "sidecar.written folder=$folderName id=${book.id}",
+        )
+    } else {
+        IosDiagnosticLogStore.record(
+            LOCAL_FOLDER_SCAN_LOG_TAG,
+            "sidecar.write_failed folder=$folderName id=${book.id}",
+        )
+    }
 }
 
 private fun BookItem.iosEpubReaderStateKey(): String {
@@ -2820,7 +3793,7 @@ private fun ReaderIosApp(
     onImportCover: () -> Unit,
     onRemoveFolder: (String) -> Unit,
 ) {
-    val persistedLibrary = remember { loadIosLibrarySnapshot() }
+    val persistedLibrary = remember { loadIosLibrarySnapshotWithDefaultTags() }
     val loadedState = remember {
         persistedLibrary.toSharedMobileReaderState()
             .withoutLegacyIosImportsFolder()
@@ -2862,7 +3835,13 @@ private fun ReaderIosApp(
     }
     val restoredPdfSplitWorkspace = restoredPdfSplitRecovery.workspace
     val restoredReaderBook = remember {
-        loadIosReaderSessionBook(navigatedState.rawLibraryBooks)
+        // The persisted session survives this check, so re-selecting "reopen the last book" later
+        // still resumes what was being read.
+        if (mobileStartupBehaviorAllowsReaderRestore(loadIosStartupBehavior())) {
+            loadIosReaderSessionBook(navigatedState.rawLibraryBooks)
+        } else {
+            null
+        }
     }
     val initialReaderBook = remember(restoredPdfSplitWorkspace, restoredReaderBook) {
         restoredPdfSplitWorkspace.exitTargetDocument
@@ -2879,6 +3858,31 @@ private fun ReaderIosApp(
         serverBackedReaderAiFeatures = bridge.accountState.uid != null,
         serverBackedCloudTts = bridge.accountState.uid != null,
     ).sanitized()
+    // Android parity (AiVoicesTab catalog): the reader TTS sheet lists the
+    // same Fish catalog as AI settings, so the fetch lives at top scope and
+    // both surfaces share one cached list, favorites, and language filter.
+    var iosReaderFishVoices by remember { mutableStateOf(emptyList<com.aryan.reader.shared.ReaderFishVoice>()) }
+    var iosReaderFishVoicesLoading by remember { mutableStateOf(false) }
+    var iosFavoriteCloudVoices by remember { mutableStateOf(iosLoadTtsFavoriteVoices()) }
+    var iosCloudVoiceLanguage by remember { mutableStateOf(iosLoadFishLanguageFilter()) }
+    LaunchedEffect(
+        effectiveReaderAiSettings.fishKey,
+        bridge.accountState.uid,
+        bridge.accountState.authToken,
+    ) {
+        iosReaderFishVoicesLoading = true
+        iosReaderFishVoices = iosFetchFishVoices(
+            fishKey = effectiveReaderAiSettings.fishKey,
+            workerBaseUrl = IOS_TTS_WORKER_URL,
+            authToken = bridge.accountState.authToken,
+        )
+        iosReaderFishVoicesLoading = false
+    }
+    // Android parity (AiVoicesTab source rule): Gemini BYOK backends keep the
+    // static prebuilt list; every other backend shows the Fish catalog.
+    val iosExpectFishVoices: Boolean = with(effectiveReaderAiSettings) {
+        isFishByokTtsAvailable || (!isGeminiRestByokTtsAvailable && !isByokCloudTtsAvailable)
+    }
     val readerAiAdapter = remember(
         bridge,
         effectiveReaderAiSettings,
@@ -2886,6 +3890,7 @@ private fun ReaderIosApp(
         bridge.accountState.authToken,
         state.isProUser,
         state.credits,
+        bridge.readerAiNetworkAvailable,
     ) {
         // Attestation rides the bridge-cached token Swift pushes on each
         // auth (re)publish (top-level provider in IosReaderAiAdapters.kt).
@@ -2902,20 +3907,37 @@ private fun ReaderIosApp(
                 )
             },
             authTokenProvider = { bridge.accountState.authToken },
-            onUsageReported = { usage ->
-                usage.freeRemaining?.let { remaining ->
-                    state = state.copy(credits = remaining.coerceAtLeast(0))
-                }
-            },
+            networkAccess = { bridge.readerAiNetworkAvailable },
+            // Android parity (EpubReaderAi usage): per-result cost /
+            // free-remaining feeds the result badge only. The global balance
+            // is owned by entitlements (StoreKit push + foreground refresh),
+            // never overwritten by a single result's free-remaining count.
+            onUsageReported = { },
         )
+    }
+    // Android parity: the TTS model picker is the Gemini ListModels response,
+    // not a hardcoded list. Fish base models are not exposed by its API, so
+    // those come from "Add TTS model" (id + name).
+    var iosGeminiTtsOptions by remember { mutableStateOf(emptyList<com.aryan.reader.shared.ReaderAiModelOption>()) }
+    LaunchedEffect(effectiveReaderAiSettings.geminiKey) {
+        iosGeminiTtsOptions = readerAiAdapter.fetchGeminiTtsModels(effectiveReaderAiSettings.geminiKey)
     }
     val readerCloudTts = remember { IosSharedMobileCloudTts() }
     DisposableEffect(readerCloudTts) {
         onDispose { readerCloudTts.release() }
     }
     fun updateCloudTtsMode(enabled: Boolean) {
+        // Toggling cloud on must not clobber the backend choice: keep the
+        // current model when it already names a cloud backend (e.g. Fish),
+        // otherwise use the first model Gemini's ListModels exposed. The model
+        // list is never hardcoded; when the API has not answered yet the mode
+        // stays off until the user picks one.
+        val currentModel = effectiveReaderAiSettings.ttsModel
         val updated = readerAiSettings.copy(
-            ttsModel = if (enabled) com.aryan.reader.shared.GEMINI_CLOUD_TTS_MODEL_ID else "",
+            ttsModel = if (enabled) {
+                if (effectiveReaderAiSettings.isCloudTtsModelEnabled(currentModel)) currentModel
+                else iosGeminiTtsOptions.firstOrNull()?.id.orEmpty()
+            } else "",
         ).sanitized()
         readerAiSettings = updated
         readerAiSettingsStore.save(updated)
@@ -2940,7 +3962,10 @@ private fun ReaderIosApp(
             isProUser = state.isProUser,
             credits = state.credits,
             authToken = bridge.accountState.authToken,
-            workerUrl = IOS_READER_AI_WORKER_URL,
+            // TTS proxy, not the AI worker: the AI host serves /define,
+            // /summarize and /recap and 404s /v2/tts*, which is exactly the
+            // failure this line used to produce (2026-10-11 device pass).
+            workerUrl = IOS_TTS_WORKER_URL,
             walletMicros = state.walletMicros,
             walletMigrated = state.walletMigrated,
         )
@@ -3023,17 +4048,119 @@ private fun ReaderIosApp(
             bridge.setAudiobookPositionPersistenceHandler(null)
         }
     }
-    val ttsListenController = remember { IosBookTtsListeningController() }
-    DisposableEffect(ttsListenController) { onDispose(ttsListenController::release) }
-    // Android parity (sharedListeningHandoff): cloud read-aloud wins the audio
-    // output — stop competing playback when it starts producing audio.
-    LaunchedEffect(readerCloudTts.state.isPlaying) {
-        if (readerCloudTts.state.isPlaying) {
-            audiobookPlayer.stop()
-            ttsListenController.stop()
+    // One shared engine for both the in-book reader and audiobook Listen, exactly as
+    // Android's BookTtsSessionCoordinator shares the reader's TtsPlaybackManager.
+    val readerTtsEngine = rememberSharedMobileEpubLocalTts()
+    // EPUB media overlay narration. App-level, not reader-level, for the same reason the audiobook
+    // player is: the arbiter below has to be able to stop narration from a surface that is not the
+    // reader, and an engine the reader owned could not be stopped from elsewhere. Listen narration
+    // drives this same engine through its own session; last starter owns continuation.
+    val mediaOverlayEngine = remember { IosSharedMediaOverlayPlayback(bridge) }
+    DisposableEffect(mediaOverlayEngine) {
+        // Native reports are delivered through the bridge, and the bridge has to reach *this* engine
+        // — the one the arbiter stops. A lookup instead of a registration would be a second engine.
+        bridge.mediaOverlayEngine = mediaOverlayEngine
+        onDispose {
+            bridge.mediaOverlayEngine = null
+            mediaOverlayEngine.release()
         }
     }
+    val ttsListenController = remember {
+        IosBookTtsListeningController(
+            localEngine = readerTtsEngine,
+            cloudTts = if (IosFeatureGating.SHOW_CLOUD_TTS) readerCloudTts else null,
+            initialCloudVoiceIdentifier = effectiveReaderAiSettings.ttsSpeakerId,
+            // Tri-state: absent key follows the reader, any stored pick is pinned.
+            // Android benchmark: `loadListenTtsMode`.
+            initialCloudModeEnabled = ReaderTtsEngineOverride.resolveEngineMode(
+                isOverrideStored = NSUserDefaults.standardUserDefaults
+                    .objectForKey(IOS_LISTEN_TTS_ENGINE_MODE_KEY) != null,
+                storedOverride = NSUserDefaults.standardUserDefaults
+                    .stringForKey(IOS_LISTEN_TTS_ENGINE_MODE_KEY),
+                readerCloudModeEnabled = effectiveReaderAiSettings.isCloudTtsModelEnabled(),
+                cloudAvailable = IosFeatureGating.SHOW_CLOUD_TTS,
+            ) == ReaderTtsEngineOverride.CLOUD,
+            onCloudModeChanged = { cloudEnabled ->
+                NSUserDefaults.standardUserDefaults.setObject(
+                    ReaderTtsEngineOverride.encodeEngineMode(cloudEnabled),
+                    forKey = IOS_LISTEN_TTS_ENGINE_MODE_KEY,
+                )
+            },
+            overlayEngine = mediaOverlayEngine,
+        )
+    }
+    // The shared cloud sheet owns the cloud voice; the controller applies it to each new session
+    // rather than overriding it, matching Android's split between a native Listen voice and the
+    // shared cloud speaker. Syncs the reader's speaker only while Listen follows it — once Listen
+    // picks its own cloud voice the override wins and reader edits stop reaching it.
+    LaunchedEffect(effectiveReaderAiSettings.ttsSpeakerId) {
+        ttsListenController.inheritCloudVoiceIdentifier(effectiveReaderAiSettings.ttsSpeakerId)
+    }
+
+    // Listen's first session for a book starts at the reader's stored rate/pitch (Android seeds
+    // its per-book row from `loadTtsSpeechRate`/`loadTtsPitch`); Listen's own slider changes then
+    // only touch that session's saved progress.
+    LaunchedEffect(ttsListenController, readerTtsEngine.speechRate, readerTtsEngine.speechPitch) {
+        ttsListenController.setReaderSpeedPitch(readerTtsEngine.speechRate, readerTtsEngine.speechPitch)
+    }
+
+    DisposableEffect(ttsListenController) { onDispose(ttsListenController::release) }
+
+    // Single arbiter for every "one surface claimed the audio output" decision. Callers below
+    // state intent and never name an engine to stop; the decision itself is
+    // `sharedListeningYield`, which cannot express stopping a surface's own new session.
+    val listeningArbiter = remember(
+        ttsListenController,
+        audiobookPlayer,
+        readerTtsEngine,
+        readerCloudTts,
+        mediaOverlayEngine
+    ) {
+        SharedListeningArbiter(
+            listenEngine = { ttsListenController.sessionEngine },
+            stopAudiobook = { audiobookPlayer.stop() },
+            stopListen = { ttsListenController.stop() },
+            releaseListen = { ttsListenController.releaseForHandoff() },
+            stopReaderLocal = { readerTtsEngine.stop() },
+            stopReaderCloud = { readerCloudTts.stop() },
+            stopMediaOverlay = { mediaOverlayEngine.stop() },
+            stopListenOverlay = { ttsListenController.stopOverlayForHandoff() },
+        )
+    }
+    // Android parity (sharedListeningHandoff): cloud read-aloud wins the audio output — stop
+    // competing playback when it starts producing audio. The arbiter skips Listen when Listen's
+    // own cloud session is what started playing, which is the case that used to cancel itself.
+    LaunchedEffect(readerCloudTts.state.isPlaying, readerCloudTts.playbackSource) {
+        if (readerCloudTts.state.isPlaying) {
+            // The owner comes from the engine's surface tag, not from "the cloud engine is
+            // playing": Listen drives this same engine, so a Listen cloud session would otherwise
+            // look like a handoff and release itself.
+            listeningArbiter.onTtsSessionActivated(
+                owner = sharedListeningSurfaceForTag(readerCloudTts.playbackSource),
+                engine = SharedTtsEngine.CLOUD,
+            )
+        }
+    }
+    // Same rule for the device voice. Only the cloud engine was wired here, so starting local
+    // read-aloud while an audiobook (or Listen) was playing left both streams talking at once.
+    // The owner still comes from the surface tag: Listen's local session runs on this same engine
+    // object, and without the tag it would release itself the moment it started speaking.
+    LaunchedEffect(readerTtsEngine.state, readerTtsEngine.playbackSource) {
+        if (readerTtsEngine.state != SharedMobileEpubLocalTtsState.SPEAKING) return@LaunchedEffect
+        listeningArbiter.onTtsSessionActivated(
+            owner = sharedListeningSurfaceForTag(readerTtsEngine.playbackSource),
+            engine = SharedTtsEngine.LOCAL,
+        )
+    }
     val audiobookPlaybackSnapshot = bridge.audiobookPlaybackSnapshot
+    // What the reader must keep audible and must not talk over. Publisher narration is left out
+    // on purpose: in this route the reader is the narration's own host, and its chrome already
+    // shows that session, so counting it here would put two bars on the same screen.
+    val nowListening = sharedNowListeningBarState(
+        audiobook = audiobookPlaybackSnapshot,
+        listenTts = ttsListenController.nowListeningSnapshot(),
+        narration = null,
+    )
     var lastAudiobookPersistAt by remember { mutableStateOf(0L) }
     LaunchedEffect(audiobookPlaybackSnapshot) {
         val snapshot = audiobookPlaybackSnapshot
@@ -3165,13 +4292,8 @@ private fun ReaderIosApp(
             )
         }
     }
-    var selectedPage by remember {
-        mutableStateOf(
-            SharedMobileMainDestination.entries.getOrElse(state.mainScreenStartPage) {
-                SharedMobileMainDestination.HOME
-            }
-        )
-    }
+    // Library Beta is the only main destination; the bottom navigation bar was removed.
+    var selectedPage by remember { mutableStateOf(SharedMobileMainDestination.current) }
     var selectedLibraryTab by remember {
         mutableStateOf(
             SharedMobileLibraryTab.entries.getOrElse(state.libraryScreenStartPage) {
@@ -3180,8 +4302,15 @@ private fun ReaderIosApp(
         )
     }
     var utilityScreen by remember { mutableStateOf<IosUtilityScreen?>(null) }
+    // Read once for every route swap and for the settings hub, so the same policy drives both the
+    // screen transition and the in-hub page animation.
+    val appReduceMotion = rememberReaderMotionPolicy().reduceMotion
     var settingsDestination by remember { mutableStateOf(SharedSettingsDestination.ROOT) }
     var pendingCloudSyncSetup by remember { mutableStateOf(false) }
+    // Folder sync keeps its own surface even though it shares the CloudKit
+    // backend: the library-sync setup effect must not open a folder screen
+    // that cannot transfer yet, and folder setup must not toggle library sync.
+    var pendingFolderSyncSetup by remember { mutableStateOf(false) }
     var languageReturnScreen by remember { mutableStateOf<IosUtilityScreen?>(null) }
     var settingsQuery by remember { mutableStateOf("") }
     // Cloud-folder sync (P0 #4). Executor state (roots/bindings/progress/
@@ -3196,6 +4325,15 @@ private fun ReaderIosApp(
     }
     var cloudFolderIncomingPrompt by remember { mutableStateOf<CloudFolderIncomingFolderPrompt?>(null) }
     var pendingFolderBindPrompt by remember { mutableStateOf<CloudFolderIncomingFolderPrompt?>(null) }
+    // Folder sync rides the same CloudKit backend as library sync, so its
+    // only setup gate is the Pro entitlement: there is no second identity to
+    // link and no Drive grant to collect.
+    fun folderSyncSetupIntent(): CloudSyncSetupIntent = resolveCloudSyncSetupIntent(
+        isProUser = state.isProUser,
+        providers = bridge.accountState.providers,
+        hasGoogleDrivePermission = false,
+        requiresGoogle = false,
+    )
 
     fun navigateIosSettingsUp() {
         if (settingsQuery.isNotBlank()) {
@@ -3213,25 +4351,38 @@ private fun ReaderIosApp(
     // Debug-only FPS meter (Android DebugFpsOverlay parity): persisted toggle,
     // shown on every route beneath the status bar when this is a debug build.
     var fpsOverlayEnabled by remember { mutableStateOf(IosDebugFpsStore.isEnabled()) }
-    var showRecentLimitDialog by remember { mutableStateOf(false) }
     var annotationExportBook by remember { mutableStateOf<BookItem?>(null) }
+    /** Books the shared tag sheet currently edits; empty hides it. */
+    var tagEditorBookIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var customSleepTimerMinutes by remember { mutableStateOf(loadIosCustomSleepTimerMinutes()) }
     var showExternalFileBehaviorDialog by remember { mutableStateOf(false) }
+    var startupBehavior by remember { mutableStateOf(loadIosStartupBehavior()) }
+    var showStartupBehaviorDialog by remember { mutableStateOf(false) }
     var showStrictFilterConfirmation by remember { mutableStateOf(false) }
     var showClearReflowCacheConfirmation by remember { mutableStateOf(false) }
+    var showClearBookCacheConfirmation by remember { mutableStateOf(false) }
     var showClearCloudLocalDataConfirmation by remember { mutableStateOf(false) }
     var showSignOutConfirmation by remember { mutableStateOf(false) }
     var showDeleteAccountConfirmation by remember { mutableStateOf(false) }
     var showDeleteAccountFinalConfirmation by remember { mutableStateOf(false) }
     var showTtsSettings by remember { mutableStateOf(false) }
-    var showIosTtsBookPicker by remember { mutableStateOf(false) }
+    // Android benchmark (AudiobooksUi): the audiobook player sheet exposes "TTS Voice Settings",
+    // which opens the same voice settings as the reader but with Listen's own voice choice.
+    var showListenTtsVoiceSettings by remember { mutableStateOf(false) }
     val settingsTts = rememberSharedMobileEpubLocalTts()
+    val listenTtsAdapter = remember(ttsListenController) { IosListenLocalTtsAdapter(ttsListenController) }
     var showDictionarySettingsSheet by remember { mutableStateOf(false) }
     // Android parity (PdfViewerScreen.showDictionaryUpsellDialog /
     // EpubReaderScreen.showDictionaryUpsellDialog): multi-word smart
     // dictionary is Pro-only, so the upsell popup appears instead of the
     // AI result sheet when a phrase is defined without Pro.
     var showDictionaryUpsellDialog by remember { mutableStateOf(false) }
+    // Android parity (showInsufficientCreditsDialog + aiSpendNotice): spend
+    // routing for AI errors — empty wallet opens the out-of-balance dialog,
+    // the daily fraud cap opens the cap dialog with balance + countdown.
+    var showOutOfBalanceDialog by remember { mutableStateOf(false) }
+    var showSpendCapDialog by remember { mutableStateOf(false) }
+    var spendCapRetrySeconds by remember { mutableStateOf(0) }
     val initialLookupServices = remember {
         loadIosReaderLookupServices().also { (dictionary, translate, search) ->
             IosReaderLookupServices.dictionary = dictionary
@@ -3250,7 +4401,6 @@ private fun ReaderIosApp(
     // App-level read-aloud engine + mini-bar state (Android `MainViewModel.ttsController`
     // + `ReaderTtsMiniBar` parity). Hoisted above the reader branch so speech
     // continues when the user leaves the reader; the global bar reopens the book.
-    val readerTtsEngine = rememberSharedMobileEpubLocalTts()
     var readerTtsMiniBarState by remember { mutableStateOf<SharedReaderTtsMiniBarState?>(null) }
     var pdfSplitPickerTarget by remember { mutableStateOf<IosPdfSplitPickerTarget?>(null) }
     LaunchedEffect(state.rawLibraryBooks, pendingPdfSplitWorkspaceRestore) {
@@ -3293,6 +4443,7 @@ private fun ReaderIosApp(
     var readerAutoScrollProfile by remember { mutableStateOf(loadIosReaderAutoScrollProfile()) }
     var readerAutoScrollUseSlider by remember { mutableStateOf(loadIosReaderAutoScrollUseSlider()) }
     var readerAutoScrollMusicianMode by remember { mutableStateOf(loadIosReaderAutoScrollMusicianMode()) }
+    var readerAutoScrollAdvanceChapters by remember { mutableStateOf(loadIosReaderAutoScrollAdvanceChapters()) }
     var pdfAutoScrollProfile by remember { mutableStateOf(loadIosPdfAutoScrollProfile()) }
     var pdfAutoScrollMusicianMode by remember {
         mutableStateOf(NSUserDefaults.standardUserDefaults.boolForKey(IosPdfAutoScrollMusicianDefaultsKey))
@@ -3316,6 +4467,84 @@ private fun ReaderIosApp(
     var opdsState by remember { mutableStateOf(opdsController.state) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    // Library inside-files search (Android `GlobalSearchSession` parity).
+    // The toggle lives in shared state; content results stay host-local and
+    // ride the screen params (shared state has no results slot). Indexing is
+    // in-process on Default (no WorkManager on iOS): bulk reconcile on
+    // enable, single books on import, GC of departed ids below.
+    val iosGlobalSearchSession = remember { IosGlobalSearchSession() }
+    var iosContentSearchResults by remember { mutableStateOf<List<SharedGlobalSearchBookResult>>(emptyList()) }
+    var iosLibrarySearchQuery by remember { mutableStateOf("") }
+    var iosPendingLibrarySearchDeepLink by remember { mutableStateOf<SharedLibrarySearchDeepLink?>(null) }
+    // Guards the debounced query effect: a slow index scan must not publish
+    // over a newer keystroke's results (Android generation guard parity).
+    // Plain array cell, not state: bumping it must not recompose.
+    val iosGlobalSearchGeneration = remember { intArrayOf(0) }
+    fun iosGlobalSearchEntries(): List<IosGlobalSearchSession.Entry> =
+        state.rawLibraryBooks
+            .filter { SharedGlobalSearchPolicy.isContentSearchable(it.type) }
+            .map { IosGlobalSearchSession.Entry(it.id, IosGlobalSearchSession.contentHashFor(it)) }
+    fun iosReconcileGlobalSearchIndex() {
+        scope.launch(Dispatchers.Default) {
+            val booksById = state.rawLibraryBooks.associateBy { it.id }
+            // Sequential, one book at a time: bounds memory/CPU on large
+            // libraries (Android throttles via worker parallelism instead).
+            iosGlobalSearchSession.syncLibrary(iosGlobalSearchEntries()).forEach { entry ->
+                val book = booksById[entry.bookId] ?: return@forEach
+                iosGlobalSearchSession.indexBook(book, entry.contentHash)
+            }
+        }
+    }
+    fun setIosSearchInsideFiles(enabled: Boolean) {
+        if (state.searchInsideFiles == enabled) return
+        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = IosSearchInsideFilesDefaultsKey)
+        state = state.withMobileLibrarySearchInsideFiles(enabled)
+        iosGlobalSearchGeneration[0]++
+        iosContentSearchResults = emptyList()
+        if (enabled) iosReconcileGlobalSearchIndex()
+    }
+    // Toggle survives restart via its own pref (the library snapshot does
+    // not persist transient search UI state).
+    LaunchedEffect(Unit) {
+        if (NSUserDefaults.standardUserDefaults.boolForKey(IosSearchInsideFilesDefaultsKey) &&
+            !state.searchInsideFiles
+        ) {
+            state = state.withMobileLibrarySearchInsideFiles(true)
+        }
+    }
+    // Bulk-index on enable (and on the restore above); imports hook in
+    // addBooksToLibrary with single-book indexing.
+    LaunchedEffect(state.searchInsideFiles) {
+        if (state.searchInsideFiles) iosReconcileGlobalSearchIndex()
+    }
+    // Debounced content query, mirroring Android's 300ms debouncedQuery.
+    LaunchedEffect(iosLibrarySearchQuery, state.searchInsideFiles) {
+        val query = iosLibrarySearchQuery.trim()
+        if (!state.searchInsideFiles || query.isBlank()) {
+            iosContentSearchResults = emptyList()
+            return@LaunchedEffect
+        }
+        delay(300)
+        val generation = ++iosGlobalSearchGeneration[0]
+        val results = iosGlobalSearchSession.query(iosGlobalSearchEntries(), query)
+        if (generation == iosGlobalSearchGeneration[0]) {
+            iosContentSearchResults = results
+        }
+    }
+    // GC: drop persisted payloads for books that left the library (Android
+    // GlobalSearchIndexer.cancel parity; the delete sheet has many call
+    // sites, so membership diffing covers them all).
+    val iosLibraryBookIds = remember(state.rawLibraryBooks) {
+        state.rawLibraryBooks.mapTo(HashSet()) { it.id }
+    }
+    LaunchedEffect(iosLibraryBookIds) {
+        val stored = withContext(Dispatchers.Default) {
+            iosGlobalSearchSession.storedBookIds()
+        }
+        (stored - iosLibraryBookIds).forEach { departedId ->
+            iosGlobalSearchSession.remove(departedId)
+        }
+    }
     val pdfSidecarWriteJobs = remember { mutableMapOf<String, Job>() }
     val latestPdfStates = remember { mutableStateMapOf<String, SharedPdfReaderState>() }
     val latestPdfBooks = remember { mutableStateMapOf<String, BookItem>() }
@@ -3333,9 +4562,13 @@ private fun ReaderIosApp(
         }
     }
 
+    /**
+     * Retained so the retired Home and Library screens keep compiling. Library Beta is the
+     * only destination, so switching pages is a no-op.
+     */
     fun selectMainPage(page: SharedMobileMainDestination) {
-        selectedPage = page
-        state = state.copy(mainScreenStartPage = page.ordinal)
+        selectedPage = SharedMobileMainDestination.current
+        state = state.copy(mainScreenStartPage = SharedMobileMainDestination.current.ordinal)
     }
 
     fun selectLibraryTab(tab: SharedMobileLibraryTab) {
@@ -3346,6 +4579,54 @@ private fun ReaderIosApp(
     fun showMessage(message: String) {
         state = state.withMessage(message)
         bridge.recordNativeEvent(message)
+    }
+
+    /**
+     * One host-level tag editor, matching Android's `showTagSelectionDialogFor`.
+     * Library info, the selection bar and both readers all open this instance, so
+     * create/toggle/delete behave identically wherever tagging starts.
+     */
+    fun openTagEditorForBooks(bookIds: Set<String>) {
+        val available = state.rawLibraryBooks.mapTo(mutableSetOf()) { it.id }
+        val clean = bookIds.filterTo(linkedSetOf()) { it in available }
+        if (clean.isNotEmpty()) tagEditorBookIds = clean
+    }
+
+    /**
+     * The reader is rendered from [activeReaderBook], not from `state`, so tag changes
+     * must also refresh that copy or reopening the reader's info dialog would show the
+     * tags it had before the sheet opened.
+     */
+    fun applyTagEditorState(next: SharedReaderScreenState) {
+        state = next
+        val activeId = activeReaderBook?.id ?: return
+        if (activeId !in tagEditorBookIds) return
+        next.rawLibraryBooks.firstOrNull { it.id == activeId }?.let { updated ->
+            if (updated != activeReaderBook) activeReaderBook = updated
+        }
+    }
+
+    fun createTagForEditor(name: String) {
+        if (tagEditorBookIds.isEmpty()) return
+        SharedLibraryEditor.createAndAssignTagInState(
+            state = state,
+            name = name,
+            bookIds = tagEditorBookIds,
+        )?.let(::applyTagEditorState)
+    }
+
+    fun toggleTagForEditor(tagId: String, assign: Boolean) {
+        if (tagEditorBookIds.isEmpty()) return
+        SharedLibraryEditor.toggleTagForBooksInState(
+            state = state,
+            tagId = tagId,
+            bookIds = tagEditorBookIds,
+            assign = assign,
+        )?.let(::applyTagEditorState)
+    }
+
+    fun deleteTagForEditor(tagId: String) {
+        SharedLibraryEditor.deleteTagInState(state, tagId)?.let(::applyTagEditorState)
     }
 
     val cloudLocalDataClearStatus = bridge.cloudLocalDataClearStatus
@@ -3372,6 +4653,55 @@ private fun ReaderIosApp(
         )
     }
 
+    // Android parity (PdfViewerScreen.onDictionaryLookup /
+    // EpubReaderScreen.onDictionaryLookup): BYOK bypasses the worker gate
+    // exactly like Android. Shared by runReaderAiAction + runReaderRecap.
+    fun hasReaderAiByokFor(feature: ReaderAiFeature): Boolean {
+        val sanitizedSettings = effectiveReaderAiSettings.sanitized()
+        val byokModelId = sanitizedSettings.modelIdFor(feature)
+        return readerAiModelById(byokModelId)?.let {
+            sanitizedSettings.apiKeyFor(it.provider).isNotBlank()
+        } == true
+    }
+
+    // Android parity (handleAiRequestError): route spend tokens to
+    // notices/dialogs instead of inline prose. INSUFFICIENT_CREDITS opens
+    // the out-of-balance dialog, RATE_LIMITED posts a retry banner,
+    // DAILY_SPEND_LIMIT opens the cap dialog with balance + countdown.
+    // Anything else stays inline in the result sheet.
+    fun applyReaderAiResult(
+        textResult: String,
+        error: String?,
+        cost: Double?,
+        freeRemaining: Int?,
+    ) {
+        val guard = parseSpendGuardSentinel(error)
+        when {
+            error == "INSUFFICIENT_CREDITS" -> showOutOfBalanceDialog = true
+            guard != null && guard.first == "RATE_LIMITED" -> showMessage(
+                stringResolver.string(
+                    "snackbar_rate_limited_retry",
+                    "Slowing down to protect the service — retrying in %1\$s…",
+                    formatSpendGuardCountdown(guard.second),
+                )
+            )
+            guard != null -> {
+                spendCapRetrySeconds = guard.second
+                showSpendCapDialog = true
+            }
+        }
+        readerExtrasState = readerExtrasState.copy(
+            aiResult = readerExtrasState.aiResult.copy(
+                text = if (readerExtrasState.aiResult.text.isNotBlank()) readerExtrasState.aiResult.text else textResult,
+                isLoading = false,
+                errorMessage = if (error == "INSUFFICIENT_CREDITS" || guard != null) null else error,
+                cost = cost,
+                freeRemaining = freeRemaining,
+                progressMessage = null,
+            )
+        )
+    }
+
     fun runReaderAiAction(feature: ReaderAiFeature, text: String) {
         readerAiJob?.cancel()
         readerAiJob = null
@@ -3385,20 +4715,29 @@ private fun ReaderIosApp(
             )
             return
         }
+        // Android parity (areReaderAiFeaturesEnabled + hidden entry): a
+        // hidden or offline AI surface never fetches — the toolbar entry is
+        // already filtered out, so reaching here means a stale caller.
+        if (!readerAiAvailable) return
         // Android parity (PdfViewerScreen.onDictionaryLookup /
         // EpubReaderScreen.onDictionaryLookup): smart dictionary without Pro
         // shows the upsell popup instead of fetching. BYOK bypasses the
         // worker gate exactly like Android.
-        if (feature == ReaderAiFeature.DEFINE && !state.isProUser) {
-            val sanitizedSettings = effectiveReaderAiSettings.sanitized()
-            val byokModelId = sanitizedSettings.modelIdFor(ReaderAiFeature.DEFINE)
-            val hasByokDefine = readerAiModelById(byokModelId)?.let {
-                sanitizedSettings.apiKeyFor(it.provider).isNotBlank()
-            } == true
-            if (!hasByokDefine) {
+        if (readerAiFeatureRequiresPro(feature) && !state.isProUser) {
+            if (!hasReaderAiByokFor(feature)) {
                 showDictionaryUpsellDialog = true
                 return
             }
+        }
+        // Android parity (EpubReaderScreen handleGenerateSummary): Pro gets
+        // free summaries (10/day enforced by the worker) even with an empty
+        // wallet; recaps and non-Pro summaries need spendable balance. BYOK
+        // bypasses the worker gate.
+        if (readerAiFeatureRequiresCreditBalance(feature, state.isProUser, state.credits, state.walletMicros) &&
+            !hasReaderAiByokFor(feature)
+        ) {
+            showOutOfBalanceDialog = true
+            return
         }
         readerExtrasState = readerExtrasState.copy(
             aiResult = com.aryan.reader.shared.ReaderAiResultState(
@@ -3420,9 +4759,9 @@ private fun ReaderIosApp(
                 }
                 ReaderAiFeature.SUMMARIZE -> readerAiAdapter.summarizeStreaming(
                     input,
-                    onUsageReceived = { _, freeRemaining ->
-                        freeRemaining?.let { state = state.copy(credits = it.coerceAtLeast(0)) }
-                    },
+                    // Badge data lands on aiResult below; the global balance
+                    // stays entitlement-owned (see onUsageReported above).
+                    onUsageReceived = { _, _ -> },
                     onUpdate = { chunk ->
                         readerExtrasState = readerExtrasState.copy(
                             aiResult = readerExtrasState.aiResult.copy(text = readerExtrasState.aiResult.text + chunk)
@@ -3455,15 +4794,75 @@ private fun ReaderIosApp(
                 is RecapResult -> result.freeRemaining
                 else -> null
             }
+            applyReaderAiResult(textResult, error, cost, freeRemaining)
+        }
+    }
+
+    // Android parity (executeRecapLogic progress): the adapter emits
+    // stable tokens; the host resolves them so recap progress localizes
+    // like every other reader string.
+    fun localizeRecapProgress(token: String): String {
+        val copy = recapProgressCopy(token)
+        return if (copy.chapterNumber != null) {
+            stringResolver.string(copy.key, copy.fallback, copy.chapterNumber)
+        } else {
+            stringResolver.string(copy.key, copy.fallback)
+        }
+    }
+
+    // Android parity (executeRecapLogic): chained story recap — past sections
+    // resolve through the summary cache (misses summarize on the fly and
+    // backfill it), the final recap streams, and staged progress shows while
+    // loading. Gates mirror runReaderAiAction (hidden/offline entry,
+    // out-of-balance pre-gate, spend-token routing).
+    fun runReaderRecap(request: com.aryan.reader.shared.ReaderRecapRequest) {
+        readerAiJob?.cancel()
+        readerAiJob = null
+        if (!readerAiAvailable) return
+        if (request.currentText.trim().isBlank() && request.pastSections.all { it.text.isBlank() }) {
             readerExtrasState = readerExtrasState.copy(
-                aiResult = readerExtrasState.aiResult.copy(
-                    text = if (readerExtrasState.aiResult.text.isNotBlank()) readerExtrasState.aiResult.text else textResult,
-                    isLoading = false,
-                    errorMessage = error,
-                    cost = cost,
-                    freeRemaining = freeRemaining,
+                aiResult = com.aryan.reader.shared.ReaderAiResultState(
+                    title = ReaderAiFeature.RECAP.displayName,
+                    errorMessage = "There is no reading context for this action.",
                 )
             )
+            return
+        }
+        if (readerAiFeatureRequiresCreditBalance(ReaderAiFeature.RECAP, state.isProUser, state.credits, state.walletMicros) &&
+            !hasReaderAiByokFor(ReaderAiFeature.RECAP)
+        ) {
+            showOutOfBalanceDialog = true
+            return
+        }
+        readerExtrasState = readerExtrasState.copy(
+            aiResult = com.aryan.reader.shared.ReaderAiResultState(
+                title = ReaderAiFeature.RECAP.displayName,
+                isLoading = true,
+                progressMessage = localizeRecapProgress("CHECKING_PAST"),
+            )
+        )
+        readerAiJob = scope.launch {
+            val result = readerAiAdapter.recapChained(
+                request,
+                onProgress = { token ->
+                    readerExtrasState = readerExtrasState.copy(
+                        aiResult = readerExtrasState.aiResult.copy(progressMessage = localizeRecapProgress(token))
+                    )
+                },
+                onUpdate = { chunk ->
+                    // Android parity (first chunk clears loading): streamed
+                    // text replaces the progress state mid-flight.
+                    val current = readerExtrasState.aiResult
+                    readerExtrasState = readerExtrasState.copy(
+                        aiResult = current.copy(
+                            text = current.text + chunk,
+                            isLoading = false,
+                            progressMessage = null,
+                        )
+                    )
+                },
+            )
+            applyReaderAiResult(result.recap.orEmpty(), result.error, result.cost, result.freeRemaining)
         }
     }
 
@@ -3491,16 +4890,26 @@ private fun ReaderIosApp(
         googleFontNames = loadIosGoogleFontNames()
     }
 
-    fun downloadGoogleFont(fontName: String, onComplete: () -> Unit) {
+    fun downloadGoogleFont(
+        fontName: String,
+        onComplete: (SharedGoogleFontsDownloadOutcome) -> Unit,
+    ) {
         scope.launch {
-            val result = withContext(Dispatchers.Default) { downloadIosGoogleFont(fontName) }
+            // Catalog entries may carry a `:face` suffix for families without a
+            // Regular 400 face (e.g. "Buda:300").
+            val catalog = googleFontNames.ifEmpty { loadIosGoogleFontNames() }
+            val cssFamily = googleFontCatalogEntry(fontName, catalog)
+            val result = withContext(Dispatchers.Default) {
+                downloadIosGoogleFont(cssFamily, fontName)
+            }
             result.onSuccess { font ->
                 bridge.recordImportedFonts(listOf(font.fileName), listOf(font.path))
                 showMessage("$fontName downloaded successfully!")
-            }.onFailure { error ->
-                showMessage("Failed to download $fontName: ${error.message}")
             }
-            onComplete()
+            val errorMessage = result.exceptionOrNull()?.let { error ->
+                error.message?.takeIf { it.isNotBlank() } ?: "Failed to download '$fontName'."
+            }
+            onComplete(SharedGoogleFontsDownloadOutcome(errorMessage = errorMessage))
         }
     }
 
@@ -3530,10 +4939,19 @@ private fun ReaderIosApp(
     fun openLibraryBook(book: BookItem, temporary: Boolean = false) {
         val openMark = sharedEpubOpenTraceMark()
         sharedEpubOpenTrace { "library openBook start bookId=${book.id} type=${book.type} temporary=$temporary" }
+        // A linked-folder ref is reported "present" by the preflight below even
+        // when it cannot resolve, so the failure that used to surface only as a
+        // reader error now leaves a folder-tagged trace at the open moment.
+        logIosFolderBookOpenProbe(bookId = book.id, displayName = book.displayName, pathOrRef = book.path)
         val canDownload = cloudSyncEligible()
+        // A linked-folder ref only resolves while its scope is held, and this
+        // runs outside any held scope. Treat "cannot prove it is gone" as
+        // present, because the preflight removes a folder book from the library
+        // when this is false.
         val localFileExists = book.path?.let { path ->
             path.startsWith("opds-pse://") ||
-                NSFileManager.defaultManager.fileExistsAtPath(path)
+                SharedIosBookSourceRef.isProviderRef(path) ||
+                path.isIosReadableBookPath()
         } == true
         when (
             mobileBookOpenPreflightAction(
@@ -3567,7 +4985,10 @@ private fun ReaderIosApp(
                 pendingUnavailableBookId = book.id
                 bridge.requestCloudSync(
                     SharedLibrarySnapshotJson.encode(
-                        state.toIosCloudSnapshot().withStableIosBookPaths()
+                        state.toIosCloudSnapshot()
+                            .withStableIosBookPaths()
+                            // Android never uploads tags; keep them device-local.
+                            .withoutTags()
                     )
                 )
                 showMessage("Downloading ${book.displayName}")
@@ -3581,20 +5002,31 @@ private fun ReaderIosApp(
         }
         if (book.type !in IOS_NATIVE_READER_FILE_TYPES) {
             if (temporary) {
-                book.path?.let { NSFileManager.defaultManager.removeItemAtPath(it, error = null) }
+                // Only ever a staging file the app owns. A linked-folder ref is
+                // not a path and must never be handed to a filesystem delete,
+                // or this would remove the user's own file.
+                book.path
+                    ?.takeUnless { SharedIosBookSourceRef.isProviderRef(it) }
+                    ?.let { NSFileManager.defaultManager.removeItemAtPath(it, error = null) }
             }
             state = state.copy(
                 bannerMessage = BannerMessage("${book.type.name} is not supported by the iOS reader yet")
             )
             return
         }
+        // Android parity (`MainViewModel` open/switch): prune deleted ids
+        // before the cap check so a stale tab can never falsely block a new one.
+        val tabKind = book.readerTabKind()
+        if (!temporary && tabKind != null && state.isTabsEnabled) {
+            state = state.withReconciledMobileTabs()
+        }
         if (
             !temporary &&
-            book.type == FileType.PDF &&
+            tabKind != null &&
             state.isTabsEnabled &&
-            !canOpenMobilePdfTab(state.openTabIds, book.id)
+            !canOpenMobileTab(state.openTabIdsFor(tabKind), book.id)
         ) {
-            showMessage("Maximum of $MAX_OPEN_PDF_TABS tabs allowed. Please close a tab first.")
+            showMessage("Maximum of $MAX_OPEN_TABS_PER_KIND tabs allowed. Please close a tab first.")
             return
         }
         state = if (temporary) {
@@ -3619,6 +5051,31 @@ private fun ReaderIosApp(
         }
         sharedEpubOpenTrace { "library openBook done bookId=${book.id} ms=${sharedEpubOpenTraceMs(sharedEpubOpenTraceElapsedMs(openMark))}" }
         activeReaderBook = openedBook
+    }
+
+    /**
+     * Library inside-files hit tap (Android `MainViewModel.openLibrarySearchHit`
+     * parity). Row header/cover taps keep resuming via [openLibraryBook]; only
+     * snippet taps land here. Selection mode takes precedence and toggles.
+     *
+     * The reader opens at the hit (chapter copy for EPUB-likes, page copy for
+     * PDF — the hosts position from those), pre-loads [query] in its own
+     * search UI, and seeds jump history with the saved position so Back
+     * returns to it. Consumed once by the reader.
+     */
+    fun openIosLibrarySearchHit(book: BookItem, hit: SharedGlobalSearchHit, query: String) {
+        if (state.selectedBookIds.isNotEmpty()) {
+            state = state.toggleBookSelection(book.id)
+            return
+        }
+        iosPendingLibrarySearchDeepLink = SharedLibrarySearchDeepLink(
+            bookId = book.id,
+            query = query,
+            hit = hit,
+            epubOrigin = book.readerPosition,
+            pdfOriginPage = book.lastPageIndex,
+        )
+        openLibraryBook(book)
     }
 
     fun focusIosPdfSplitPane(pane: PdfSplitPane, sessionId: Long) {
@@ -3728,7 +5185,7 @@ private fun ReaderIosApp(
                     candidateState.samePdfDocument(currentBook?.let(::iosPdfSplitPaneState))
                 !isOtherPane && !isCurrentFullScreenBook
             }
-            .sortedBy { it.displayName.lowercase() }
+            .sortedWith(compareByNatural { it.displayName })
             .toList()
     }
 
@@ -3755,6 +5212,22 @@ private fun ReaderIosApp(
         state = result.state
             .copy(syncedFolders = result.state.syncedFolders + newLocalFolders)
             .withIosImportsFolder(result.addedBooks)
+        // New books join the inside-files index without a full rescan
+        // (Android addFileToRecent parity); freshness is hash-checked.
+        if (state.searchInsideFiles) {
+            val added = result.addedBooks.filter { SharedGlobalSearchPolicy.isContentSearchable(it.type) }
+            if (added.isNotEmpty()) {
+                scope.launch(Dispatchers.Default) {
+                    added.forEach { book ->
+                        val hash = IosGlobalSearchSession.contentHashFor(book)
+                        val entry = IosGlobalSearchSession.Entry(book.id, hash)
+                        if (!iosGlobalSearchSession.isFresh(entry)) {
+                            iosGlobalSearchSession.indexBook(book, hash)
+                        }
+                    }
+                }
+            }
+        }
         selectMainPage(SharedMobileMainDestination.LIBRARY)
         selectLibraryTab(SharedMobileLibraryTab.BOOKS)
     }
@@ -3767,8 +5240,9 @@ private fun ReaderIosApp(
             return
         }
         if (pdfReflowProgress != null) return
-        val pdfPath = pdfBook.path?.takeIf(NSFileManager.defaultManager::fileExistsAtPath)
-        if (pdfPath == null) {
+        // Ref-aware and scope-held: a linked-folder PDF stores an
+        // `ios-folder-book://` ref, which is never a filesystem path.
+        if (!pdfBook.path.isIosReadableBookPath()) {
             showMessage("Could not find ${pdfBook.displayName}.")
             return
         }
@@ -3782,12 +5256,17 @@ private fun ReaderIosApp(
         val destPath = "$importsPath/$reflowBookId.html"
         pdfReflowProgress = 0f
         scope.launch {
-            val success = generateIosPdfReflowHtml(
-                pdfPath = pdfPath,
-                destPath = destPath,
-                password = password,
-                onProgress = { progress -> pdfReflowProgress = progress },
-            )
+            // Scope must stay held for the whole generation: the PDFium
+            // document stays open across pages, so a resolve-then-read split
+            // dies on device once the folder scope is released.
+            val success = withResolvedIosBookPathSuspend(pdfBook.path) { pdfPath ->
+                generateIosPdfReflowHtml(
+                    pdfPath = pdfPath,
+                    destPath = destPath,
+                    password = password,
+                    onProgress = { progress -> pdfReflowProgress = progress },
+                )
+            } ?: false
             if (!success) {
                 pdfReflowProgress = null
                 showMessage("Text View generation failed.")
@@ -3816,7 +5295,7 @@ private fun ReaderIosApp(
         }
     }
 
-    fun importIosAudiobooks(files: List<IosImportedFile>) {
+    fun importIosAudiobooks(files: List<IosImportedFile>, announce: Boolean = true) {
         val split = splitFilesByAudiobookDecodability(
             files.filter { SharedAudiobookFormats.supportsFileName(it.name) },
             IosImportedFile::name,
@@ -3832,38 +5311,23 @@ private fun ReaderIosApp(
         // dropping a second selection before it reaches state.
         val candidates = split.decodable.distinctBy { it.path }
         if (candidates.isEmpty()) return
-        val pending = candidates.withIndex().toMutableList()
+        val pending = candidates.toMutableList()
+        val probes = mutableListOf<SharedAudiobookProbe>()
         val total = candidates.size
-        var addedCount = 0
-        var duplicateCount = 0
-        candidates.forEach { file ->
-            val id = file.contentId.takeIf { it.isNotBlank() }
-                ?: "ios_audio_${file.path.stableIosImportedFilePath().normalizedId()}"
-            audiobookPlayer.extractAudiobookMetadata(
-                filePath = file.path,
-                fallbackTitle = file.name.substringBeforeLast('.').ifBlank { file.name },
-            ) { title, author, album, durationMs ->
-                val result = state.withAudiobookImportedToLibrary(
-                    SharedAudiobookImportRequest(
-                        bookId = id,
-                        filePath = file.path.stableIosImportedFilePath(),
-                        displayName = file.name,
-                        format = file.name.substringAfterLast('.', "").uppercase(),
-                        metadata = SharedAudiobookImportMetadata(
-                            title = title,
-                            author = author,
-                            album = album,
-                            // Android stores narrator metadata independently;
-                            // iOS currently exposes artist/author only, so use
-                            // the same value as the safe narrator fallback.
-                            narrator = author,
-                            durationMs = durationMs,
-                        ),
-                        addedAt = currentTimestamp(),
-                        fileSize = file.fileSize,
-                        isAvailable = NSFileManager.defaultManager.fileExistsAtPath(file.path),
-                    )
-                )
+        var finished = false
+        fun finishImport() {
+            if (finished) return
+            finished = true
+            val plan = planSharedAudiobookImport(
+                probes = probes.toList(),
+                mode = SharedAudiobookGroupingMode.AUTO,
+                roleConvention = SharedAudiobookTagRoleConvention.STANDARD,
+            )
+            var addedCount = 0
+            var duplicateCount = 0
+            plan.books.forEach { planned ->
+                val audiobook = planned.toSharedAudiobook(addedAt = currentTimestamp())
+                val result = state.withAudiobookImportedToLibrary(audiobook)
                 state = result.state
                 when (result.status) {
                     SharedAudiobookImportStatus.ADDED -> addedCount += 1
@@ -3871,22 +5335,53 @@ private fun ReaderIosApp(
                     SharedAudiobookImportStatus.INVALID,
                     SharedAudiobookImportStatus.FAILED -> Unit
                 }
-                pending.removeAll { it.value.path == file.path }
-                if (pending.isEmpty()) {
-                    selectMainPage(SharedMobileMainDestination.LIBRARY)
-                    showMessage(
-                        when {
-                            addedCount > 0 -> if (addedCount == 1) "Added 1 audiobook" else "Added $addedCount audiobooks"
-                            duplicateCount > 0 -> if (duplicateCount == 1) {
-                                "This audiobook is already in the library"
-                            } else {
-                                "$duplicateCount audiobooks are already in the library"
-                            }
-                            total == 1 -> "Could not import the selected audiobook"
-                            else -> "Could not import the selected audiobooks"
+            }
+            if (announce) {
+                selectMainPage(SharedMobileMainDestination.LIBRARY)
+                showMessage(
+                    when {
+                        addedCount > 0 -> if (addedCount == 1) {
+                            "Added 1 audiobook to Listen"
+                        } else {
+                            "Added $addedCount audiobooks to Listen"
                         }
-                    )
-                }
+                        duplicateCount > 0 -> if (duplicateCount == 1) {
+                            "This audiobook is already in Listen"
+                        } else {
+                            "$duplicateCount audiobooks are already in Listen"
+                        }
+                        total == 1 -> "Could not import the selected audiobook"
+                        else -> "Could not import the selected audiobooks"
+                    }
+                )
+            }
+        }
+        candidates.forEach { file ->
+            val stablePath = file.path.stableIosImportedFilePath()
+            audiobookPlayer.extractAudiobookMetadata(
+                filePath = file.path,
+                fallbackTitle = file.name.substringBeforeLast('.').ifBlank { file.name },
+            ) { title, author, album, durationMs ->
+                probes += SharedAudiobookProbe(
+                    sourceUri = stablePath,
+                    displayName = file.name,
+                    folderPath = stablePath.substringBeforeLast('/', ""),
+                    relativePath = file.name,
+                    sizeBytes = file.fileSize,
+                    title = title,
+                    album = album,
+                    artist = author,
+                    albumArtist = author,
+                    composer = null,
+                    trackNumber = Regex("""(?i)(?:part|teil|chapter|kapitel|track)\s*0*(\d{1,4})""")
+                        .find(file.name.substringBeforeLast('.'))
+                        ?.groupValues
+                        ?.getOrNull(1)
+                        ?.toIntOrNull(),
+                    durationMs = durationMs,
+                )
+                pending.removeAll { it.path == file.path }
+                if (pending.isEmpty()) finishImport()
             }
         }
     }
@@ -3898,6 +5393,7 @@ private fun ReaderIosApp(
                 state.toIosCloudSnapshot()
                     .withStableIosBookPaths()
                     .withStableIosAudiobookPaths()
+                    .withoutTags()
             )
         )
     }
@@ -3917,6 +5413,7 @@ private fun ReaderIosApp(
                 state.toIosCloudSnapshot()
                     .withStableIosBookPaths()
                     .withStableIosAudiobookPaths()
+                    .withoutTags()
             )
         )
     }
@@ -3982,6 +5479,27 @@ private fun ReaderIosApp(
     }
 
     /**
+     * Resume a folder-sync open that was interrupted by the Pro paywall.
+     * Android's folder settings are usable as soon as the account and Pro
+     * entitlement exist; folder transfers still need library sync turned on,
+     * which the folder screen states plainly, so this must not flip the
+     * library toggle the way [pendingCloudSyncSetup] does.
+     */
+    LaunchedEffect(pendingFolderSyncSetup, state.isProUser) {
+        if (!pendingFolderSyncSetup) return@LaunchedEffect
+        if (folderSyncSetupIntent() != CloudSyncSetupIntent.READY) return@LaunchedEffect
+        pendingFolderSyncSetup = false
+        refreshIosCloudFolderSyncState()
+        utilityScreen = IosUtilityScreen.FOLDER_SYNC
+        showMessage(
+            stringResolver.string(
+                "account_icloud_folder_ready",
+                "Folder sync is available.",
+            )
+        )
+    }
+
+    /**
      * Android parity (MainViewModel.setCloudFolderSyncSelection): persist the
      * normalized selection, then queue a durable folder pass when sync is
      * enabled so the persisted policy is observed even if the process dies
@@ -3993,6 +5511,16 @@ private fun ReaderIosApp(
         val normalized = selection.normalized()
         IosCloudFolderSyncPrefs.saveSelection(accountId, normalized)
         cloudFolderSelection = normalized
+        // A selection must never be a no-op: re-register each local folder's
+        // logical root before scheduling (Android registerLocalCloudFolders
+        // inside setCloudFolderSyncSelection), so a root row lost to an
+        // earlier "Delete from iCloud" is restored from the persisted folder.
+        state.syncedFolders
+            .filterNot { it.isCloudPlaceholder }
+            .mapNotNull { folder ->
+                folder.cloudRootId?.trim()?.takeIf { it.isNotBlank() }?.let { it to folder.name }
+            }
+            .forEach { (rootId, name) -> bridge.requestCloudFolderBind(rootId, name) }
         if (state.isSyncEnabled) {
             bridge.requestCloudFolderSync("sync", null, true)
         }
@@ -4023,6 +5551,14 @@ private fun ReaderIosApp(
         ).also { IosCloudFolderSyncPrefs.saveSelection(accountId, it) }
         IosCloudFolderSyncPrefs.dismissIncomingPrompt(accountId, prompt.rootId, prompt.root.manifestRevision)
         cloudFolderIncomingPrompt = null
+        // The decision is a binding, not just a preference (Android saves the
+        // binding before pulling): CLOUD_ONLY never materializes and
+        // DOWNLOAD_ALL downloads into this account's app storage.
+        bridge.requestCloudFolderMaterialization(
+            prompt.rootId,
+            choice.materializationMode.name,
+            prompt.root.manifestRevision,
+        )
         if (shouldPullAfterIncomingChoice(choice, state.isSyncEnabled)) {
             bridge.requestCloudFolderSync("pull", prompt.rootId, true)
         }
@@ -4087,17 +5623,30 @@ private fun ReaderIosApp(
     }
 
     /**
-     * Delete a synced folder from Drive account-wide, mirroring Android's
+     * Delete a synced folder account-wide, mirroring Android's
      * `deleteCloudFolderFromDrive`: the executor publishes a tombstone so
-     * other devices observe the deletion.
+     * other devices observe the deletion. Storage is the CloudKit folder
+     * zone here, not Drive.
      */
-    fun deleteIosCloudFolderFromDrive(rootId: String) {
+    fun deleteIosCloudFolderEverywhere(rootId: String) {
         val normalized = rootId.trim().takeIf { it.isNotBlank() } ?: return
         bridge.requestCloudFolderDelete(normalized, true)
         refreshIosCloudFolderSyncState()
     }
 
+    /**
+     * Open the folder surface. The Pro entitlement is the only setup gate
+     * (Android's is identical for folders), so a non-Pro account goes to the
+     * account screen first instead of opening a screen that cannot transfer.
+     */
     fun openIosFolderSync() {
+        if (folderSyncSetupIntent() != CloudSyncSetupIntent.READY) {
+            pendingFolderSyncSetup = true
+            pendingCloudSyncSetup = false
+            utilityScreen = IosUtilityScreen.ACCOUNT
+            return
+        }
+        pendingFolderSyncSetup = false
         refreshIosCloudFolderSyncState()
         utilityScreen = IosUtilityScreen.FOLDER_SYNC
     }
@@ -4112,9 +5661,10 @@ private fun ReaderIosApp(
         if (!bridge.appLifecycleState.isActive) return@LaunchedEffect
         refreshIosCloudFolderSyncState()
         requestCloudSyncIfEligible()
-        // Drive folder mirror is not ported to CloudKit; only run its pull
-        // when that backend is exposed (it also needs the hidden Google auth).
-        if (IosFeatureGating.SHOW_DRIVE_FOLDER_SYNC) {
+        // Folder sync has its own surface and gate, so it runs only when that
+        // gate is armed (account + Pro + sync on, composed in the arm effect
+        // above). The executor re-checks the same gate before every pass.
+        if (bridge.cloudFolderSyncEligible()) {
             bridge.requestCloudFolderSync("pull", null, false)
         }
     }
@@ -4141,23 +5691,48 @@ private fun ReaderIosApp(
     }
 
     // Arm the executor's second-line eligibility gate (account + Pro + sync),
-    // mirroring Android's in-worker re-gate before every run. The Drive folder
-    // executor stays unarmed while that backend is hidden (CloudKit port N/A).
-    LaunchedEffect(iosAccountId, state.isProUser, state.isSyncEnabled) {
-        bridge.armFolderSyncExecution(
-            IosFeatureGating.SHOW_DRIVE_FOLDER_SYNC &&
-                iosAccountId != null && state.isProUser && state.isSyncEnabled,
-        )
+    // mirroring Android's in-worker re-gate before every run. Everything is
+    // composed here, on the main thread, so the executor only ever reads one
+    // plain boolean; the iCloud account itself is checked by Swift before the
+    // first CloudKit call.
+    LaunchedEffect(
+        iosAccountId,
+        state.isProUser,
+        state.isSyncEnabled,
+    ) {
+        val armed = IosFeatureGating.SHOW_FOLDER_SYNC &&
+            iosAccountId != null && state.isProUser && state.isSyncEnabled
+        bridge.armFolderSyncExecution(armed)
+        // Arming is itself a reason to sync (Android enqueues a pull when the
+        // toggle flips or the account re-enters scope).
+        // The foreground effect covers later resumes; this covers the moment
+        // the gates first open, including a cold start that begins armed.
+        if (armed) bridge.requestCloudFolderSync("pull", null, false)
     }
 
+    // Publish the per-folder scan watermarks so `bridge` can decide whether a
+    // foreground transition is worth a directory walk. Kept next to the other
+    // syncedFolders-driven effects so the two cannot drift apart.
+    LaunchedEffect(state.syncedFolders) {
+        bridge.publishFolderScanWatermarks(
+            state.syncedFolders
+                .filter { it.localSyncEnabled }
+                .associate { it.name to it.lastScanTime }
+        )
+    }
     // Register every local folder as a logical root + LOCAL_MIRROR binding
     // (Android `registerLocalCloudFolders` parity). Registration is not
-    // selection: unselected roots stay inert until the user opts in.
-    LaunchedEffect(state.syncedFolders, iosAccountId, state.isProUser) {
-        if (!IosFeatureGating.SHOW_DRIVE_FOLDER_SYNC) return@LaunchedEffect
-        if (iosAccountId == null || !state.isProUser) return@LaunchedEffect
+    // selection: unselected roots stay inert until the user opts in, so like
+    // Android it only needs a signed-in account - the Pro and sync gates
+    // guard every transfer, not the local bookkeeping.
+    LaunchedEffect(
+        state.syncedFolders,
+        iosAccountId,
+    ) {
+        if (!IosFeatureGating.SHOW_FOLDER_SYNC) return@LaunchedEffect
+        if (iosAccountId == null) return@LaunchedEffect
         state.syncedFolders
-            .filterNot { it.isCloudPlaceholder }
+            .filterNot { it.isAppManaged || it.isCloudPlaceholder }
             .mapNotNull { folder ->
                 folder.cloudRootId?.trim()?.takeIf { it.isNotBlank() }?.let { it to folder.name }
             }
@@ -4168,16 +5743,17 @@ private fun ReaderIosApp(
     fun IosAppDrawerContent(
         capabilities: MobileAppDrawerCapabilities,
         closeDrawer: () -> Unit,
+        topInset: Dp = 0.dp,
+        modifier: Modifier = Modifier,
     ) {
         fun runAction(action: () -> Unit) {
             action()
             closeDrawer()
         }
-        // Intentional temporary iOS scope (IosFeatureGating): Google sign-in,
-        // cloud sync, credits purchase, and cloud TTS are hidden from the UI
-        // while their logic/data stays intact for later. Only Apple sign-in
-        // and Pro purchase remain visible for now. Flip the gating flags back
-        // to restore the hidden options.
+        // Intentional temporary iOS scope (IosFeatureGating): Google sign-in
+        // is hidden while its logic stays intact for later. CloudKit library
+        // and folder sync, credits purchase, and cloud TTS stay visible. Flip
+        // the gating flags back to restore the hidden options.
         SharedMobileAppDrawerContent(
             account = MobileAccountPresentation(
                 currentUser = state.currentUser,
@@ -4224,10 +5800,12 @@ private fun ReaderIosApp(
             ),
             accountAvatar = { user, modifier -> IosAccountAvatar(user, modifier) },
             drawerCapabilities = capabilities,
-            // Library sync (CloudKit) is visible; the Drive folder row stays
-            // hidden until that backend is ported (IosFeatureGating).
+            topInset = topInset,
+            modifier = modifier,
+            // Library and folder sync both run on CloudKit and are visible
+            // (IosFeatureGating).
             showSyncControls = IosFeatureGating.SHOW_CLOUD_SYNC,
-            showFolderSyncControls = IosFeatureGating.SHOW_DRIVE_FOLDER_SYNC,
+            showFolderSyncControls = IosFeatureGating.SHOW_FOLDER_SYNC,
             // Wallet balance badge next to Pro status.
             showCreditsBalance = IosFeatureGating.SHOW_WALLET_TOPUP,
             isSyncEnabled = state.isSyncEnabled,
@@ -4256,7 +5834,6 @@ private fun ReaderIosApp(
             onSettingsClick = { runAction { utilityScreen = IosUtilityScreen.SETTINGS } },
             onAppThemeClick = { runAction { showAppThemePanel = true } },
             onAboutClick = { runAction { utilityScreen = IosUtilityScreen.ABOUT } },
-            onSupportProjectClick = { runAction { utilityScreen = IosUtilityScreen.SUPPORT } },
             onFeedbackClick = { runAction { utilityScreen = IosUtilityScreen.FEEDBACK } },
             onPrivacyPolicyClick = {
                 runAction { openSharedMobileExternalUrl(IosLegalLinks.privacyPolicyUrl) }
@@ -4279,6 +5856,7 @@ private fun ReaderIosApp(
             state = state.copy(isRefreshing = false)
         }
     }
+
 
     fun removeManagedExternalBook(book: BookItem) {
         book.path?.let { bridge.removeImportedFiles(listOf(it)) }
@@ -4314,6 +5892,13 @@ private fun ReaderIosApp(
         bridge.restoreReaderBrightness()
         bridge.setKeepScreenOn(false)
         activeReaderBook = null
+        // A deep-link that never consumed (book failed to load, effect
+        // bailed) must not fire on a later normal open of the same book:
+        // readers latch the link per session, so dropping the pending copy
+        // here is safe for live sessions.
+        if (iosPendingLibrarySearchDeepLink?.bookId == book.id) {
+            iosPendingLibrarySearchDeepLink = null
+        }
         if (activeTemporaryBookId == book.id) {
             val requestId = activeExternalRequestId
             val temporaryPath = activeTemporaryBookPath
@@ -4343,6 +5928,79 @@ private fun ReaderIosApp(
         }
     }
 
+    fun setMobileTabsEnabled(enabled: Boolean) {
+        // Android benchmark (`AppUiModels.setTabsEnabled`): disabling keeps
+        // the active tab in memory so re-enabling restores it. The reader
+        // stays open on the active book; only the strip hides.
+        state = state.withMobileTabsEnabled(enabled)
+    }
+
+    /**
+     * Whether this host still owns the screen. The reflow reader has one session at a time, so the
+     * active book is the whole check; a callback arriving for a replaced host would otherwise
+     * close or open a tab on the wrong reader.
+     */
+    fun iosIsHostingReader(book: BookItem): Boolean = activeReaderBook?.id == book.id
+
+    /**
+     * Closes a reflow tab. Mirrors the PDF strip's close: the reader follows the set's next active
+     * tab only when the closed tab was the one on screen, and closing another reader's tab never
+     * touches this reader.
+     */
+    fun closeIosTextTab(tab: BookItem, readerBookInHost: BookItem) {
+        val closingActiveTab = tab.id == state.activeTextTabBookId
+        state = state.withMobileBookClosed(ReaderTabKind.TEXT, tab.id)
+        finishManagedExternalOpen(tab)
+        if (!closingActiveTab || readerBookInHost.id != tab.id) return
+        val nextBook = state.activeTabFor(ReaderTabKind.TEXT)?.let { nextId ->
+            state.rawLibraryBooks.firstOrNull { it.id == nextId }
+        }
+        if (nextBook == null) {
+            closeActiveReader(readerBookInHost)
+        } else {
+            activeReaderBook = nextBook
+            persistIosReaderSession(nextBook)
+        }
+    }
+
+    fun closeHomeTab(book: BookItem) {
+        state = state.closeTab(book.id)
+        // Android parity (`MainViewModel.closeTab` -> `switchTab(next)`):
+        // closing the currently open book from Home must move the reader to
+        // the next active tab instead of leaving it on a closed book.
+        if (activeReaderBook?.id != book.id) return
+        val nextBook = book.readerTabKind()
+            ?.let { kind -> state.activeTabFor(kind) }
+            ?.let { nextId -> state.rawLibraryBooks.firstOrNull { it.id == nextId } }
+        if (nextBook == null) {
+            clearIosReaderSession()
+            state = state.withoutMobileReaderSession()
+            activeReaderBook = null
+        } else {
+            activeReaderBook = nextBook
+            persistIosReaderSession(nextBook)
+        }
+    }
+
+    /**
+     * Applies the tab order a Home drag produced. Home lists both readers in one switcher, so the
+     * order arrives with the set it happened in; nothing else about the session changes.
+     */
+    fun reorderHomeTabs(kind: ReaderTabKind, orderedBookIds: List<String>) {
+        state = state.withMobileTabsReordered(kind, orderedBookIds)
+    }
+
+    fun closeAllHomeTabs() {
+        // Android parity (`MainViewModel.closeAllTabs(kind = null)`): the library's close-all
+        // spans both readers, so closing every tab also exits the reader instead of leaving a
+        // selection behind. Home lists EPUB and PDF tabs in one menu, so both sets close.
+        state = ReaderTabKind.entries
+            .fold(state) { acc, kind -> acc.reduce(AppAction.BookTabsClosed(kind)) }
+            .withoutMobileReaderSession()
+        clearIosReaderSession()
+        activeReaderBook = null
+    }
+
     LaunchedEffect(state.rawLibraryBooks, pdfSplitWorkspace) {
         if (!pdfSplitWorkspace.isOpen) return@LaunchedEffect
         val recovery = recoverIosPdfSplitWorkspace(pdfSplitWorkspace, state.rawLibraryBooks)
@@ -4365,6 +6023,27 @@ private fun ReaderIosApp(
                 state = state.withoutMobileReaderSession()
                 activeReaderBook = null
             }
+        }
+    }
+
+    LaunchedEffect(state.rawLibraryBooks, state.activeTabBookId, state.activeTextTabBookId) {
+        // Any library deletion path prunes tabs via `removeIosBooks`; when
+        // the pruned book is the open reader, follow Android's close/switch
+        // behavior instead of staying on a deleted file. The next tab comes
+        // from the reader's own kind, so a deleted PDF never lands the user in
+        // a text book (and vice versa).
+        val current = activeReaderBook ?: return@LaunchedEffect
+        if (state.rawLibraryBooks.any { it.id == current.id }) return@LaunchedEffect
+        val nextBook = current.readerTabKind()
+            ?.let { kind -> state.activeTabFor(kind) }
+            ?.let { nextId -> state.rawLibraryBooks.firstOrNull { it.id == nextId } }
+        if (nextBook == null) {
+            clearIosReaderSession()
+            state = state.withoutMobileReaderSession()
+            activeReaderBook = null
+        } else {
+            activeReaderBook = nextBook
+            persistIosReaderSession(nextBook)
         }
     }
 
@@ -4466,6 +6145,25 @@ private fun ReaderIosApp(
                 ).copy(bookmarks = bookmarks),
             )
         }
+        // A remote tombstone that wins the LWW race must take the local bytes
+        // with it. Android does that: a remote `isDeleted` doc newer than local
+        // runs `bookStore.deleteFilePermanently(bookId)`, which deletes the file
+        // and every local artifact (cover, PDF sidecars, caches). iOS used to
+        // rebuild the snapshot only, so the row disappeared while the file,
+        // cover and sidecar stayed on disk. Because import identity is the file
+        // content hash, re-importing the same book then matched the orphaned
+        // file and the "deleted" book silently came back.
+        val booksRemovedByTombstone = booksRemovedByCloudTombstones(
+            local = localSnapshot,
+            merged = mergedSnapshot,
+        )
+        if (booksRemovedByTombstone.isNotEmpty()) {
+            bridge.purgeDeletedBookArtifacts(
+                bookIds = booksRemovedByTombstone.map { it.id },
+                bookPaths = booksRemovedByTombstone.mapNotNull { it.path },
+                coverPaths = booksRemovedByTombstone.mapNotNull { it.coverImagePath },
+            )
+        }
         val mergedPdfSidecars = mergedSnapshot.pdfSidecars
         if (mergedPdfSidecars.isNotEmpty()) {
             scope.launch(Dispatchers.Default) {
@@ -4474,10 +6172,16 @@ private fun ReaderIosApp(
                 }
             }
         }
+        // The snapshot owns the library and preferences, not the account
+        // session. Rebuilding state from it used to reset currentUser to null
+        // and Pro/wallet/sync-toggle to their defaults, so every completed sync
+        // looked like a sign-out even though Firebase was still authenticated.
+        val previousState = state
         state = mergedSnapshot
             .withResolvedIosBookPaths()
             .withResolvedIosAudiobookPaths()
             .toSharedMobileReaderState()
+            .preservingSessionFrom(previousState)
         pendingUnavailableBookId?.let { bookId ->
             val downloaded = state.rawLibraryBooks.firstOrNull { it.id == bookId && it.isAvailable }
             pendingUnavailableBookId = null
@@ -4498,6 +6202,7 @@ private fun ReaderIosApp(
                     mergedSnapshot
                         .withStableIosBookPaths()
                         .withStableIosAudiobookPaths()
+                        .withoutTags()
                 )
             )
         }
@@ -4592,7 +6297,21 @@ private fun ReaderIosApp(
                         uriString = null,
                         localPath = file.path,
                         size = file.fileSize,
-                        id = file.contentId.takeIf(String::isNotBlank),
+                        // Identity order mirrors Android (`addFileToRecent` uses the
+                        // SHA-256 content hash, which is also the CloudKit record
+                        // name): a catalog-supplied content id, then the file's own
+                        // content hash, and only then a path-derived fallback.
+                        //
+                        // Never leave this null. SharedImportPlanner.stableImportId
+                        // falls back to localPath, and a device-local absolute path
+                        // becomes the CloudKit record name: it contains '/', it embeds
+                        // this device's UDID and app-container GUID, and it differs
+                        // between a device that imported the book and one that
+                        // downloaded it. That is what made one book sync as two
+                        // records and materialize as two files.
+                        id = file.contentId.takeIf { it.isNotBlank() }
+                            ?: iosFileContentSha256Hex(file.path)
+                            ?: "ios_import_${file.path.stableIosImportedFilePath().normalizedId()}",
                     )
                 },
                 existingBookIds = state.rawLibraryBooks.mapTo(mutableSetOf()) { it.id },
@@ -4632,8 +6351,14 @@ private fun ReaderIosApp(
         }
 
         bridge.pendingFolderScans.firstOrNull()?.let { scan ->
+            val effectiveStatus = scan.effectiveScanStatus
+            IosDiagnosticLogStore.record(
+                LOCAL_FOLDER_SCAN_LOG_TAG,
+                "consume folder=${scan.folderName} succeeded=${scan.succeeded} " +
+                    "status=$effectiveStatus files=${scan.files.size}",
+            )
             if (!scan.succeeded) {
-                showMessage("Could not refresh ${scan.folderName}; keeping the previous scan")
+                showMessage(mobileFolderScanFailureMessage(scan.folderName, scan.scanDetail))
                 bridge.consumeFolderScan()
                 state = state.copy(isRefreshing = bridge.pendingFolderScans.isNotEmpty())
                 return@LaunchedEffect
@@ -4645,25 +6370,106 @@ private fun ReaderIosApp(
                 state = state.copy(isRefreshing = bridge.pendingFolderScans.isNotEmpty())
                 return@LaunchedEffect
             }
+            // A linked folder may be a book root that also contains audio.
+            // Stage those bytes in app-owned storage and add them to Listen,
+            // never to rawLibraryBooks. Android's FolderSyncWorker takes the
+            // same branch before its generic book sync.
+            val knownAudiobookSources = state.audiobooks
+                .asSequence()
+                .flatMap { it.effectiveParts.asSequence() }
+                .mapNotNull { it.sourceUri }
+                .toSet()
+            val folderAudiobooks = withContext(Dispatchers.Default) {
+                withIosFolderScope(scan.folderName) { root ->
+                    stageIosFolderAudiobooks(
+                        folderName = scan.folderName,
+                        files = scan.files,
+                        folderRoot = root,
+                        knownSources = knownAudiobookSources,
+                    )
+                }.orEmpty()
+            }
+            if (folderAudiobooks.isNotEmpty()) {
+                importIosAudiobooks(folderAudiobooks, announce = false)
+            }
+            // Books indexed before in-place reads still point at the managed
+            // copy. Re-point them at a provider ref so the next reconciliation
+            // does not see every book as a new file and re-add it. Without
+            // this, the old rows would linger alongside the ref-backed ones.
+            val migratedState = state.migratedIosFolderBooks(scan.folderName)
+            if (migratedState !== state) {
+                state = migratedState
+                persistIosLibrarySnapshot(state)
+            }
             val folderForScan = configuredFolder
                 ?: SyncedFolder(
                     uriString = "ios-local-folder://${scan.folderName.normalizedId()}",
                     name = scan.folderName,
                     lastScanTime = 0L,
-                    cloudRootId = newIosCloudRootId(),
+                    // A folder that already belongs to a cloud root must adopt
+                    // that root id instead of minting one, or the same content
+                    // would publish twice under two roots (Android binds the
+                    // prompt's rootId to the SAF tree and mints nothing):
+                    // - a folder picked to satisfy a BIND_LOCAL_FOLDER prompt;
+                    // - a folder the cloud executor just materialized
+                    //   (`cloud_mirror` scan detail feeds these rows).
+                    cloudRootId = pendingFolderBindPrompt?.rootId
+                        ?: bridge.cloudFolderRootsState
+                            .firstOrNull { it.name == scan.folderName }
+                            ?.rootId
+                        ?: newIosCloudRootId(),
                 )
+            // Sidecars carry reading position, highlights and edited metadata
+            // for folder books, so they survive a rescan, a device change and a
+            // reinstall. Android reads them here too; iOS previously hardcoded
+            // an empty map, which is why a folder book's state was lost.
+            // Scope spans the whole batch read; short-resolve then read dies on
+            // device after stop.
+            val remoteMetadata = withIosFolderScope(scan.folderName) { root ->
+                IosFolderSidecarStore.readAllMetadata(root)
+            }.orEmpty()
+            if (remoteMetadata.isNotEmpty()) {
+                IosDiagnosticLogStore.record(
+                    LOCAL_FOLDER_SCAN_LOG_TAG,
+                    "sidecars.read folder=${scan.folderName} count=${remoteMetadata.size}",
+                )
+            }
             val syncResult = LocalFolderSyncEngine.syncFolder(
                 state = state,
                 folder = folderForScan.copy(uriString = scan.folderName),
                 files = scan.files,
-                remoteMetadata = emptyMap(),
+                remoteMetadata = remoteMetadata,
                 nowMillis = now,
+                scanStatus = effectiveStatus,
             )
+            IosDiagnosticLogStore.record(
+                LOCAL_FOLDER_SCAN_LOG_TAG,
+                "applied folder=${scan.folderName} status=$effectiveStatus " +
+                    "new=${syncResult.stats.newBooks} updated=${syncResult.stats.updatedBooks} " +
+                    "removed=${syncResult.stats.removedBooks} migrated=${syncResult.stats.migratedBooks}",
+            )
+            // A no-change foreground must report updated=0. When it does not, the
+            // scanned size/mtime for the drifted book is logged so the offending
+            // field can be identified without a device repro.
+            if (syncResult.stats.updatedBooks > 0 && syncResult.stats.newBooks == 0) {
+                syncResult.state.rawLibraryBooks
+                    .filter { it.sourceFolder == scan.folderName }
+                    .forEach { book ->
+                        val scanned = scan.files.firstOrNull { it.stableBookId == book.id }
+                        IosDiagnosticLogStore.record(
+                            LOCAL_FOLDER_SCAN_LOG_TAG,
+                            "applied.drift folder=${scan.folderName} id=${book.id} " +
+                                "scannedSize=${scanned?.size} scannedMtime=${scanned?.lastModified} " +
+                                "bookSize=${book.fileSize} bookMtime=${book.fileContentModifiedTimestamp} " +
+                                "scannedPath=${scanned?.path} bookPath=${book.path}",
+                        )
+                    }
+            }
             val syncedFolder = folderForScan.copy(lastScanTime = now)
             state = syncResult.state.copy(
                 syncedFolders = (
                     state.syncedFolders.filterNot { it.name == scan.folderName } + syncedFolder
-                ).sortedBy { it.name.lowercase() },
+                ).sortedWith(compareByNatural { it.name }),
             )
             // Completes a deferred BIND_LOCAL_FOLDER incoming choice once the
             // picker folder has been indexed locally. Mirrors Android, where
@@ -4735,53 +6541,92 @@ private fun ReaderIosApp(
     // books, so grids populate without opening a book (Android parity:
     // `BookImporter` extracts on import/download).
     val pendingPresentationIds = state.rawLibraryBooks
-        .filter { book ->
-            book.path != null &&
-                book.type in IosPresentationMetadataTypes &&
-                (
-                    book.coverImagePath.isNullOrBlank() ||
-                        book.title.isNullOrBlank() ||
-                        book.title == book.displayName.substringBeforeLast('.', book.displayName) ||
-                        book.seriesName.isNullOrBlank()
-                )
-        }
+        .filter(::needsIosPresentationExtraction)
         .map { it.id }
-    // Key on emptiness so a mid-loop state update (which shrinks the list)
-    // does not cancel the coroutine; the loop re-reads the pending set each
-    // iteration, so newly downloaded books get picked up too. Books whose
-    // extraction yields nothing usable are tracked in `attempted` so they
-    // cannot re-match and spin forever.
-    LaunchedEffect(pendingPresentationIds.isNotEmpty()) {
-        val attempted = mutableSetOf<String>()
+    // A book filtered out above never reaches extraction, so it silently never
+    // gets a cover. Log which books the gate excluded, not just the ones that got
+    // in: "no extract.start line for this book" is otherwise uninterpretable.
+    LaunchedEffect(pendingPresentationIds, state.rawLibraryBooks.size) {
+        val skipped = state.rawLibraryBooks.filter { book ->
+            book.id !in pendingPresentationIds &&
+                book.coverImagePath.isNullOrBlank() &&
+                book.type in IosPresentationMetadataTypes
+        }
+        IosDiagnosticLogStore.record(
+            LIBRARY_COVER_LOG_TAG,
+            "queue.snapshot library=${state.rawLibraryBooks.size} " +
+                "pending=${pendingPresentationIds.size} skipped=${skipped.size}" +
+                if (skipped.isEmpty()) {
+                    ""
+                } else {
+                    " skippedIds=" +
+                        skipped.take(MaxCoverQueueLogEntries).joinToString { it.id }
+                },
+        )
+    }
+    // Key on the pending id set, not on its emptiness. Keying on a boolean meant
+    // the effect only ran on the empty -> non-empty edge, so a book that arrived
+    // from a CloudKit pull while other books were still pending never started
+    // extraction: covers showed up only after opening the book. The `attempted`
+    // set is hoisted so a relaunch resumes with the work already done instead of
+    // re-extracting it, which is what previously made a mid-loop state update
+    // (which shrinks the list) cancel the coroutine.
+    // Plain remembered set, not snapshot state: it is only read and written
+    // inside the effect, and mutating a `mutableStateOf` collection in place
+    // is not safe to read from a coroutine.
+    val presentationAttempted = remember { mutableSetOf<PresentationAttemptKey>() }
+    LaunchedEffect(pendingPresentationIds) {
+        val attempted = presentationAttempted
+        // Book ids are content hashes, so a book that is deleted and re-imported —
+        // or restored from a snapshot — comes back under the *same* id with no
+        // cover, because covers sync as a path reference rather than as bytes.
+        // Keying "already done" on the bare id therefore suppressed extraction for
+        // the rest of the session, and the cover only appeared after a relaunch
+        // reset this set. Key on id *and* path, and drop entries whose book has
+        // left the library, so a returning book is picked up again.
+        attempted.retainAll(state.rawLibraryBooks.mapTo(mutableSetOf(), PresentationAttemptKey::of))
         while (true) {
             val book = state.rawLibraryBooks.firstOrNull { candidate ->
-                candidate.id !in attempted &&
-                    candidate.path != null &&
-                    candidate.type in IosPresentationMetadataTypes &&
-                    (
-                        candidate.coverImagePath.isNullOrBlank() ||
-                            candidate.title.isNullOrBlank() ||
-                            candidate.title == candidate.displayName.substringBeforeLast('.', candidate.displayName) ||
-                            candidate.seriesName.isNullOrBlank()
-                    )
+                PresentationAttemptKey.of(candidate) !in attempted &&
+                    needsIosPresentationExtraction(candidate)
             } ?: break
-            attempted += book.id
+            attempted += PresentationAttemptKey.of(book)
+            // A folder book and an imported book reach this loop by different
+            // routes (folder scan vs. picker import), and a cover that silently
+            // fails to appear is indistinguishable from one that was never
+            // attempted. Log the resolved path so a failure is attributable.
+            IosDiagnosticLogStore.record(
+                LIBRARY_COVER_LOG_TAG,
+                "extract.start id=${book.id} type=${book.type} " +
+                    "existingCover=${book.coverImagePath} " +
+                    "sourceFolder=${book.sourceFolder} path=${book.path} " +
+                    "resolved=${book.path.resolveIosEpubSourcePath()}",
+            )
             // PDF cover/metadata extraction rasterizes a page through PDFium; keep it off the
             // UI thread and serialized with the shared reader pipeline (Android parity).
-            val presentation = withContext(Dispatchers.Default) {
-                if (book.type == FileType.PDF) {
+            val (presentation, coverPath) = withContext(Dispatchers.Default) {
+                val extracted = if (book.type == FileType.PDF) {
                     IosPdfiumRuntime.mutex.withLock { extractIosBookPresentation(book) }
                 } else {
                     extractIosBookPresentation(book)
                 }
+                // A comic's first page can be a multi-megabyte scan. Normalizing and
+                // writing it belongs here with extraction, not on the main thread.
+                val path = extracted.coverBytes
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { bytes -> persistIosGeneratedCover(book, bytes) }
+                extracted to path
             }
-            val coverPath = presentation.coverBytes
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { bytes -> persistIosGeneratedCover(book, bytes) }
+            IosDiagnosticLogStore.record(
+                LIBRARY_COVER_LOG_TAG,
+                "extract.done id=${book.id} coverBytes=${presentation.coverBytes?.size} " +
+                    "coverPath=$coverPath title=${presentation.title} series=${presentation.seriesName}",
+            )
             if (
                 presentation.title != null ||
                 presentation.author != null ||
                 presentation.seriesName != null ||
+                presentation.description != null ||
                 coverPath != null
             ) {
                 state = state.withUpdatedIosBook(
@@ -4793,10 +6638,38 @@ private fun ReaderIosApp(
                             ?: book.seriesName,
                         seriesIndex = presentation.seriesIndex?.takeIf { book.seriesIndex == null }
                             ?: book.seriesIndex,
+                        // Never clobber a description the user edited: only fill
+                        // a blank one, or one that still equals the extracted
+                        // original.
+                        description = presentation.description?.takeIf {
+                            book.description.isNullOrBlank() || book.description == book.originalDescription
+                        } ?: book.description,
                     ),
                 )
             }
+            // Written back into `state.rawLibraryBooks`, which is what the library
+            // grid reads. If this lands and the grid still shows no cover, the break
+            // is downstream of extraction and the render.result lines will say so.
+            val stored = state.rawLibraryBooks.firstOrNull { it.id == book.id }?.coverImagePath
+            IosDiagnosticLogStore.record(
+                LIBRARY_COVER_LOG_TAG,
+                "extract.state id=${book.id} coverImagePath=$stored",
+            )
         }
+        IosDiagnosticLogStore.record(
+            LIBRARY_COVER_LOG_TAG,
+            "extract.queue-drained attempted=${attempted.size} " +
+                // Books still pending but already attempted this session are the
+                // signature of the stale-key bug, so name them rather than only
+                // counting them.
+                "remainingPending=${pendingPresentationIds.size} " +
+                "blockedIds=" + state.rawLibraryBooks
+                    .filter { it.id in pendingPresentationIds }
+                    .filter { PresentationAttemptKey.of(it) in attempted }
+                    .take(MaxCoverQueueLogEntries)
+                    .joinToString { it.id }
+                    .ifBlank { "none" },
+        )
     }
 
     @Composable
@@ -4811,6 +6684,31 @@ private fun ReaderIosApp(
         val effectiveHostConfig = hostConfig.copy(isAppActive = bridge.appLifecycleState.isActive)
         val initialPdfReaderState = remember(effectiveHostConfig.sessionKey) {
             loadPersistedIosPdfReaderState(paneBook)
+        }
+        // Inside-files deep-link (fullscreen opens only; split panes never
+        // carry one). The host positions from the book copy + persisted-state
+        // override below, pre-loads the query, and seeds jump history.
+        // Latched per session: the host clears its pending copy on consume,
+        // which must not reset the live reader (its remember keys on the
+        // initial state value).
+        val librarySearchLink = remember(effectiveHostConfig.sessionKey) {
+            iosPendingLibrarySearchDeepLink?.takeIf { it.bookId == paneBook.id && !isSplitPane }
+        }
+        val positionedPaneBook = remember(paneBook, librarySearchLink) {
+            val target = librarySearchLink?.let { link ->
+                link.hit.pageIndex ?: link.hit.chapterIndex
+            }
+            if (target != null && target >= 0) paneBook.copy(lastPageIndex = target) else paneBook
+        }
+        val initialPdfReaderStateForLink = remember(initialPdfReaderState, librarySearchLink) {
+            val target = librarySearchLink?.let { link ->
+                link.hit.pageIndex ?: link.hit.chapterIndex
+            }
+            if (initialPdfReaderState != null && target != null && target >= 0) {
+                initialPdfReaderState.copy(pageIndex = target)
+            } else {
+                initialPdfReaderState
+            }
         }
         fun acceptsCurrentHostCallback(): Boolean {
             val key = effectiveHostConfig.sessionKey
@@ -4836,18 +6734,40 @@ private fun ReaderIosApp(
             }
         }
         SharedMobilePdfReaderHost(
-            book = paneBook,
+            book = positionedPaneBook,
             onBack = onBack,
             onOpenSplit = onOpenSplit,
+            // Android parity (PdfViewerScreen.showBanner): page-edit confirmations and reader
+            // errors surface in the app banner instead of being silent.
+            onBannerMessage = { message, isError ->
+                state = state.reduce(AppAction.BannerShown(BannerMessage(message, isError = isError)))
+            },
             readerAiAvailable = readerAiAvailable,
             readerExtrasState = readerExtrasState.copy(cloudTts = readerCloudTts.state),
             cloudTts = if (IosFeatureGating.SHOW_CLOUD_TTS) readerCloudTts else null,
-            cloudTtsModeEnabled = effectiveReaderAiSettings.ttsModel == com.aryan.reader.shared.GEMINI_CLOUD_TTS_MODEL_ID,
+            cloudTtsModeEnabled = effectiveReaderAiSettings.isCloudTtsModelEnabled(),
             onCloudTtsModeChange = ::updateCloudTtsMode,
             cloudTtsVoiceId = effectiveReaderAiSettings.ttsSpeakerId,
             onCloudTtsVoiceChange = ::updateCloudTtsVoice,
             onClearCloudTtsCache = readerCloudTts::clearCache,
+            cloudFishVoices = iosReaderFishVoices,
+            expectCloudFishVoices = iosExpectFishVoices,
+            cloudFishVoicesLoading = iosReaderFishVoicesLoading,
+            favoriteCloudVoiceIds = iosFavoriteCloudVoices,
+            onToggleFavoriteCloudVoice = { referenceId ->
+                iosFavoriteCloudVoices =
+                    toggleSharedMobileTtsVoiceFavorite(iosFavoriteCloudVoices, referenceId).also {
+                        iosSaveTtsFavoriteVoices(it)
+                    }
+            },
+            cloudVoiceLanguage = iosCloudVoiceLanguage,
+            onCloudVoiceLanguageChange = { language ->
+                iosCloudVoiceLanguage = language
+                iosSaveFishLanguageFilter(language)
+            },
+            onClearCloudVoiceSamples = readerCloudTts::clearVoiceSamples,
             onAiAction = ::runReaderAiAction,
+            onAiRecapAction = ::runReaderRecap,
             onAiResultDismiss = {
                 dismissReaderAiResult()
             },
@@ -4893,10 +6813,10 @@ private fun ReaderIosApp(
             onClosePdfTab = { tab ->
                 if (!pdfTabsEnabled || !acceptsCurrentHostCallback()) return@SharedMobilePdfReaderHost
                 val closingActiveTab = tab.id == state.activeTabBookId
-                state = state.withMobileBookClosed(tab.id)
+                state = state.withMobileBookClosed(ReaderTabKind.FIXED_LAYOUT, tab.id)
                 finishManagedExternalOpen(tab)
                 if (closingActiveTab) {
-                    val nextBook = state.activeTabBookId?.let { nextId ->
+                    val nextBook = state.activeTabFor(ReaderTabKind.FIXED_LAYOUT)?.let { nextId ->
                         state.rawLibraryBooks.firstOrNull { it.id == nextId }
                     }
                     if (nextBook == null) {
@@ -5013,6 +6933,7 @@ private fun ReaderIosApp(
                 if (activeReaderBook?.id == paneBook.id) activeReaderBook = persisted
             },
             knownTags = state.allTags,
+            onOpenTags = { book -> openTagEditorForBooks(setOf(book.id)) },
             pdfToolbarPreferences = pdfToolbarPreferences,
             onPdfToolbarPreferencesChange = { preferences ->
                 if (!acceptsCurrentHostCallback()) return@SharedMobilePdfReaderHost
@@ -5069,7 +6990,13 @@ private fun ReaderIosApp(
                 if (!acceptsCurrentHostCallback()) return@SharedMobilePdfReaderHost
                 state = state.reduce(AppAction.BannerShown(BannerMessage(message, isError = true)))
             },
-            initialReaderState = initialPdfReaderState,
+            initialReaderState = initialPdfReaderStateForLink,
+            librarySearchDeepLink = librarySearchLink,
+            onLibrarySearchDeepLinkConsumed = {
+                if (iosPendingLibrarySearchDeepLink?.bookId == paneBook.id) {
+                    iosPendingLibrarySearchDeepLink = null
+                }
+            },
             readerDefaultSettings = state.pdfReaderDefaultSettings,
             onReaderDefaultSettingsChange = { defaults ->
                 state = state.reduce(AppAction.PdfReaderDefaultSettingsChanged(defaults))
@@ -5125,7 +7052,10 @@ private fun ReaderIosApp(
                         persistIosPdfSidecarNow(currentBook, pdfState)
                     }
                 }
-                val updatedBook = currentBook.withIosPdfReaderProgress(pdfState)
+                val updatedBook = currentBook.withIosPdfReaderProgress(
+                    state = pdfState,
+                    spreadSettings = state.pdfReaderDefaultSettings,
+                )
                 if (updatedBook != currentBook) {
                     state = state.withUpdatedIosBook(updatedBook)
                     if (activeReaderBook?.id == paneBook.id) activeReaderBook = updatedBook
@@ -5148,6 +7078,11 @@ private fun ReaderIosApp(
                 NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = IosPdfAutoScrollSliderDefaultsKey)
             },
             onPdfAutoScrollBookChange = { updated ->
+                if (!acceptsCurrentHostCallback()) return@SharedMobilePdfReaderHost
+                state = state.withUpdatedIosBook(updated)
+                if (activeReaderBook?.id == paneBook.id) activeReaderBook = updated
+            },
+            onPdfThemeBookChange = { updated ->
                 if (!acceptsCurrentHostCallback()) return@SharedMobilePdfReaderHost
                 state = state.withUpdatedIosBook(updated)
                 if (activeReaderBook?.id == paneBook.id) activeReaderBook = updated
@@ -5188,6 +7123,7 @@ private fun ReaderIosApp(
         CompositionLocalProvider(
             LocalSharedStringResolver provides stringResolver,
             LocalUsePdfFileNameAsDisplayName provides state.usePdfFileNameAsDisplayName,
+            LocalSharedDeviceLayout provides bridge.iosDeviceLayout.toSharedDeviceLayout(),
         ) {
         Box(Modifier.fillMaxSize()) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -5210,6 +7146,8 @@ private fun ReaderIosApp(
                     onSeedColorChanged = { state = state.reduce(AppAction.AppSeedColorChanged(it)) },
                     onCustomThemeAdded = { state = state.reduce(AppAction.CustomAppThemeAdded(it)) },
                     onCustomThemeDeleted = { state = state.reduce(AppAction.CustomAppThemeDeleted(it)) },
+                    winterThemeEnabled = state.appWinterThemeEnabled,
+                    onWinterThemeChanged = { state = state.reduce(AppAction.AppWinterThemeChanged(it)) },
                     onDismiss = { showAppThemePanel = false },
                 )
             }
@@ -5219,33 +7157,57 @@ private fun ReaderIosApp(
                     onDismiss = { showTtsSettings = false },
                 )
             }
-            if (showIosTtsBookPicker) {
-                SharedMobileTtsBookPickerSheet(
-                    books = state.rawLibraryBooks,
-                    onBookSelected = { book ->
-                        showIosTtsBookPicker = false
-                        audiobookPlayer.stop()
-                        ttsListenController.start(
-                            book = book,
-                            policy = SharedTtsListenStartPolicy.RESUME,
-                            chapterIndex = null,
-                            replacements = state.readerTtsReplacementPreferences,
-                        )
+            if (showListenTtsVoiceSettings) {
+                SharedMobileReaderTtsSettingsSheet(
+                    tts = listenTtsAdapter,
+                    onDismiss = { showListenTtsVoiceSettings = false },
+                    // Android benchmark (`AudiobooksUi`): the audiobook player sheet's TTS voice
+                    // settings opens the same voice settings as the reader, so Listen gets the
+                    // engine switcher and the Cloud tabs it never had. Null still yields the
+                    // device-only branch, matching Android when the build serves no cloud TTS.
+                    cloudTts = if (IosFeatureGating.SHOW_CLOUD_TTS) readerCloudTts else null,
+                    // Listen's pinned mode, not the reader's: they can differ.
+                    cloudTtsModeEnabled = ttsListenController.cloudModeEnabled,
+                    onCloudTtsModeChange = ttsListenController::setCloudModeEnabled,
+                    // Listen's own cloud voice (own pick, else the reader's live speaker) —
+                    // reader and Listen stay separate surfaces, Android parity.
+                    cloudTtsVoiceId = ttsListenController.resolveListenCloudVoiceIdentifier(
+                        effectiveReaderAiSettings.ttsSpeakerId
+                    ) ?: effectiveReaderAiSettings.ttsSpeakerId,
+                    onCloudTtsVoiceChange = ttsListenController::setCloudVoiceIdentifier,
+                    onClearCloudTtsCache = readerCloudTts::clearCache,
+                    fishVoices = iosReaderFishVoices,
+                    expectFishVoices = iosExpectFishVoices,
+                    fishVoicesLoading = iosReaderFishVoicesLoading,
+                    favoriteCloudVoiceIds = iosFavoriteCloudVoices,
+                    onToggleFavoriteCloudVoice = { referenceId ->
+                        iosFavoriteCloudVoices =
+                            toggleSharedMobileTtsVoiceFavorite(iosFavoriteCloudVoices, referenceId).also {
+                                iosSaveTtsFavoriteVoices(it)
+                            }
                     },
-                    onDismiss = { showIosTtsBookPicker = false },
-                    coverContent = { book, coverModifier ->
-                        SharedMobileBookCover(
-                            book = book,
-                            selected = false,
-                            pinned = false,
-                            onTogglePinned = {},
-                            modifier = coverModifier,
-                            compact = true,
-                        )
+                    cloudVoiceLanguage = iosCloudVoiceLanguage,
+                    onCloudVoiceLanguageChange = { language ->
+                        iosCloudVoiceLanguage = language
+                        iosSaveFishLanguageFilter(language)
                     },
+                    onClearCloudVoiceSamples = readerCloudTts::clearVoiceSamples,
+                    // Streams into the same device log as the Listen controller so the TTS
+                    // settings can be diagnosed with a single tag. `ttsSettings.` prefixed
+                    // lines come from the shared panels.
+                    trace = { iosTtsListenLog("ttsSettings. $it") },
                 )
             }
             activeReaderBook?.let { book ->
+                // Touch-deadness correlation (auto-open after app restart vs
+                // manual open): launchedWith is the book the app restored at
+                // launch (null = no restore). Filter device logs for
+                // ReaderIosSession alongside ReaderTtsStart.
+                LaunchedEffect(book.id) {
+                    val message = "epub opened id=${book.id} launchedWith=${initialReaderBook?.id}"
+                    IosDiagnosticLogStore.record("ReaderIosSession", message)
+                    println("[ReaderIosSession] $message")
+                }
                 when (book.type) {
                     FileType.PDF -> {
                         if (pdfSplitWorkspace.isOpen) {
@@ -5343,6 +7305,23 @@ private fun ReaderIosApp(
                     FileType.ODT,
                     FileType.PPTX -> {
                         val readerBook = remember(book.id) { loadPersistedIosEpubBookState(book) }
+                        // Inside-files deep-link positions the reader at the
+                        // hit's chapter. Transient copy only: the reader's own
+                        // state reports persist the landing like a normal open,
+                        // while jump history keeps the true origin for Back.
+                        // Latched per book open: the host clears its pending
+                        // copy on consume, which must not move the live reader.
+                        val librarySearchLink = remember(book.id) {
+                            iosPendingLibrarySearchDeepLink?.takeIf { it.bookId == book.id }
+                        }
+                        val positionedReaderBook = remember(readerBook, librarySearchLink) {
+                            val targetChapter = librarySearchLink?.hit?.chapterIndex
+                            if (targetChapter != null && targetChapter >= 0) {
+                                readerBook.copy(readerPosition = ReaderLocator(chapterIndex = targetChapter))
+                            } else {
+                                readerBook
+                            }
+                        }
                         LaunchedEffect(readerBook.id, readerBrightness) {
                             if (book.type == FileType.MOBI) {
                                 iosMobiLog {
@@ -5352,11 +7331,43 @@ private fun ReaderIosApp(
                             bridge.setReaderBrightness(readerBrightness)
                         }
                         SharedMobileEpubReaderScreen(
-                            book = readerBook,
+                            book = positionedReaderBook,
                             streamPageLoader = opdsStreamPageLoader,
                             onBack = {
                                 closeActiveReader(book)
                             },
+                            librarySearchDeepLink = librarySearchLink,
+                            onLibrarySearchDeepLinkConsumed = {
+                                if (iosPendingLibrarySearchDeepLink?.bookId == book.id) {
+                                    iosPendingLibrarySearchDeepLink = null
+                                }
+                            },
+                            // Reflow tabs, separate from the PDF set so a tap always stays inside this
+                            // engine. A derived "Text view" session owns no tab, hence no strip.
+                            textTabs = if (state.isTabsEnabled) state.textOpenTabs else emptyList(),
+                            activeTextTabBookId = state.activeTextTabBookId,
+                            textTabsEnabled = state.isTabsEnabled,
+                            tabStripHidden = book.id.isDerivedReflowBookId() ||
+                                book.readerTabKind() != ReaderTabKind.TEXT,
+                            onOpenTextTab = { tab ->
+                                if (iosIsHostingReader(book) && tab.id != book.id) {
+                                    openLibraryBook(tab)
+                                }
+                            },
+                            onCloseTextTab = { tab ->
+                                if (iosIsHostingReader(book)) {
+                                    closeIosTextTab(tab, readerBookInHost = book)
+                                }
+                            },
+                            newTextTabCandidates = state.rawLibraryBooks.filter {
+                                it.readerTabKind() == ReaderTabKind.TEXT
+                            },
+                            onNewTextTabPicked = { tab ->
+                                if (iosIsHostingReader(book) && tab.id != book.id) {
+                                    openLibraryBook(tab)
+                                }
+                            },
+                            usePdfFileNameAsDisplayName = state.usePdfFileNameAsDisplayName,
                             onReaderStateChange = { snapshot ->
                                 val currentBook = activeReaderBook?.takeIf { it.id == book.id } ?: readerBook
                                 val sessionBook = currentBook.copy(
@@ -5366,6 +7377,8 @@ private fun ReaderIosApp(
                                     readerSettings = snapshot.settings,
                                     readerFormatIsLocal = snapshot.formatIsLocal,
                                     readerLocalFormatSettings = snapshot.localFormatSettings,
+                                    readerThemeIsLocal = snapshot.themeIsLocal,
+                                    readerLocalThemeSettings = snapshot.localThemeSettings,
                                     readerAutoScrollIsLocal = snapshot.autoScrollIsLocal,
                                     readerAutoScrollLocalSpeed = snapshot.autoScrollLocalSpeed,
                                     readerAutoScrollLocalMinSpeed = snapshot.autoScrollLocalMinSpeed,
@@ -5375,9 +7388,35 @@ private fun ReaderIosApp(
                                 )
                                 val updatedBook = currentBook.withReaderSessionState(sessionBook)
                                 if (updatedBook !== currentBook) {
+                                    logEpubPositionSave(
+                                        "event=persist bookId=${book.id} page=${snapshot.pageIndex}/${snapshot.pageCount} " +
+                                            "progress=${snapshot.progressPercent} locator=${snapshot.locator.epubPositionSummary()}"
+                                    )
                                     persistIosEpubBookState(updatedBook)
                                     activeReaderBook = updatedBook
                                     state = state.withUpdatedIosBook(updatedBook)
+                                    if (book.id.isDerivedReflowBookId()) {
+                                        val sourcePdfId = book.id.removeSuffix("_reflow")
+                                        val sourceBook = state.rawLibraryBooks
+                                            .firstOrNull { it.id == sourcePdfId }
+                                        if (sourceBook != null) {
+                                            val mirrored = sourceBook.withPdfReadingProgress(
+                                                pageIndex = sourceBook.lastPageIndex ?: 0,
+                                                progressPercentage = snapshot.progressPercent,
+                                            )
+                                            if (mirrored != sourceBook) {
+                                                state = state.withUpdatedIosBook(mirrored)
+                                                if (activeReaderBook?.id == sourcePdfId) {
+                                                    activeReaderBook = mirrored
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    logEpubPositionSave(
+                                        "event=persist_skip reason=unchanged bookId=${book.id} " +
+                                            "page=${snapshot.pageIndex} locator=${snapshot.locator.epubPositionSummary()}"
+                                    )
                                 }
                             },
                             onMetadataLoaded = { title, author ->
@@ -5393,6 +7432,7 @@ private fun ReaderIosApp(
                                 updateIosBookMetadata(updated)
                             },
                             knownTags = state.allTags,
+                            onOpenTags = { book -> openTagEditorForBooks(setOf(book.id)) },
                             onKeepScreenOnChange = bridge::setKeepScreenOn,
                             appIsActive = bridge.appLifecycleState.isActive,
                             appLifecycleEventId = bridge.appLifecycleState.eventId,
@@ -5438,32 +7478,98 @@ private fun ReaderIosApp(
                             onOpenDictionarySettings = { showDictionarySettingsSheet = true },
                             readerAiAvailable = readerAiAvailable,
                             readerExtrasState = readerExtrasState.copy(cloudTts = readerCloudTts.state),
-                            cloudTts = if (IosFeatureGating.SHOW_CLOUD_TTS) readerCloudTts else null,
-                            cloudTtsModeEnabled = effectiveReaderAiSettings.ttsModel == com.aryan.reader.shared.GEMINI_CLOUD_TTS_MODEL_ID,
-                            onCloudTtsModeChange = ::updateCloudTtsMode,
-                            cloudTtsVoiceId = effectiveReaderAiSettings.ttsSpeakerId,
-                            onCloudTtsVoiceChange = ::updateCloudTtsVoice,
-                            onClearCloudTtsCache = readerCloudTts::clearCache,
-                            initialTtsOverlaySize = loadIosReaderTtsOverlaySize(),
-                            onTtsOverlaySizePreferenceChange = ::persistIosReaderTtsOverlaySize,
-                            onAiAction = ::runReaderAiAction,
-                            onAiResultDismiss = {
-                                dismissReaderAiResult()
-                            },
-                            onOpenAiHub = {},
+            cloudTts = if (IosFeatureGating.SHOW_CLOUD_TTS) readerCloudTts else null,
+            cloudTtsModeEnabled = effectiveReaderAiSettings.isCloudTtsModelEnabled(),
+            onCloudTtsModeChange = ::updateCloudTtsMode,
+            cloudTtsVoiceId = effectiveReaderAiSettings.ttsSpeakerId,
+            onCloudTtsVoiceChange = ::updateCloudTtsVoice,
+            onClearCloudTtsCache = readerCloudTts::clearCache,
+            cloudFishVoices = iosReaderFishVoices,
+            expectCloudFishVoices = iosExpectFishVoices,
+            cloudFishVoicesLoading = iosReaderFishVoicesLoading,
+            favoriteCloudVoiceIds = iosFavoriteCloudVoices,
+            onToggleFavoriteCloudVoice = { referenceId ->
+                iosFavoriteCloudVoices =
+                    toggleSharedMobileTtsVoiceFavorite(iosFavoriteCloudVoices, referenceId).also {
+                        iosSaveTtsFavoriteVoices(it)
+                    }
+            },
+            cloudVoiceLanguage = iosCloudVoiceLanguage,
+            onCloudVoiceLanguageChange = { language ->
+                iosCloudVoiceLanguage = language
+                iosSaveFishLanguageFilter(language)
+            },
+            onClearCloudVoiceSamples = readerCloudTts::clearVoiceSamples,
+            initialTtsOverlaySize = loadIosReaderTtsOverlaySize(),
+            onTtsOverlaySizePreferenceChange = ::persistIosReaderTtsOverlaySize,
+            onAiAction = ::runReaderAiAction,
+            onAiRecapAction = ::runReaderRecap,
+            onAiResultDismiss = {
+                dismissReaderAiResult()
+            },
+            onOpenAiHub = {},
                             summaryCache = remember { SharedSummaryCache() },
                             aiCredits = if (IosFeatureGating.SHOW_WALLET_TOPUP) state.credits else null,
                             walletMicros = state.walletMicros,
                             walletMigrated = state.walletMigrated,
                             externalLocalTts = readerTtsEngine,
-                            onReaderTtsSessionChange = {
+                            mediaOverlayEngine = mediaOverlayEngine,
+                            // Same store Listen narration records into, so the two surfaces resume at
+                            // the same sentence.
+                            mediaOverlayNarrationProgressStore =
+                                IosMediaOverlayNarrationProgressStore.shared,
+            // Arbitration is the host's decision: it owns the audiobook and both TTS engines, and the
+            // reader screen only states the intent that narration is about to claim the output.
+            onMediaOverlayStarting = { listeningArbiter.onMediaOverlayStarting() },
+            onMediaOverlayStopped = { mediaOverlayEngine.stop() },
+            nowListening = nowListening,
+            onNowListeningTogglePlayback = {
+                when (nowListening?.activity) {
+                    SharedListeningActivity.IMPORTED_AUDIOBOOK -> audiobookPlayer.togglePlayPause()
+                    SharedListeningActivity.LISTEN_TTS -> ttsListenController.togglePlay()
+                    // Reader-owned narration never reaches here; the reader chrome owns it.
+                    SharedListeningActivity.LISTEN_NARRATION, null -> Unit
+                }
+            },
+            onNowListeningSkipBack = {
+                if (nowListening?.activity == SharedListeningActivity.LISTEN_TTS) {
+                    ttsListenController.previousChapter()
+                }
+            },
+            onNowListeningSkipForward = {
+                if (nowListening?.activity == SharedListeningActivity.LISTEN_TTS) {
+                    ttsListenController.nextChapter()
+                }
+            },
+            onNowListeningSkipChunkBack = {
+                if (nowListening?.activity == SharedListeningActivity.LISTEN_TTS) {
+                    ttsListenController.previousChunk()
+                }
+            },
+            onNowListeningSkipChunkForward = {
+                if (nowListening?.activity == SharedListeningActivity.LISTEN_TTS) {
+                    ttsListenController.nextChunk()
+                }
+            },
+            onNowListeningStop = {
+                when (nowListening?.activity) {
+                    SharedListeningActivity.IMPORTED_AUDIOBOOK -> audiobookPlayer.stop()
+                    SharedListeningActivity.LISTEN_TTS -> ttsListenController.stop()
+                    SharedListeningActivity.LISTEN_NARRATION -> mediaOverlayEngine.stop()
+                    null -> Unit
+                }
+            },
+            onReaderTtsSessionChange = {
                                 readerTtsMiniBarState = it
-                                // Android parity (sharedListeningHandoff): reader
-                                // read-aloud wins the audio output — stop any
-                                // competing playback when its session activates.
+                                // Android parity (sharedListeningHandoff): reader read-aloud
+                                // wins the audio output. Releasing Listen rather than stopping
+                                // it matters: they share the local engine, so stopping would
+                                // silence the session that just started.
                                 if (it != null) {
-                                    audiobookPlayer.stop()
-                                    ttsListenController.stop()
+                                    listeningArbiter.onTtsSessionActivated(
+                                        owner = SharedListeningSurface.READER_TTS,
+                                        engine = SharedTtsEngine.LOCAL,
+                                    )
                                 }
                             },
                             readerBrightness = readerBrightness,
@@ -5490,10 +7596,17 @@ private fun ReaderIosApp(
                                 readerAutoScrollMusicianMode = enabled
                                 persistIosReaderAutoScrollMusicianMode(enabled)
                             },
+                            initialAutoScrollAdvanceChapters = readerAutoScrollAdvanceChapters,
+                            onAutoScrollAdvanceChaptersPreferenceChange = { enabled ->
+                                readerAutoScrollAdvanceChapters = enabled
+                                persistIosReaderAutoScrollAdvanceChapters(enabled)
+                            },
                             initialPageSliderVisible = loadIosEpubPageSliderVisible(book.id),
                             onPageSliderVisibilityPreferenceChange = { visible ->
                                 persistIosEpubPageSliderVisible(book.id, visible)
                             },
+                            initialPerceptionLines = loadIosPerceptionLines(),
+                            onPerceptionLinesChange = ::persistIosPerceptionLines,
                             initialUseNativeVerticalRenderer = loadIosNativeVerticalRenderer(),
                             onUseNativeVerticalRendererPreferenceChange = ::persistIosNativeVerticalRenderer,
                             onTtsError = { message ->
@@ -5509,6 +7622,9 @@ private fun ReaderIosApp(
                                 persistIosReaderOrientation(mode)
                             },
                             onApplyReaderScreenOrientation = bridge::applyReaderOrientation,
+                            onExportAnnotations = { exportBook ->
+                                annotationExportBook = exportBook
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -5561,6 +7677,51 @@ private fun ReaderIosApp(
                         onDismiss = { showDictionaryUpsellDialog = false },
                     )
                 }
+                // Android parity (dialog_out_of_credits): empty wallet for a
+                // paid AI action. Get Pro / Top Up opens the Pro screen.
+                if (showOutOfBalanceDialog) {
+                    SharedMobileInfoConfirmationDialog(
+                        title = readerString(
+                            "dialog_out_of_credits_title",
+                            "Out of Balance",
+                        ),
+                        body = readerString(
+                            "dialog_out_of_credits_desc",
+                            "You don't have enough balance. Get Episteme Pro for 10 free Summaries per day, or top up your wallet to use Summaries, Cloud TTS and Story Recap.",
+                        ),
+                        confirmLabel = readerString("action_get_pro_or_add_credits", "Get Pro / Top Up"),
+                        dismissLabel = readerString("action_not_now", "Not now"),
+                        icon = { Icon(Icons.Default.Ai, contentDescription = null) },
+                        onConfirm = {
+                            showOutOfBalanceDialog = false
+                            utilityScreen = IosUtilityScreen.PRO
+                        },
+                        onDismiss = { showOutOfBalanceDialog = false },
+                    )
+                }
+                // Android parity (dialog_daily_spend_limit): fraud cap hit.
+                if (showSpendCapDialog) {
+                    SharedMobileInfoConfirmationDialog(
+                        title = readerString(
+                            "dialog_daily_spend_limit_title",
+                            "Daily spending cap reached",
+                        ),
+                        body = readerString(
+                            "dialog_daily_spend_limit_desc",
+                            "This safety cap protects your wallet from runaway or fraudulent spend. Balance: %1\$s. Resets in %2\$s.",
+                            formatMicrosUsd(state.walletMicros),
+                            formatSpendGuardCountdown(spendCapRetrySeconds),
+                        ),
+                        confirmLabel = readerString("action_get_pro_or_add_credits", "Get Pro / Top Up"),
+                        dismissLabel = readerString("action_not_now", "Not now"),
+                        icon = { Icon(Icons.Default.Ai, contentDescription = null) },
+                        onConfirm = {
+                            showSpendCapDialog = false
+                            utilityScreen = IosUtilityScreen.PRO
+                        },
+                        onDismiss = { showSpendCapDialog = false },
+                    )
+                }
                 pdfSplitPickerTarget?.let { target ->
                     IosPdfSplitPickerDialog(
                         books = iosPdfSplitPickerBooks(target),
@@ -5576,1438 +7737,932 @@ private fun ReaderIosApp(
                 return@Surface
             }
 
-            utilityScreen?.let { screen ->
-                when (screen) {
-                    IosUtilityScreen.ACCOUNT -> IosAccountScreen(
-                        account = bridge.accountState,
-                        onBack = {
-                            pendingCloudSyncSetup = false
-                            utilityScreen = null
-                        },
-                        onAuthenticate = bridge::requestAuthentication,
-                        onSignOut = { showSignOutConfirmation = true },
-                        onDeleteAccount = { showDeleteAccountConfirmation = true },
-                    )
-                    IosUtilityScreen.PRO -> IosLocalStoreKitScreen(
-                        store = bridge.localStoreKitState,
-                        account = bridge.accountState,
-                        onBack = { utilityScreen = null },
-                        onPurchase = bridge::requestLocalStoreKitPurchase,
-                        onRestore = bridge::requestLocalStoreKitRestore,
-                        // Android parity (`HomeScreen.AppDrawerContent.onSignInClick` ->
-                        // `viewModel.signIn`): trigger Apple sign-in directly instead of
-                        // opening the account screen.
-                        onSignInClick = { bridge.requestAuthentication("APPLE") },
-                    )
-                    IosUtilityScreen.DEVICES -> IosDeviceManagementScreen(
-                        devices = bridge.registeredDevices,
-                        isLoading = bridge.isDeviceManagementLoading,
-                        status = bridge.deviceManagementStatus,
-                        onBack = { utilityScreen = null },
-                        onRefresh = bridge::requestDeviceManagement,
-                        onRevoke = bridge::requestDeviceRevoke,
-                    )
-                    IosUtilityScreen.SETTINGS -> {
-                        val cloudSyncSetupIntent = resolveCloudSyncSetupIntent(
-                            isProUser = state.isProUser,
-                            providers = bridge.accountState.providers,
-                            hasGoogleDrivePermission = bridge.accountState.googleDriveAuthorized,
-                            requiresGoogle = IosFeatureGating.REQUIRES_GOOGLE_DRIVE_FOR_SYNC,
-                        )
-                        // Model build allocates section/item lists; remember on its
-                        // real inputs so unrelated state emissions (progress,
-                        // sync ticks) skip it. Android SettingsScreen parity.
-                        // readerString is composable, so the summary resolves
-                        // outside remember; appLanguageTag keys it.
-                        val languageSummary = sharedAppLanguageOption(state.appLanguageTag).let { option ->
-                            readerString(option.labelKey, sharedAppLanguageLabel(state.appLanguageTag))
-                        }
-                        val settingsModel = remember(
-                            bridge.isDebugBuild,
-                            bridge.accountState.uid,
-                            state.isProUser,
-                            cloudSyncSetupIntent,
-                            state.isTabsEnabled,
-                            state.isSyncEnabled,
-                            state.isFolderSyncEnabled,
-                            state.useStrictFileFilter,
-                            state.usePdfFileNameAsDisplayName,
-                            state.hideReaderAi,
-                            state.appLanguageTag,
+            @Composable
+            fun IosHomeRouteContent() {
+                // Android benchmark parity: Home drawer exposes AI keys and models.
+                val appDrawerCapabilities = iosGlobalDrawerCapabilities
+
+                @Composable
+                fun MainScaffoldContent() {
+                    SharedMobileMainScaffold { innerPadding ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
                         ) {
-                            sharedSettingsHubModel(
-                            SharedSettingsHubInput(
-                                platform = SharedSettingsPlatform.IOS,
-                                isDebugBuild = bridge.isDebugBuild,
-                                isSignedIn = bridge.accountState.uid != null,
-                                isProUser = state.isProUser,
-                                accountAvailable = true,
-                                includeAccountAuthActions = true,
-                                // Library sync is exposed on the CloudKit
-                                // backend; Android benchmark inputs are
-                                // unchanged.
-                                syncAvailable = IosFeatureGating.SHOW_CLOUD_SYNC,
-                                cloudSyncSetupIntent = cloudSyncSetupIntent,
-                                // Drive folder mirror is not ported to CloudKit.
-                                folderSyncAvailable = IosFeatureGating.SHOW_DRIVE_FOLDER_SYNC,
-                                aiSettingsAvailable = true,
-                                ttsSettingsAvailable = true,
-                                bookCacheMaintenanceAvailable = false,
-                                reflowCacheMaintenanceAvailable = true,
-                                includeLanguage = true,
-                                includeScreenCaptureProtection = false,
-                                // The destructive clear action deletes Drive +
-                                // Firestore content, which is not this CloudKit
-                                // silo, so it stays hidden until a CloudKit
-                                // zone reset exists.
-                                includeCloudLocalDataClear = IosFeatureGating.SHOW_CLOUD_DATA_CLEAR,
-                                // Account deletion is always available on iOS
-                                // (Apple review requirement); sync rows above
-                                // use their own backend flags.
-                                includeAccountDeletion = true,
-                                includeDiagnosticLogExport = true,
-                                includeHideReaderAi = true,
-                                supportProjectAvailable = true,
-                                isTabsEnabled = state.isTabsEnabled,
-                                isSyncEnabled = state.isSyncEnabled,
-                                isFolderSyncEnabled = state.isFolderSyncEnabled,
-                                useStrictFileFilter = state.useStrictFileFilter,
-                                includePdfFileNameDisplayName = true,
-                                usePdfFileNameAsDisplayName = state.usePdfFileNameAsDisplayName,
-                                hideReaderAi = state.hideReaderAi,
-                                // Android parity: the settings summary shows the
-                                // translated language name, not the English one.
-                                languageSummary = languageSummary,
-                            )
-                          )
-                        }
-                        val settingsPage = remember(settingsModel, settingsDestination) {
-                            settingsModel.page(settingsDestination)
-                        }
-                         Scaffold(
-                             topBar = {
-                                 SharedMobileTopAppBar(
-                                     title = { Text(readerLiteral(settingsPage.title)) },
-                                     navigationIcon = {
-                                         IconButton(onClick = ::navigateIosSettingsUp) {
-                                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = readerString("action_back", "Back"))
-                                         }
-                                     },
-                                 )
-                             },
-                             contentWindowInsets = WindowInsets.navigationBars
-                         ) { settingsPadding ->
-                         SharedSettingsHub(
-                            model = settingsModel,
-                            query = settingsQuery,
-                            onQueryChange = { settingsQuery = it },
-                            showTopBar = false,
-                            modifier = Modifier.fillMaxSize().padding(settingsPadding),
-                            readerDefaultSettings = state.readerDefaultSettings,
-                            onReaderDefaultSettingsChange = {
-                                state = state.reduce(AppAction.ReaderDefaultSettingsChanged(it))
-                            },
-                            pdfReaderDefaultSettings = state.pdfReaderDefaultSettings,
-                            onPdfReaderDefaultSettingsChange = {
-                                state = state.reduce(AppAction.PdfReaderDefaultSettingsChanged(it))
-                            },
-                            ttsReplacementPreferences = state.readerTtsReplacementPreferences,
-                            onTtsReplacementPreferencesChange = {
-                                state = state.reduce(AppAction.ReaderTtsReplacementPreferencesChanged(it))
-                            },
-                            readerToolbarPreferences = state.readerToolbarPreferences,
-                            onReaderToolbarPreferencesChange = {
-                                state = state.reduce(AppAction.ReaderToolbarPreferencesChanged(it))
-                            },
-                            customFonts = state.customFonts,
-                            customReaderThemes = state.customReaderThemes,
-                            onCustomReaderThemesChange = {
-                                state = state.reduce(AppAction.CustomReaderThemesChanged(it))
-                            },
-                            destination = settingsDestination,
-                            onDestinationChange = { settingsDestination = it },
-                            onBack = { navigateIosSettingsUp() },
-                            onAction = { action ->
-                                // Android parity (SettingsScreen.kt:385-398): FOLDER_SYNC
-                                // opens the cloud-folder selection surface and
-                                // nulls the legacy toggle mutation. Toggling
-                                // the local-indexing switch merely by opening
-                                // the dialog would diverge from Android.
-                                val portableMutation = if (action == SharedSettingsAction.FOLDER_SYNC) {
-                                    null
-                                } else {
-                                    planMobileSettingsMutation(
-                                        action = action,
-                                        state = MobileSettingsMutationState(
-                                            tabsEnabled = state.isTabsEnabled,
-                                            strictFileFilterEnabled = state.useStrictFileFilter,
-                                            pdfFileNameAsDisplayName = state.usePdfFileNameAsDisplayName,
-                                            folderSyncEnabled = state.isFolderSyncEnabled,
-                                            hideReaderAi = state.hideReaderAi,
-                                        ),
-                                    )
-                                }
-                                when (portableMutation) {
-                                    is MobileSettingsMutation.SetTabsEnabled -> {
-                                        state = state.reduce(AppAction.TabsEnabledChanged(portableMutation.enabled))
-                                    }
-                                    is MobileSettingsMutation.ChangeStrictFileFilter -> {
-                                        when (portableMutation.effect) {
-                                            MobileStrictFileFilterEffect.DISABLE -> {
-                                                state = state.copy(useStrictFileFilter = false)
+                            when (selectedPage) {
+                                SharedMobileMainDestination.HOME -> SharedMobileHomeScreen(
+                                    state = state,
+                                    actions = object : SharedMobileHomeActions {
+                                        override fun importBooks() = onImportBooks()
+                                        override fun openBook(book: BookItem) = openLibraryBook(book)
+                                        override fun longPressBook(book: BookItem) {
+                                            state = state.toggleBookSelection(book.id)
+                                        }
+                                        override fun openDrawer() {
+                                            scope.launch { drawerState.open() }
+                                        }
+                                        override fun openSearch() {
+                                            selectMainPage(SharedMobileMainDestination.LIBRARY)
+                                            state = state.withMobileLibrarySearchActive(true)
+                                        }
+                                        override fun navigateToFolderSync() {
+                                            openIosFolderSync()
+                                        }
+                                        override fun refresh() {
+                                            refreshFolders()
+                                            if (state.isSyncEnabled) {
+                                                requestCloudSyncIfEligible()
+                                            } else {
+                                                showMessage("Refreshing local folders")
                                             }
-                                            MobileStrictFileFilterEffect.CONFIRM_ENABLE -> {
+                                        }
+                                        override fun clearSelection() {
+                                            state = state.copy(selectedBookIds = emptySet())
+                                        }
+                                        override fun selectAll() {
+                                            state = SharedLibraryEditor.toggleVisibleBookSelectionInState(
+                                                state = state,
+                                                visibleBookIds = state.mobileRecentBooks().map { it.id },
+                                            )
+                                        }
+                                        override fun closeTab(book: BookItem) {
+                                            closeHomeTab(book)
+                                        }
+                                        override fun closeAllTabs() {
+                                            closeAllHomeTabs()
+                                        }
+                                        override fun reorderTabs(
+                                            kind: ReaderTabKind,
+                                            orderedBookIds: List<String>,
+                                        ) {
+                                            reorderHomeTabs(kind, orderedBookIds)
+                                        }
+                                        override fun togglePinned(book: BookItem) {
+                                            state = state.toggleHomePinned(book.id)
+                                        }
+                                        override fun toggleSelectedPins() {
+                                            SharedLibraryEditor.toggleSelectedPinsInState(
+                                                state = state,
+                                                bookIds = state.selectedBookIds,
+                                                isHome = true,
+                                            )?.let { state = it }
+                                        }
+                                        override fun removeSelectedBooksFromRecents() {
+                                            SharedLibraryEditor.removeBooksFromRecentsInState(
+                                                state = state,
+                                                bookIds = state.selectedBookIds,
+                                            )?.let { state = it }
+                                        }
+                                        override fun addSelectedBooksToShelves(shelfIds: Set<String>) {
+                                            SharedLibraryEditor.addBooksToShelvesInState(
+                                                state = state,
+                                                bookIds = state.selectedBookIds,
+                                                shelfIds = shelfIds
+                                            )?.let { state = it }
+                                        }
+                                        override fun createShelfFromSelectedBooks(name: String) {
+                                            state = state.createIosShelf(name, state.selectedBookIds)
+                                            selectMainPage(SharedMobileMainDestination.LIBRARY)
+                                            selectLibraryTab(SharedMobileLibraryTab.SHELVES)
+                                        }
+                                        override fun updateBook(book: BookItem) {
+                                            updateIosBookMetadata(book)
+                                            bridge.consumeImportedCover()
+                                        }
+                                        override fun saveBook(book: BookItem) {
+                                            if (!bridge.exportFile(book.path.orEmpty())) {
+                                                showMessage("The original file is not available to save")
+                                            }
+                                        }
+                                        override fun shareBook(book: BookItem) {
+                                            if (!bridge.shareFile(book.path.orEmpty())) {
+                                                showMessage("The original file is not available to share")
+                                            }
+                                        }
+                                        override fun exportAnnotations(book: BookItem) {
+                                            annotationExportBook = book
+                                        }
+                                        override fun importCover() = onImportCover()
+                                        override fun createAndAssignTag(name: String) {
+                                            SharedLibraryEditor.createAndAssignTagInState(
+                                                state = state,
+                                                name = name,
+                                                bookIds = state.selectedBookIds,
+                                            )?.let { state = it }
+                                        }
+                                        override fun toggleTagForSelectedBooks(tagId: String, assign: Boolean) {
+                                            SharedLibraryEditor.toggleTagForBooksInState(
+                                                state = state,
+                                                tagId = tagId,
+                                                bookIds = state.selectedBookIds,
+                                                assign = assign,
+                                            )?.let { state = it }
+                                        }
+                                        override fun deleteTag(tagId: String) {
+                                            SharedLibraryEditor.deleteTagInState(state, tagId)?.let { state = it }
+                                        }
+                                        override fun openSettings() {
+                                            utilityScreen = IosUtilityScreen.SETTINGS
+                                        }
+                                        override fun openAppTheme() {
+                                            showAppThemePanel = true
+                                        }
+                                        override fun openAbout() {
+                                            utilityScreen = IosUtilityScreen.ABOUT
+                                        }
+                                        override fun openLanguage() {
+                                            languageReturnScreen = null
+                                            utilityScreen = IosUtilityScreen.LANGUAGE
+                                        }
+                                        override fun toggleTabs() {
+                                            setMobileTabsEnabled(!state.isTabsEnabled)
+                                        }
+                                        override fun openExternalFileBehavior() {
+                                            showExternalFileBehaviorDialog = true
+                                        }
+                                        override fun toggleStrictFileFilter() {
+                                            if (state.useStrictFileFilter) {
+                                                state = state.copy(useStrictFileFilter = false)
+                                            } else {
                                                 showStrictFilterConfirmation = true
                                             }
                                         }
-                                    }
-                                    is MobileSettingsMutation.SetPdfFileNameAsDisplayName -> {
-                                        state = state.copy(usePdfFileNameAsDisplayName = portableMutation.enabled)
-                                    }
-                                    is MobileSettingsMutation.SetFolderSyncEnabled -> {
-                                        setFolderSyncEnabled(portableMutation.enabled)
-                                    }
-                                    is MobileSettingsMutation.SetHideReaderAi -> state = state.copy(hideReaderAi = portableMutation.hidden)
-                                    null -> Unit
-                                }
-                                when (action) {
-                                    SharedSettingsAction.APP_THEME -> showAppThemePanel = true
-                                    SharedSettingsAction.LANGUAGE -> {
-                                        languageReturnScreen = IosUtilityScreen.SETTINGS
-                                        utilityScreen = IosUtilityScreen.LANGUAGE
-                                    }
-                                    SharedSettingsAction.CUSTOM_FONTS -> utilityScreen = IosUtilityScreen.FONTS
-                                    SharedSettingsAction.SIGN_IN -> utilityScreen = IosUtilityScreen.ACCOUNT
-                                    SharedSettingsAction.SIGN_OUT -> showSignOutConfirmation = true
-                                    SharedSettingsAction.DELETE_ACCOUNT -> showDeleteAccountConfirmation = true
-                                    SharedSettingsAction.CLOUD_SYNC -> {
-                                        val enabled = !state.isSyncEnabled
-                                        if (!enabled) {
-                                            state = state.reduce(AppAction.SyncEnabledChanged(enabled))
-                                        } else {
-                                            when (cloudSyncSetupRoute(cloudSyncSetupIntent)) {
-                                                CloudSyncSetupRoute.TOGGLE_SYNC -> {
-                                                    state = state.reduce(AppAction.SyncEnabledChanged(true))
-                                                    requestCloudSyncIfEligible()
-                                                }
-                                                CloudSyncSetupRoute.OPEN_PRO -> {
-                                                    pendingCloudSyncSetup = false
-                                                    utilityScreen = IosUtilityScreen.PRO
-                                                }
-                                                CloudSyncSetupRoute.OPEN_ACCOUNT -> {
-                                                    pendingCloudSyncSetup = true
-                                                    utilityScreen = IosUtilityScreen.ACCOUNT
-                                                }
-                                                CloudSyncSetupRoute.AUTHORIZE_GOOGLE_DRIVE -> {
-                                                    pendingCloudSyncSetup = true
-                                                    showMessage(
-                                                        stringResolver.string(
-                                                            "account_authorize_google_drive",
-                                                            "Authorize Google Drive to enable full library sync.",
-                                                        )
-                                                    )
-                                                    bridge.requestAuthentication("GOOGLE")
-                                                }
+                                        override fun togglePdfFileNameDisplay() {
+                                            state = state.copy(
+                                                usePdfFileNameAsDisplayName = !state.usePdfFileNameAsDisplayName
+                                            )
+                                        }
+                                        override fun toggleReaderAi() {
+                                            state = state.copy(hideReaderAi = !state.hideReaderAi)
+                                        }
+                                        override fun clearReflowCache() {
+                                            showClearReflowCacheConfirmation = true
+                                        }
+                                        override fun exportLogs() {
+                                            if (!bridge.exportDiagnosticLogs()) {
+                                                showMessage("Unable to export diagnostic logs")
                                             }
                                         }
-                                    }
-                                    SharedSettingsAction.HELP_FEEDBACK -> utilityScreen = IosUtilityScreen.FEEDBACK
-                                    SharedSettingsAction.SUPPORT -> utilityScreen = IosUtilityScreen.SUPPORT
-                                    SharedSettingsAction.ABOUT -> utilityScreen = IosUtilityScreen.ABOUT
-                                    SharedSettingsAction.AI_SETTINGS -> utilityScreen = IosUtilityScreen.AI_SETTINGS
-                                    SharedSettingsAction.DEVICE_MANAGEMENT -> utilityScreen = IosUtilityScreen.DEVICES
-                                    SharedSettingsAction.RECENT_LIMIT -> showRecentLimitDialog = true
-                                    SharedSettingsAction.EXTERNAL_FILE_BEHAVIOR -> {
-                                        showExternalFileBehaviorDialog = true
-                                    }
-                                    SharedSettingsAction.TTS_SETTINGS -> {
-                                        showTtsSettings = true
-                                    }
-                                    SharedSettingsAction.CLEAR_REFLOW_CACHE -> {
-                                        showClearReflowCacheConfirmation = true
-                                    }
-                                    SharedSettingsAction.TEXT_READER_DEFAULTS,
-                                    SharedSettingsAction.PDF_READER_DEFAULTS,
-                                    SharedSettingsAction.READER_TOOLBAR,
-                                    SharedSettingsAction.TTS_REPLACEMENTS,
-                                    SharedSettingsAction.LOCAL_OVERRIDE_NOTE,
-                                    SharedSettingsAction.TABS_TOGGLE,
-                                    SharedSettingsAction.STRICT_FILE_FILTER,
-                                    SharedSettingsAction.PDF_FILENAME_DISPLAY_NAME,
-                                    SharedSettingsAction.HIDE_READER_AI -> Unit
-                                    SharedSettingsAction.FOLDER_SYNC -> openIosFolderSync()
-                                    // Intentional platform differences (IosSettingsParity.kt): hidden by the
-                                    // shared settings model (includeScreenCaptureProtection=false,
-                                    // bookCacheMaintenanceAvailable=false), so unreachable — no error toast.
-                                    SharedSettingsAction.SCREEN_CAPTURE_PROTECTION,
-                                    SharedSettingsAction.CLEAR_BOOK_CACHE -> Unit
-                                    SharedSettingsAction.CLEAR_CLOUD_LOCAL_DATA -> {
-                                        showClearCloudLocalDataConfirmation = true
-                                    }
-                                    // DEBUG_ONLY per IosSettingsParity.kt: hidden unless debug Android,
-                                    // so unreachable on iOS — no error toast.
-                                    SharedSettingsAction.TEST_PANEL_DETECTION,
-                                    SharedSettingsAction.TEST_SPEECH_BUBBLE_DETECTION,
-                                    SharedSettingsAction.DEBUG_ACTIONS -> Unit
-                                    SharedSettingsAction.EXPORT_LOGS -> {
-                                        if (!bridge.exportDiagnosticLogs()) {
-                                            showMessage("Unable to export diagnostic logs")
-                                        }
-                                    }
-                                }
-                            },
-                         )
-                         }
-                    }
-                    IosUtilityScreen.FONTS -> {
-                        val selectedCountLabel = readerString("items_selected_count", "%1\$d selected")
-                        val fileCountLabel = readerString("file_count_one", "%1\$d file")
-                        val fileCountLabelPlural = readerString("file_count_other", "%1\$d files")
-                        val deleteSingleBodyLabel = readerString("desktop_delete_font_desc", "Delete %1\$s? Books using it will fall back to the default font.")
-                        val deleteMultipleBodyLabel = readerString("dialog_delete_fonts_desc", "Delete %1\$d fonts? Books using them will fall back to the default font.")
-                        SharedMobileFontsScreen(
-                            fonts = state.customFonts,
-                            appFontPreference = state.appFontPreference,
-                            showGoogleFontsOption = true,
-                            isLoading = false,
-                            strings = SharedMobileFontsStrings(
-                                title = readerString("custom_fonts", "Custom fonts"),
-                                backDescription = readerString("action_back", "Back"),
-                                selectAllDescription = readerString("select_all", "Select all"),
-                                selectedCount = { count -> selectedCountLabel.replace("%1\$d", count.toString()) },
-                                clearSelectionDescription = readerString("clear_selection", "Clear selection"),
-                                deleteDescription = readerString("action_delete", "Delete"),
-                                googleFonts = readerString("google_fonts", "Google Fonts"),
-                                importFont = readerString("import_font", "Import font"),
-                                emptyTitle = readerString("no_custom_fonts", "No custom fonts"),
-                                emptyMessage = readerString("import_fonts_desc", "Import TTF, OTF, or WOFF2 files to use them in books."),
-                                selectFile = readerString("empty_select_file", "Select file"),
-                                browseGoogleFonts = readerString("action_browse_google_fonts", "Browse Google Fonts"),
-                                previewText = readerString("font_preview_text", "The quick brown fox jumps over the lazy dog"),
-                                previewError = readerString("font_preview_error", "Preview unavailable"),
-                                variableWeight = readerString("font_variable_weight", "Variable weight"),
-                                fileCount = { count ->
-                                    (if (count == 1) fileCountLabel else fileCountLabelPlural).replace("%1\$d", count.toString())
-                                },
-                                deleteSingleTitle = readerString("dialog_delete_font", "Delete font?"),
-                                deleteMultipleTitle = readerString("dialog_delete_fonts", "Delete fonts?"),
-                                deleteSingleBody = { name -> deleteSingleBodyLabel.replace("%1\$s", name) },
-                                deleteMultipleBody = { count -> deleteMultipleBodyLabel.replace("%1\$d", count.toString()) },
-                                cancelAction = readerString("action_cancel", "Cancel"),
-                            ),
-                            onBackClick = { utilityScreen = null },
-                            onImportFonts = onImportFonts,
-                            onDeleteFonts = { fontIds ->
-                                val fontsToDelete = state.customFonts.filter { it.id in fontIds }
-                                fontsToDelete.forEach { font ->
-                                    bridge.deleteImportedFont(font.path)
-                                }
-                                state = state.reduce(
-                                    AppAction.CustomFontsChanged(state.customFonts.filterNot { it.id in fontIds })
-                                )
-                            },
-                            onAppFontPreferenceChange = {
-                                state = state.reduce(AppAction.AppFontPreferenceChanged(it))
-                            },
-                            fontFamilyForPreview = { font ->
-                                font?.path?.let { path ->
-                                    runCatching {
-                                        val family = FontFamily(
-                                            Font(identity = "app-font-${font.id}", getData = {
-                                                NSData.dataWithContentsOfFile(path)?.toByteArray()
-                                                    ?: error("font file unavailable: $path")
-                                            })
-                                        )
-                                        family
-                                    }.getOrNull()
-                                }
-                            },
-                            googleFontsSheet = { onDismiss ->
-                                val noMatchesLabel = readerString("google_fonts_no_matches", "No fonts match \"%1\$s\"")
-                                SharedGoogleFontsBottomSheet(
-                                    onDismiss = onDismiss,
-                                    existingFontNames = state.customFonts.filterNot { it.isDeleted }.map { it.displayName },
-                                    getFullFontList = { googleFontNames },
-                                    onDownloadFont = { fontName, onComplete ->
-                                        downloadGoogleFont(fontName, onComplete)
                                     },
-                                    labels = SharedGoogleFontsLabels(
-                                        title = readerString("action_browse_google_fonts", "Browse Google Fonts"),
-                                        searchPlaceholder = readerString("google_fonts_search_placeholder", "Search fonts"),
-                                        popularChoices = readerString("google_fonts_popular_choices", "Popular choices"),
-                                        noMatches = { query -> noMatchesLabel.replace("%1\$s", query) },
-                                        alreadyDownloadedContentDescription = readerString(
-                                            "content_desc_already_downloaded",
-                                            "Already downloaded",
-                                        ),
-                                        downloadContentDescription = readerString("action_download", "Download"),
+                                    importedCoverPath = bridge.importedCoverPath,
+                                    homeOverflowCapabilities = SharedMobileHomeOverflowCapabilities(
+                                        readerAi = true,
+                                        clearReflowCache = true,
+                                        exportLogs = true,
+                                        fpsOverlay = bridge.isDebugBuild,
                                     ),
+                                    fpsOverlayEnabled = fpsOverlayEnabled,
+                                    onFpsOverlayToggle = {
+                                        val next = !fpsOverlayEnabled
+                                        fpsOverlayEnabled = next
+                                        IosDebugFpsStore.setEnabled(next)
+                                    },
+                                    modifier = Modifier.fillMaxSize()
                                 )
-                            },
-                            platformBackHandler = { _, _ -> },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    IosUtilityScreen.AI_SETTINGS -> {
-                        var iosFishVoices by remember { mutableStateOf(emptyList<com.aryan.reader.shared.ReaderFishVoice>()) }
-                        var iosFishVoicesLoading by remember { mutableStateOf(false) }
-                        var iosFavoriteFishVoices by remember { mutableStateOf(iosLoadTtsFavoriteVoices()) }
-                        var iosFishLanguageFilter by remember { mutableStateOf(iosLoadFishLanguageFilter()) }
-                        LaunchedEffect(
-                            effectiveReaderAiSettings.fishKey,
-                            bridge.accountState.uid,
-                            bridge.accountState.authToken,
-                        ) {
-                            iosFishVoicesLoading = true
-                            iosFishVoices = iosFetchFishVoices(
-                                fishKey = effectiveReaderAiSettings.fishKey,
-                                workerBaseUrl = IOS_TTS_WORKER_URL,
-                                authToken = bridge.accountState.authToken,
-                            )
-                            iosFishVoicesLoading = false
-                        }
-                        SharedAiSettingsScreen(
-                        settings = effectiveReaderAiSettings,
-                        maskedKeys = readerAiSettingsStore.maskedKeys(),
-                        strings = SharedAiSettingsStrings(
-                            // Cloud TTS ships on iOS now, so the full title applies.
-                            title = if (IosFeatureGating.SHOW_CLOUD_TTS) {
-                                readerString("ai_settings_title", "AI and cloud TTS")
-                            } else {
-                                readerString("ai_settings_title_no_cloud_tts", "AI settings")
-                            },
-                            backDescription = readerString("action_back", "Back"),
-                            savedKeys = readerString("ai_settings_saved_keys", "Saved API keys"),
-                            noKeySaved = readerString("ai_settings_no_key_saved", "No key saved"),
-                            addOrReplaceKey = readerString("ai_settings_add_or_replace_key", "Add or replace a key"),
-                            providerLabel = readerString("label_provider", "Provider"),
-                            apiKeyLabel = readerString("label_api_key", "API key"),
-                            saveKey = readerString("ai_settings_save_key", "Save key"),
-                            useOneModel = readerString("ai_settings_use_one_model", "Use one model for all AI features"),
-                            useOneModelDescription = readerString(
-                                "ai_settings_use_one_model_desc",
-                                "Use the same model for definitions, summaries, and recaps.",
-                            ),
-                            allFeatures = readerString("ai_settings_all_features", "All AI features"),
-                            allFeaturesDescription = readerString("ai_settings_all_features_desc", "Choose the default text model."),
-                            smartDictionary = readerString("ai_settings_smart_dictionary", "Smart dictionary"),
-                            smartDictionaryDescription = readerString(
-                                "ai_settings_smart_dictionary_desc",
-                                "Define selected words and passages.",
-                            ),
-                            summaries = readerString("ai_settings_summaries", "Summaries"),
-                            summariesDescription = readerString("ai_settings_summaries_desc", "Generate concise summaries."),
-                            recaps = readerString("ai_settings_recaps", "Recaps"),
-                            recapsDescription = readerString("ai_settings_recaps_desc", "Catch up from earlier reading context."),
-                            cloudTts = readerString("credits_cloud_tts_title", "Cloud TTS"),
-                            cloudTtsDescription = readerString(
-                                "ai_settings_cloud_tts_desc",
-                                "Natural reading aloud via the wallet when signed in, or your own Gemini/Fish key.",
-                            ),
-                            modelLabel = readerString("label_model", "Model"),
-                            noModelSelected = readerString("ai_settings_no_model_selected", "No model selected"),
-                            saveDialogDescription = readerString(
-                                "dialog_save_key_desc",
-                                "The key is stored securely in the iOS Keychain.",
-                            ),
-                            deleteDialogDescription = readerString(
-                                "dialog_delete_key_desc",
-                                "This removes the saved key from this device.",
-                            ),
-                            saveAction = readerString("action_save", "Save"),
-                            deleteAction = readerString("action_delete", "Delete"),
-                            cancelAction = readerString("action_cancel", "Cancel"),
-                            providerLabels = mapOf("gemini" to "Gemini", "groq" to "Groq", "fish" to "Fish Audio"),
-                            saveDialogTitle = { provider ->
-                                stringResolver.string("dialog_save_provider_key", "Save %1\$s key?", provider)
-                            },
-                            deleteDialogTitle = { provider ->
-                                stringResolver.string("dialog_delete_provider_key", "Delete %1\$s key?", provider)
-                            },
-                            deleteKeyDescription = { provider ->
-                                stringResolver.string("content_desc_delete_provider_key", "Delete saved %1\$s key", provider)
-                            },
-                            languageFilterLabel = readerString("tts_language_filter", "Language"),
-                            favoritesLabel = readerString("tts_favorites", "Favorites"),
-                            allLanguagesLabel = readerString("filter_all", "All"),
-                            noFishVoicesFound = readerString(
-                                "ai_settings_no_fish_voices",
-                                "No Fish voices found. Save a Fish API key and create voices at fish.audio.",
-                            ),
-                            noFavoriteVoices = readerString(
-                                "tts_no_favorite_voices",
-                                "No favorite voices yet. Tap the star on any voice to add it here.",
-                            ),
-                            noVoicesForLanguage = { _ ->
-                                stringResolver.string("tts_no_voices_for_language", "No voices found for this language.")
-                            },
-                            addFavoriteDescription = readerString("tts_add_favorite", "Add to favorites"),
-                            removeFavoriteDescription = readerString("tts_remove_favorite", "Remove from favorites"),
-                        ),
-                        onBackClick = { utilityScreen = null },
-                        onSaveKey = { provider, key ->
-                            readerAiSettingsStore.saveKey(provider, key)
-                            readerAiSettings = readerAiSettingsStore.load()
-                        },
-                        onDeleteKey = { provider ->
-                            readerAiSettingsStore.deleteKey(provider)
-                            readerAiSettings = readerAiSettingsStore.load()
-                        },
-                        onSettingsChange = { updated ->
-                            readerAiSettings = updated.sanitized()
-                            readerAiSettingsStore.save(readerAiSettings)
-                        },
-                        cloudCacheSummary = readerCloudTts.state.cacheSummary,
-                        onClearCloudTtsCache = readerCloudTts::clearCache,
-                        showCloudTts = IosFeatureGating.SHOW_CLOUD_TTS,
-                        fishVoices = iosFishVoices,
-                        fishVoicesLoading = iosFishVoicesLoading,
-                        favoriteFishVoiceIds = iosFavoriteFishVoices,
-                        onToggleFavoriteFishVoice = { referenceId ->
-                            iosFavoriteFishVoices =
-                                if (referenceId in iosFavoriteFishVoices) {
-                                    iosFavoriteFishVoices - referenceId
-                                } else {
-                                    iosFavoriteFishVoices + referenceId
-                                }
-                            iosSaveTtsFavoriteVoices(iosFavoriteFishVoices)
-                        },
-                        fishLanguageSelection = iosFishLanguageFilter,
-                        onFishLanguageSelectionChange = { selection ->
-                            iosFishLanguageFilter = selection
-                            iosSaveFishLanguageFilter(selection)
-                        },
-                        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-                    )
-                    }
-                    IosUtilityScreen.LANGUAGE -> IosUtilityPage(title = readerString("options_language", "Language"), onBack = { utilityScreen = languageReturnScreen }) {
-                        // Android parity: the same search-filtered, radio-buttoned
-                        // list as HomeScreen's LanguageSelectionDialog, with the
-                        // localized labels resolving from the Android catalog.
-                        SharedMobileLanguageSelectionList(
-                            selectedTag = state.appLanguageTag,
-                            onSelect = { tag ->
-                                state = state.copy(appLanguageTag = tag)
-                                utilityScreen = languageReturnScreen
-                            },
-                            modifier = Modifier.fillMaxSize().statusBarsPadding(),
-                        )
-                    }
-                    IosUtilityScreen.FEEDBACK -> IosUtilityPage(title = readerString("feedback_title", "Feedback"), onBack = { utilityScreen = null }) {
-                        SharedHelpFeedbackScreen(
-                            onOpenGitHubIssues = {
-                                openSharedMobileExternalUrl("https://github.com/Aryan-Raj3112/episteme/issues")
-                            },
-                            onEmailSupport = {
-                                openSharedMobileExternalUrl("mailto:epistemereader@gmail.com?subject=Episteme%20iOS%20feedback")
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    IosUtilityScreen.SUPPORT -> IosUtilityPage(title = readerString("support_project", "Support the project"), onBack = { utilityScreen = null }) {
-                        SharedSupportProjectScreen(
-                            onOpenGitHubSponsors = {
-                                openSharedMobileExternalUrl("https://github.com/sponsors/Aryan-Raj3112")
-                            },
-                            onOpenPatreon = {
-                                openSharedMobileExternalUrl("https://www.patreon.com/c/epistemereader")
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    IosUtilityScreen.ABOUT -> IosUtilityPage(title = readerString("about_title", "About"), onBack = { utilityScreen = null }) {
-                        SharedAboutScreen(
-                            versionName = iosAppVersionName(),
-                            buildLabel = iosAppBuildLabel(),
-                            subtitle = readerString("ios_reader_subtitle", "iOS reader"),
-                            onOpenSource = {
-                                openSharedMobileExternalUrl("https://github.com/Aryan-Raj3112/episteme")
-                            },
-                            onOpenIssues = {
-                                openSharedMobileExternalUrl("https://github.com/Aryan-Raj3112/episteme/issues")
-                            },
-                            onOpenPrivacyPolicy = {
-                                openSharedMobileExternalUrl(IosLegalLinks.privacyPolicyUrl)
-                            },
-                            onOpenTerms = {
-                                openSharedMobileExternalUrl(IosLegalLinks.termsUrl)
-                            },
-                            onOpenLicenses = {
-                                openSharedMobileExternalUrl(IosLegalLinks.licensesUrl)
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    IosUtilityScreen.FOLDER_SYNC -> {
-                        val folderOptions = projectCloudFolderSyncOptions(
-                            localFolders = state.syncedFolders.map { it.toLocalBindingView() },
-                            repositoryRoots = bridge.cloudFolderRootsState,
-                            deviceBindings = bridge.cloudFolderBindingsState,
-                            syncProgress = bridge.cloudFolderProgressState,
-                        )
-                        val folderUiState = CloudFolderSyncSettingsUiState(
-                            selection = cloudFolderSelection,
-                            folders = folderOptions,
-                            conflicts = bridge.cloudFolderConflictsState,
-                        ).normalized()
-                        IosCloudFolderSyncScreen(
-                            uiState = folderUiState,
-                            isSyncEnabled = state.isSyncEnabled,
-                            isProUser = state.isProUser,
-                            isLoading = false,
-                            onBack = { utilityScreen = null },
-                            onSelectionChange = ::setIosCloudFolderSelection,
-                            onConflictResolution = ::resolveIosCloudFolderConflict,
-                            onBindLocalFolder = { prompt ->
-                                pendingFolderBindPrompt = prompt
-                                onImportFolder()
-                            },
-                            incomingPrompt = cloudFolderIncomingPrompt,
-                            onIncomingChoice = ::recordIosIncomingCloudFolderChoice,
-                            onDismissIncoming = ::dismissIosIncomingCloudFolderPrompt,
-                            onRemoveFromDevice = ::removeIosCloudFolderFromDevice,
-                            onDeleteFromDrive = ::deleteIosCloudFolderFromDrive,
-                        )
-                    }
-                }
-                return@Surface
-            }
 
-            // Intentional temporary iOS scope: AI keys and models stay hidden
-            // for now (logic kept for later). Android remains the benchmark.
-            val appDrawerCapabilities = MobileAppDrawerCapabilities.GLOBAL.copy(
-                showAiSettings = false,
-            )
+                                SharedMobileMainDestination.LIBRARY -> SharedMobileLibraryScreen(
+                                    state = state,
+                                    selectedTab = selectedLibraryTab,
+                                    onTabChange = ::selectLibraryTab,
+                                    opdsState = opdsState,
+                                    onImportBooks = onImportBooks,
+                                    onOpenBook = ::openLibraryBook,
+                                    onLongPressBook = { book -> state = state.toggleBookSelection(book.id) },
+                                    onSearchQueryChange = { query ->
+                                        state = state.withMobileLibrarySearchQuery(query)
+                                    },
+                                    onSearchActiveChange = { active ->
+                                        state = state.withMobileLibrarySearchActive(active)
+                                    },
+                                    onSortOrderChange = { sortOrder -> state = state.reduce(LibraryAction.SortChanged(sortOrder)) },
+                                    onClearSelection = {
+                                        state = state.copy(selectedBookIds = emptySet(), selectedShelfIds = emptySet())
+                                    },
+                                    onSelectAll = { visibleBookIds ->
+                                        state = SharedLibraryEditor.toggleVisibleBookSelectionInState(
+                                            state = state,
+                                            visibleBookIds = visibleBookIds,
+                                        )
+                                    },
+                                    onFilterClick = {
+                                        // Parity note: the filter sheet opens via the shared
+                                        // screen's internal showFilters state
+                                        // (SharedMobileLibraryScreens.kt:1426, dialog at
+                                        // :1599-1604), matching Android's
+                                        // LibraryScreen.kt:400 onFilterClick opening
+                                        // LibraryFilterSheet. No external action needed.
+                                    },
+                                    onClearFilters = { state = state.reduce(LibraryAction.FiltersChanged(LibraryFilters())) },
+                                    onRemoveFilters = { filters -> state = state.reduce(LibraryAction.FiltersChanged(filters)) },
+                                    onSettingsClick = { utilityScreen = IosUtilityScreen.SETTINGS },
+                                    onNewShelfClick = {},
+                                    onOpenShelf = { shelf ->
+                                        state = state.copy(
+                                            viewingShelfId = shelf.id,
+                                            isAddingBooksToShelf = false,
+                                            addBooksSource = AddBooksSource.UNSHELVED,
+                                            booksSelectedForAdding = emptySet(),
+                                        )
+                                    },
+                                    onLongPressShelf = { shelf -> state = state.reduce(LibraryAction.ShelfSelectionToggled(shelf.id)) },
+                                    onTogglePinned = { book -> state = state.toggleLibraryPinned(book.id) },
+                                    onToggleSelectedPins = { bookIds ->
+                                        SharedLibraryEditor.toggleSelectedPinsInState(
+                                            state = state,
+                                            bookIds = bookIds,
+                                            isHome = false,
+                                        )?.let { state = it }
+                                    },
+                                    onUpdateBook = { book ->
+                                        updateIosBookMetadata(book)
+                                        bridge.consumeImportedCover()
+                                    },
+                                    onSaveBook = { book ->
+                                        if (!bridge.exportFile(book.path.orEmpty())) {
+                                            showMessage("The original file is not available to save")
+                                        }
+                                    },
+                                    onShareBook = { book ->
+                                        if (!bridge.shareFile(book.path.orEmpty())) {
+                                            showMessage("The original file is not available to share")
+                                        }
+                                    },
+                                    onExportAnnotations = { book ->
+                                        annotationExportBook = book
+                                    },
+                                    onImportCover = onImportCover,
+                                    importedCoverPath = bridge.importedCoverPath,
+                                    onCreateAndAssignTag = { bookIds, name ->
+                                        SharedLibraryEditor.createAndAssignTagInState(
+                                            state = state,
+                                            name = name,
+                                            bookIds = bookIds,
+                                        )?.let { state = it }
+                                    },
+                                    onToggleTagForBooks = { bookIds, tagId, assign ->
+                                        SharedLibraryEditor.toggleTagForBooksInState(
+                                            state = state,
+                                            tagId = tagId,
+                                            bookIds = bookIds,
+                                            assign = assign,
+                                        )?.let { state = it }
+                                    },
+                                    onDeleteTag = { tagId ->
+                                        SharedLibraryEditor.deleteTagInState(state, tagId)?.let { state = it }
+                                    },
+                                    onCreateShelf = { name, bookIds ->
+                                        state = state.createIosShelf(name, bookIds)
+                                    },
+                                    onAddBooksToShelves = { bookIds, shelfIds ->
+                                        SharedLibraryEditor.addBooksToShelvesInState(
+                                            state = state,
+                                            bookIds = bookIds,
+                                            shelfIds = shelfIds,
+                                        )?.let { state = it }
+                                    },
+                                    onRemoveBooksFromShelf = { shelf, bookIds ->
+                                        SharedLibraryEditor.removeBooksFromShelf(state, shelf.id, bookIds)?.let {
+                                            state = it
+                                        }
+                                    },
+                                    onAddFolder = onImportFolder,
+                                    onScanFolders = ::refreshFolders,
+                                    onSyncFolderMetadata = ::refreshFolders,
+                                    onFolderLocalSyncChange = { folder, enabled ->
+                                        state = state.copy(
+                                            syncedFolders = state.syncedFolders.map {
+                                                if (it.uriString == folder.uriString) it.copy(localSyncEnabled = enabled) else it
+                                            },
+                                        )
+                                        if (enabled) refreshFolders()
+                                    },
+                                    onFolderFileTypesChange = { folder, types ->
+                                        state = state
+                                            .withMobileFolderFileTypes(folder, types)
+                                            .state
+                                        refreshFolders()
+                                    },
+                                    onRemoveFolder = { folder ->
+                                        onRemoveFolder(folder.name)
+                                        val folderBookIds = state.rawLibraryBooks
+                                            .filter { it.sourceFolder == folder.name || it.sourceFolder == folder.uriString }
+                                            .mapTo(mutableSetOf()) { it.id }
+                                        state = state.copy(
+                                            syncedFolders = state.syncedFolders.filterNot { it.uriString == folder.uriString },
+                                            libraryFilters = state.libraryFilters.withoutFolderFilter(folder),
+                                        ).removeIosBooks(folderBookIds)
+                                    },
+                                    onDeleteBooks = { bookIds ->
+                                        val removedBooks = state.rawLibraryBooks.filter { it.id in bookIds }
+                                        val cloudRemoved = removedBooks.filter { it.sourceFolder == null }
+                                        // Purges the file, the cached cover and the PDF
+                                        // sidecar together, matching Android's
+                                        // cleanupLocalBookArtifacts instead of leaving
+                                        // the cover and sidecar behind.
+                                        bridge.purgeDeletedBookArtifacts(
+                                            bookIds = cloudRemoved.map { it.id },
+                                            bookPaths = cloudRemoved.mapNotNull { it.path },
+                                            coverPaths = cloudRemoved.mapNotNull { it.coverImagePath },
+                                            notifyNativeEvent = true,
+                                        )
+                                        removedBooks.filter { it.sourceFolder != null }
+                                            .groupBy { it.sourceFolder.orEmpty() }
+                                            .forEach { (folder, books) ->
+                                                bridge.removeFolderManagedFiles(folder, books.mapNotNull { it.path })
+                                            }
+                                        val next = state.removeIosBooks(bookIds, recordCloudDeletion = true)
+                                        state = next
+                                        // Android writes the delete intent durably
+                                        // *before* the local delete
+                                        // (MainViewModel:8909) and lets
+                                        // CloudBookDeleteWorker publish the tombstone.
+                                        // Persisting here closes the 500 ms debounce
+                                        // window where a kill would lose the
+                                        // tombstone, and requesting a sync means the
+                                        // delete reaches the other device now instead
+                                        // of waiting for an unrelated trigger.
+                                        persistIosLibrarySnapshot(next)
+                                        requestCloudSyncIfEligible()
+                                    },
+                                    onDeleteShelves = { shelfIds ->
+                                        SharedLibraryEditor.deleteShelvesInState(state, shelfIds)
+                                            ?.let { state = it }
+                                    },
+                                    onRenameShelf = { shelf, name ->
+                                        SharedLibraryEditor.renameShelfInState(state, shelf.id, name)
+                                            ?.let { state = it }
+                                    },
+                                    onNavigateShelfBack = {
+                                        state = state.copy(
+                                            viewingShelfId = null,
+                                            isAddingBooksToShelf = false,
+                                            addBooksSource = AddBooksSource.UNSHELVED,
+                                            booksSelectedForAdding = emptySet(),
+                                        )
+                                    },
+                                    onShelfAddBooksStateChange = { isAdding, source ->
+                                        state = state.copy(
+                                            isAddingBooksToShelf = isAdding,
+                                            addBooksSource = source,
+                                            booksSelectedForAdding = emptySet(),
+                                        )
+                                    },
+                                    onOpenCatalog = { catalog ->
+                                        scope.launch {
+                                            opdsController.openCatalog(catalog) { opdsState = it }
+                                        }
+                                    },
+                                    onOpenFeedUrl = { url ->
+                                        scope.launch {
+                                            opdsController.openFeedUrl(url) { opdsState = it }
+                                        }
+                                    },
+                                    onOpdsNavigateBack = {
+                                        scope.launch {
+                                            opdsController.navigateBack { opdsState = it }
+                                        }
+                                    },
+                                    onOpdsSearch = { query ->
+                                        scope.launch {
+                                            opdsController.search(query) { opdsState = it }
+                                        }
+                                    },
+                                    onOpdsLoadNextPage = {
+                                        scope.launch {
+                                            opdsController.loadNextPage { opdsState = it }
+                                        }
+                                    },
+                                    onAddCatalog = { title, url, username, password ->
+                                        opdsState = opdsController.addCatalog(title, url, username, password)
+                                    },
+                                    onUpdateCatalog = { id, title, url, username, password ->
+                                        opdsState = opdsController.updateCatalog(id, title, url, username, password)
+                                    },
+                                    onRemoveCatalog = { catalog ->
+                                        opdsState = opdsController.removeCatalog(catalog.id)
+                                    },
+                                    onDeleteCatalogStreams = { catalogId ->
+                                        val streamIds = state.rawLibraryBooks
+                                            .opdsStreamBooksForCatalog(catalogId)
+                                            .mapTo(linkedSetOf()) { it.id }
+                                        state = state.removeIosBooks(streamIds)
+                                    },
+                                    onDownloadOpdsBook = { entry, acquisition ->
+                                        scope.launch {
+                                            opdsState = opdsController.updateDownloadState(
+                                                entry.id,
+                                                SharedOpdsDownloadState(isDownloading = true, progress = 0f)
+                                            )
+                                            val catalog = opdsState.currentCatalog
+                                            val destinationFolder = opdsState.downloadLocation
+                                                ?.takeIf { it.folderUriString != null }
+                                                ?.let { location ->
+                                                    state.syncedFolders.firstOrNull {
+                                                        location.matchesFolderUri(it.uriString)
+                                                    }
+                                                }
+                                            opdsRepository.downloadBook(
+                                                entry,
+                                                acquisition,
+                                                catalog?.username,
+                                                catalog?.password,
+                                                destinationFolder,
+                                                onProgress = { transfer: SharedOpdsTransferProgress ->
+                                                    transfer.fraction?.let { progress ->
+                                                        scope.launch(Dispatchers.Main) {
+                                                            if (opdsState.downloadingState[entry.id]?.isDownloading == true) {
+                                                                opdsState = opdsController.updateDownloadState(
+                                                                    entry.id,
+                                                                    SharedOpdsDownloadState(isDownloading = true, progress = progress),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            ).onSuccess { result ->
+                                                val folderName = result.folderName
+                                                if (folderName == null) {
+                                                    bridge.recordImportedFiles(
+                                                        fileNames = listOf(result.book.name),
+                                                        filePaths = listOf(result.book.path),
+                                                        autoOpen = false,
+                                                    )
+                                                    showMessage("Downloaded ${result.book.name}")
+                                                } else {
+                                                    refreshFolders()
+                                                    showMessage("Downloaded ${result.book.name} to $folderName")
+                                                }
+                                            }.onFailure { error ->
+                                                opdsState = opdsController.setErrorMessage(
+                                                    "Download failed: ${error.message ?: "unknown error"}"
+                                                )
+                                            }
+                                            opdsState = opdsController.updateDownloadState(entry.id, null)
+                                        }
+                                    },
+                                    onStreamOpdsBook = { entry, catalog ->
+                                        val count = entry.pseCount
+                                        val template = entry.pseUrlTemplate
+                                        if (count == null || template.isNullOrBlank()) {
+                                            opdsState = opdsController.setErrorMessage("This OPDS entry cannot be streamed.")
+                                        } else {
+                                            val streamBook = entry.toIosStreamBook(catalog?.id)
+                                            addBooksToLibrary(listOf(streamBook), "Added ${entry.title} stream")
+                                            openLibraryBook(streamBook)
+                                        }
+                                    },
+                                    onClearOpdsError = { opdsState = opdsController.clearError() },
+                                    opdsCoverContent = { entry, coverModifier ->
+                                        IosOpdsCoverImage(
+                                            url = entry.coverUrl,
+                                            contentDescription = entry.title,
+                                            repository = opdsRepository,
+                                            username = opdsState.currentCatalog?.username,
+                                            password = opdsState.currentCatalog?.password,
+                                            modifier = coverModifier,
+                                        )
+                                    },
+                                    onOpdsDownloadLocationChange = {
+                                        opdsState = opdsController.setDownloadLocation(it)
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
 
-            @Composable
-            fun MainScaffoldContent() {
-                SharedMobileMainScaffold(
-                    selectedDestination = selectedPage,
-                    onDestinationSelected = { page ->
-                        if (selectedPage != page) {
-                            state = state.copy(selectedBookIds = emptySet())
-                        }
-                        selectMainPage(page)
-                    },
-                ) { innerPadding ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) {
-                        when (selectedPage) {
-                            SharedMobileMainDestination.HOME -> SharedMobileHomeScreen(
-                                state = state,
-                                actions = object : SharedMobileHomeActions {
-                                    override fun importBooks() = onImportBooks()
-                                    override fun openBook(book: BookItem) = openLibraryBook(book)
-                                    override fun longPressBook(book: BookItem) {
-                                        state = state.toggleBookSelection(book.id)
-                                    }
-                                    override fun openDrawer() {
-                                        scope.launch { drawerState.open() }
-                                    }
-                                    override fun openSearch() {
-                                        selectMainPage(SharedMobileMainDestination.LIBRARY)
-                                        state = state.withMobileLibrarySearchActive(true)
-                                    }
-                                    override fun navigateToFolderSync() {
-                                        openIosFolderSync()
-                                    }
-                                    override fun refresh() {
+                                // Material drawers are leading by default. Mirroring only the
+                                // account drawer makes this surface open from the right while
+                                // the app content stays LTR, matching Android's unified library.
+                                SharedMobileMainDestination.UNIFIED_LIBRARY -> {
+                                    val accountDrawerState = rememberDrawerState(DrawerValue.Closed)
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                        ModalNavigationDrawer(
+                                            drawerState = accountDrawerState,
+                                            drawerContent = {
+                                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                    // The account sidebar opens from the trailing edge. On a
+                                                    // Duo display whose status lives in a side column it is
+                                                    // inset past that column, exactly as the library rail is.
+                                                    // The upright inner display has no side column: its status
+                                                    // runs across the top, so there the sidebar is flush with
+                                                    // the edge and starts below the top strip that now carries
+                                                    // the destinations. Both insets are zero on every other
+                                                    // device.
+                                                    BoxWithConstraints {
+                                                        val deviceLayout = LocalSharedDeviceLayout.current
+                                                        val drawerEndInset =
+                                                            DuoLayoutPolicy.accountSidebarEndInset(deviceLayout, maxWidth)
+                                                        val drawerTopInset =
+                                                            DuoLayoutPolicy.accountSidebarTopInset(deviceLayout, maxHeight)
+                                                        IosAppDrawerContent(
+                                                            capabilities = iosUnifiedAccountDrawerCapabilities,
+                                                            closeDrawer = { scope.launch { accountDrawerState.close() } },
+                                                            topInset = drawerTopInset,
+                                                            modifier = Modifier.padding(end = drawerEndInset),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                SharedMobileUnifiedLibraryScreen(
+                                    state = state,
+                                    onOpenBook = ::openLibraryBook,
+                                    onLongPressBook = { book -> state = state.toggleBookSelection(book.id) },
+                                    onTogglePinned = { book -> state = state.toggleLibraryPinned(book.id) },
+                                    onUpdateBook = { book -> updateIosBookMetadata(book) },
+                                    selectionCapabilities = iosUnifiedLibrarySelectionCapabilities(),
+                                    onOpenTagEditor = { bookIds -> openTagEditorForBooks(bookIds) },
+                                    // Inside-files search: toggle + results +
+                                    // keystroke mirror ride the shared screen;
+                                    // snippet taps deep-link, header/cover resume.
+                                    onSearchInsideFilesChange = ::setIosSearchInsideFiles,
+                                    contentSearchResults = iosContentSearchResults,
+                                    onLibrarySearchQueryChange = { iosLibrarySearchQuery = it },
+                                    onContentHitClick = { book, hit, hitQuery ->
+                                        openIosLibrarySearchHit(book, hit, hitQuery)
+                                    },
+                                    onRefreshLibrary = {
                                         refreshFolders()
                                         if (state.isSyncEnabled) {
                                             requestCloudSyncIfEligible()
                                         } else {
                                             showMessage("Refreshing local folders")
                                         }
-                                    }
-                                    override fun clearSelection() {
-                                        state = state.copy(selectedBookIds = emptySet())
-                                    }
-                                    override fun selectAll() {
-                                        state = SharedLibraryEditor.toggleVisibleBookSelectionInState(
-                                            state = state,
-                                            visibleBookIds = state.mobileRecentBooks().map { it.id },
-                                        )
-                                    }
-                                    override fun closeTab(book: BookItem) {
-                                        state = state.closeTab(book.id)
-                                    }
-                                    override fun closeAllTabs() {
-                                        state = state.reduce(AppAction.AllTabsClosed).copy(openTabs = emptyList())
-                                    }
-                                    override fun togglePinned(book: BookItem) {
-                                        state = state.toggleHomePinned(book.id)
-                                    }
-                                    override fun toggleSelectedPins() {
-                                        SharedLibraryEditor.toggleSelectedPinsInState(
-                                            state = state,
-                                            bookIds = state.selectedBookIds,
-                                            isHome = true,
-                                        )?.let { state = it }
-                                    }
-                                    override fun removeSelectedBooksFromRecents() {
-                                        SharedLibraryEditor.removeBooksFromRecentsInState(
-                                            state = state,
-                                            bookIds = state.selectedBookIds,
-                                        )?.let { state = it }
-                                    }
-                                    override fun addSelectedBooksToShelves(shelfIds: Set<String>) {
-                                        SharedLibraryEditor.addBooksToShelvesInState(
-                                            state = state,
-                                            bookIds = state.selectedBookIds,
-                                            shelfIds = shelfIds
-                                        )?.let { state = it }
-                                    }
-                                    override fun createShelfFromSelectedBooks(name: String) {
-                                        state = state.createIosShelf(name, state.selectedBookIds)
-                                        selectMainPage(SharedMobileMainDestination.LIBRARY)
-                                        selectLibraryTab(SharedMobileLibraryTab.SHELVES)
-                                    }
-                                    override fun updateBook(book: BookItem) {
-                                        updateIosBookMetadata(book)
-                                        bridge.consumeImportedCover()
-                                    }
-                                    override fun saveBook(book: BookItem) {
-                                        if (!bridge.exportFile(book.path.orEmpty())) {
-                                            showMessage("The original file is not available to save")
+                                    },
+                                    selectionActions = object : SharedMobileUnifiedLibraryActions {
+                                        override fun clearSelection() {
+                                            state = state.copy(selectedBookIds = emptySet())
                                         }
-                                    }
-                                    override fun shareBook(book: BookItem) {
-                                        if (!bridge.shareFile(book.path.orEmpty())) {
-                                            showMessage("The original file is not available to share")
-                                        }
-                                    }
-                                    override fun exportAnnotations(book: BookItem) {
-                                        annotationExportBook = book
-                                    }
-                                    override fun importCover() = onImportCover()
-                                    override fun createAndAssignTag(name: String) {
-                                        SharedLibraryEditor.createAndAssignTagInState(
-                                            state = state,
-                                            name = name,
-                                            bookIds = state.selectedBookIds,
-                                        )?.let { state = it }
-                                    }
-                                    override fun toggleTagForSelectedBooks(tagId: String, assign: Boolean) {
-                                        SharedLibraryEditor.toggleTagForBooksInState(
-                                            state = state,
-                                            tagId = tagId,
-                                            bookIds = state.selectedBookIds,
-                                            assign = assign,
-                                        )?.let { state = it }
-                                    }
-                                    override fun deleteTag(tagId: String) {
-                                        SharedLibraryEditor.deleteTagInState(state, tagId)?.let { state = it }
-                                    }
-                                    override fun openSettings() {
-                                        utilityScreen = IosUtilityScreen.SETTINGS
-                                    }
-                                    override fun openAppTheme() {
-                                        showAppThemePanel = true
-                                    }
-                                    override fun openRecentLimit() {
-                                        showRecentLimitDialog = true
-                                    }
-                                    override fun openAbout() {
-                                        utilityScreen = IosUtilityScreen.ABOUT
-                                    }
-                                    override fun openLanguage() {
-                                        languageReturnScreen = null
-                                        utilityScreen = IosUtilityScreen.LANGUAGE
-                                    }
-                                    override fun toggleTabs() {
-                                        state = state.reduce(AppAction.TabsEnabledChanged(!state.isTabsEnabled))
-                                    }
-                                    override fun openExternalFileBehavior() {
-                                        showExternalFileBehaviorDialog = true
-                                    }
-                                    override fun toggleStrictFileFilter() {
-                                        if (state.useStrictFileFilter) {
-                                            state = state.copy(useStrictFileFilter = false)
-                                        } else {
-                                            showStrictFilterConfirmation = true
-                                        }
-                                    }
-                                    override fun togglePdfFileNameDisplay() {
-                                        state = state.copy(
-                                            usePdfFileNameAsDisplayName = !state.usePdfFileNameAsDisplayName
-                                        )
-                                    }
-                                    override fun toggleReaderAi() {
-                                        state = state.copy(hideReaderAi = !state.hideReaderAi)
-                                    }
-                                    override fun clearReflowCache() {
-                                        showClearReflowCacheConfirmation = true
-                                    }
-                                    override fun exportLogs() {
-                                        if (!bridge.exportDiagnosticLogs()) {
-                                            showMessage("Unable to export diagnostic logs")
-                                        }
-                                    }
-                                },
-                                importedCoverPath = bridge.importedCoverPath,
-                                homeOverflowCapabilities = SharedMobileHomeOverflowCapabilities(
-                                    readerAi = true,
-                                    clearReflowCache = true,
-                                    exportLogs = true,
-                                    fpsOverlay = bridge.isDebugBuild,
-                                ),
-                                fpsOverlayEnabled = fpsOverlayEnabled,
-                                onFpsOverlayToggle = {
-                                    val next = !fpsOverlayEnabled
-                                    fpsOverlayEnabled = next
-                                    IosDebugFpsStore.setEnabled(next)
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
 
-                            SharedMobileMainDestination.LIBRARY -> SharedMobileLibraryScreen(
-                                state = state,
-                                selectedTab = selectedLibraryTab,
-                                onTabChange = ::selectLibraryTab,
-                                opdsState = opdsState,
-                                onImportBooks = onImportBooks,
-                                onOpenBook = ::openLibraryBook,
-                                onLongPressBook = { book -> state = state.toggleBookSelection(book.id) },
-                                onSearchQueryChange = { query ->
-                                    state = state.withMobileLibrarySearchQuery(query)
-                                },
-                                onSearchActiveChange = { active ->
-                                    state = state.withMobileLibrarySearchActive(active)
-                                },
-                                onSortOrderChange = { sortOrder -> state = state.reduce(LibraryAction.SortChanged(sortOrder)) },
-                                onClearSelection = {
-                                    state = state.copy(selectedBookIds = emptySet(), selectedShelfIds = emptySet())
-                                },
-                                onSelectAll = { visibleBookIds ->
-                                    state = SharedLibraryEditor.toggleVisibleBookSelectionInState(
-                                        state = state,
-                                        visibleBookIds = visibleBookIds,
-                                    )
-                                },
-                                onFilterClick = {
-                                    // Parity note: the filter sheet opens via the shared
-                                    // screen's internal showFilters state
-                                    // (SharedMobileLibraryScreens.kt:1426, dialog at
-                                    // :1599-1604), matching Android's
-                                    // LibraryScreen.kt:400 onFilterClick opening
-                                    // LibraryFilterSheet. No external action needed.
-                                },
-                                onClearFilters = { state = state.reduce(LibraryAction.FiltersChanged(LibraryFilters())) },
-                                onRemoveFilters = { filters -> state = state.reduce(LibraryAction.FiltersChanged(filters)) },
-                                onSettingsClick = { utilityScreen = IosUtilityScreen.SETTINGS },
-                                onNewShelfClick = {},
-                                onOpenShelf = { shelf ->
-                                    state = state.copy(
-                                        viewingShelfId = shelf.id,
-                                        isAddingBooksToShelf = false,
-                                        addBooksSource = AddBooksSource.UNSHELVED,
-                                        booksSelectedForAdding = emptySet(),
-                                    )
-                                },
-                                onLongPressShelf = { shelf -> state = state.reduce(LibraryAction.ShelfSelectionToggled(shelf.id)) },
-                                onTogglePinned = { book -> state = state.toggleLibraryPinned(book.id) },
-                                onToggleSelectedPins = { bookIds ->
-                                    SharedLibraryEditor.toggleSelectedPinsInState(
-                                        state = state,
-                                        bookIds = bookIds,
-                                        isHome = false,
-                                    )?.let { state = it }
-                                },
-                                onUpdateBook = { book ->
-                                    updateIosBookMetadata(book)
-                                    bridge.consumeImportedCover()
-                                },
-                                onSaveBook = { book ->
-                                    if (!bridge.exportFile(book.path.orEmpty())) {
-                                        showMessage("The original file is not available to save")
-                                    }
-                                },
-                                onShareBook = { book ->
-                                    if (!bridge.shareFile(book.path.orEmpty())) {
-                                        showMessage("The original file is not available to share")
-                                    }
-                                },
-                                onExportAnnotations = { book ->
-                                    annotationExportBook = book
-                                },
-                                onImportCover = onImportCover,
-                                importedCoverPath = bridge.importedCoverPath,
-                                onCreateAndAssignTag = { bookIds, name ->
-                                    SharedLibraryEditor.createAndAssignTagInState(
-                                        state = state,
-                                        name = name,
-                                        bookIds = bookIds,
-                                    )?.let { state = it }
-                                },
-                                onToggleTagForBooks = { bookIds, tagId, assign ->
-                                    SharedLibraryEditor.toggleTagForBooksInState(
-                                        state = state,
-                                        tagId = tagId,
-                                        bookIds = bookIds,
-                                        assign = assign,
-                                    )?.let { state = it }
-                                },
-                                onDeleteTag = { tagId ->
-                                    SharedLibraryEditor.deleteTagInState(state, tagId)?.let { state = it }
-                                },
-                                onCreateShelf = { name, bookIds ->
-                                    state = state.createIosShelf(name, bookIds)
-                                },
-                                onAddBooksToShelves = { bookIds, shelfIds ->
-                                    SharedLibraryEditor.addBooksToShelvesInState(
-                                        state = state,
-                                        bookIds = bookIds,
-                                        shelfIds = shelfIds,
-                                    )?.let { state = it }
-                                },
-                                onRemoveBooksFromShelf = { shelf, bookIds ->
-                                    SharedLibraryEditor.removeBooksFromShelf(state, shelf.id, bookIds)?.let {
-                                        state = it
-                                    }
-                                },
-                                onAddFolder = onImportFolder,
-                                onScanFolders = ::refreshFolders,
-                                onSyncFolderMetadata = ::refreshFolders,
-                                onFolderLocalSyncChange = { folder, enabled ->
-                                    state = state.copy(
-                                        syncedFolders = state.syncedFolders.map {
-                                            if (it.uriString == folder.uriString) it.copy(localSyncEnabled = enabled) else it
-                                        },
-                                    )
-                                    if (enabled) refreshFolders()
-                                },
-                                onFolderFileTypesChange = { folder, types ->
-                                    state = state
-                                        .withMobileFolderFileTypes(folder, types)
-                                        .state
-                                    refreshFolders()
-                                },
-                                onRemoveFolder = { folder ->
-                                    onRemoveFolder(folder.name)
-                                    val folderBookIds = state.rawLibraryBooks
-                                        .filter { it.sourceFolder == folder.name || it.sourceFolder == folder.uriString }
-                                        .mapTo(mutableSetOf()) { it.id }
-                                    state = state.copy(
-                                        syncedFolders = state.syncedFolders.filterNot { it.uriString == folder.uriString },
-                                        libraryFilters = state.libraryFilters.withoutIosFolderFilter(folder),
-                                    ).removeIosBooks(folderBookIds)
-                                },
-                                onDeleteBooks = { bookIds ->
-                                    val removedBooks = state.rawLibraryBooks.filter { it.id in bookIds }
-                                    removedBooks.filter { it.sourceFolder == null }
-                                        .mapNotNull { it.path }
-                                        .let(bridge::removeImportedFiles)
-                                    removedBooks.filter { it.sourceFolder != null }
-                                        .groupBy { it.sourceFolder.orEmpty() }
-                                        .forEach { (folder, books) ->
-                                            bridge.removeFolderManagedFiles(folder, books.mapNotNull { it.path })
-                                        }
-                                    state = state.removeIosBooks(bookIds, recordCloudDeletion = true)
-                                },
-                                onDeleteShelves = { shelfIds ->
-                                    SharedLibraryEditor.deleteShelvesInState(state, shelfIds)
-                                        ?.let { state = it }
-                                },
-                                onRenameShelf = { shelf, name ->
-                                    SharedLibraryEditor.renameShelfInState(state, shelf.id, name)
-                                        ?.let { state = it }
-                                },
-                                onNavigateShelfBack = {
-                                    state = state.copy(
-                                        viewingShelfId = null,
-                                        isAddingBooksToShelf = false,
-                                        addBooksSource = AddBooksSource.UNSHELVED,
-                                        booksSelectedForAdding = emptySet(),
-                                    )
-                                },
-                                onShelfAddBooksStateChange = { isAdding, source ->
-                                    state = state.copy(
-                                        isAddingBooksToShelf = isAdding,
-                                        addBooksSource = source,
-                                        booksSelectedForAdding = emptySet(),
-                                    )
-                                },
-                                onOpenCatalog = { catalog ->
-                                    scope.launch {
-                                        opdsController.openCatalog(catalog) { opdsState = it }
-                                    }
-                                },
-                                onOpenFeedUrl = { url ->
-                                    scope.launch {
-                                        opdsController.openFeedUrl(url) { opdsState = it }
-                                    }
-                                },
-                                onOpdsNavigateBack = {
-                                    scope.launch {
-                                        opdsController.navigateBack { opdsState = it }
-                                    }
-                                },
-                                onOpdsSearch = { query ->
-                                    scope.launch {
-                                        opdsController.search(query) { opdsState = it }
-                                    }
-                                },
-                                onOpdsLoadNextPage = {
-                                    scope.launch {
-                                        opdsController.loadNextPage { opdsState = it }
-                                    }
-                                },
-                                onAddCatalog = { title, url, username, password ->
-                                    opdsState = opdsController.addCatalog(title, url, username, password)
-                                },
-                                onUpdateCatalog = { id, title, url, username, password ->
-                                    opdsState = opdsController.updateCatalog(id, title, url, username, password)
-                                },
-                                onRemoveCatalog = { catalog ->
-                                    opdsState = opdsController.removeCatalog(catalog.id)
-                                },
-                                onDeleteCatalogStreams = { catalogId ->
-                                    val streamIds = state.rawLibraryBooks
-                                        .opdsStreamBooksForCatalog(catalogId)
-                                        .mapTo(linkedSetOf()) { it.id }
-                                    state = state.removeIosBooks(streamIds)
-                                },
-                                onDownloadOpdsBook = { entry, acquisition ->
-                                    scope.launch {
-                                        opdsState = opdsController.updateDownloadState(
-                                            entry.id,
-                                            SharedOpdsDownloadState(isDownloading = true, progress = 0f)
-                                        )
-                                        val catalog = opdsState.currentCatalog
-                                        val destinationFolder = opdsState.downloadLocation
-                                            ?.takeIf { it.folderUriString != null }
-                                            ?.let { location ->
-                                                state.syncedFolders.firstOrNull {
-                                                    location.matchesFolderUri(it.uriString)
-                                                }
-                                            }
-                                        opdsRepository.downloadBook(
-                                            entry,
-                                            acquisition,
-                                            catalog?.username,
-                                            catalog?.password,
-                                            destinationFolder,
-                                            onProgress = { transfer: SharedOpdsTransferProgress ->
-                                                transfer.fraction?.let { progress ->
-                                                    scope.launch(Dispatchers.Main) {
-                                                        if (opdsState.downloadingState[entry.id]?.isDownloading == true) {
-                                                            opdsState = opdsController.updateDownloadState(
-                                                                entry.id,
-                                                                SharedOpdsDownloadState(isDownloading = true, progress = progress),
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        ).onSuccess { result ->
-                                            val folderName = result.folderName
-                                            if (folderName == null) {
-                                                bridge.recordImportedFiles(
-                                                    fileNames = listOf(result.book.name),
-                                                    filePaths = listOf(result.book.path),
-                                                    autoOpen = false,
-                                                )
-                                                showMessage("Downloaded ${result.book.name}")
-                                            } else {
-                                                refreshFolders()
-                                                showMessage("Downloaded ${result.book.name} to $folderName")
-                                            }
-                                        }.onFailure { error ->
-                                            opdsState = opdsController.setErrorMessage(
-                                                "Download failed: ${error.message ?: "unknown error"}"
+                                        override fun selectAll(visibleBookIds: Set<String>) {
+                                            state = SharedLibraryEditor.toggleVisibleBookSelectionInState(
+                                                state = state,
+                                                visibleBookIds = visibleBookIds,
                                             )
                                         }
-                                        opdsState = opdsController.updateDownloadState(entry.id, null)
-                                    }
-                                },
-                                onStreamOpdsBook = { entry, catalog ->
-                                    val count = entry.pseCount
-                                    val template = entry.pseUrlTemplate
-                                    if (count == null || template.isNullOrBlank()) {
-                                        opdsState = opdsController.setErrorMessage("This OPDS entry cannot be streamed.")
-                                    } else {
-                                        val streamBook = entry.toIosStreamBook(catalog?.id)
-                                        addBooksToLibrary(listOf(streamBook), "Added ${entry.title} stream")
-                                        openLibraryBook(streamBook)
-                                    }
-                                },
-                                onClearOpdsError = { opdsState = opdsController.clearError() },
-                                opdsCoverContent = { entry, coverModifier ->
-                                    IosOpdsCoverImage(
-                                        url = entry.coverUrl,
-                                        contentDescription = entry.title,
-                                        repository = opdsRepository,
-                                        username = opdsState.currentCatalog?.username,
-                                        password = opdsState.currentCatalog?.password,
-                                        modifier = coverModifier,
-                                    )
-                                },
-                                onOpdsDownloadLocationChange = {
-                                    opdsState = opdsController.setDownloadLocation(it)
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
 
-                            // Material drawers are leading by default. Mirroring only the
-                            // account drawer makes this surface open from the right while
-                            // the app content stays LTR, matching Android's unified library.
-                            SharedMobileMainDestination.UNIFIED_LIBRARY -> {
-                                val accountDrawerState = rememberDrawerState(DrawerValue.Closed)
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                                    ModalNavigationDrawer(
-                                        drawerState = accountDrawerState,
-                                        drawerContent = {
-                                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                                IosAppDrawerContent(
-                                                    capabilities = MobileAppDrawerCapabilities.UNIFIED_LIBRARY_ACCOUNT,
-                                                    closeDrawer = { scope.launch { accountDrawerState.close() } },
-                                                )
+                                        override fun toggleSelectedPins() {
+                                            SharedLibraryEditor.toggleSelectedPinsInState(
+                                                state = state,
+                                                bookIds = state.selectedBookIds,
+                                                isHome = false,
+                                            )?.let { state = it }
+                                        }
+
+                                        override fun addSelectedBooksToShelves(shelfIds: Set<String>) {
+                                            SharedLibraryEditor.addBooksToShelvesInState(
+                                                state = state,
+                                                bookIds = state.selectedBookIds,
+                                                shelfIds = shelfIds,
+                                            )?.let { state = it }
+                                        }
+
+                                        override fun createShelfFromSelectedBooks(name: String) {
+                                            state = state.createIosShelf(name, state.selectedBookIds)
+                                        }
+
+                                        override fun createAndAssignTag(name: String) {
+                                            SharedLibraryEditor.createAndAssignTagInState(
+                                                state = state,
+                                                name = name,
+                                                bookIds = state.selectedBookIds,
+                                            )?.let { state = it }
+                                        }
+
+                                        override fun toggleTagForSelectedBooks(tagId: String, assign: Boolean) {
+                                            SharedLibraryEditor.toggleTagForBooksInState(
+                                                state = state,
+                                                tagId = tagId,
+                                                bookIds = state.selectedBookIds,
+                                                assign = assign,
+                                            )?.let { state = it }
+                                        }
+
+                                        override fun deleteTag(tagId: String) {
+                                            SharedLibraryEditor.deleteTagInState(state, tagId)?.let { state = it }
+                                        }
+
+                                        override fun saveBook(book: BookItem) {
+                                            if (!bridge.exportFile(book.path.orEmpty())) {
+                                                showMessage("The original file is not available to save")
                                             }
                                         }
-                                    ) {
-                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                            SharedMobileUnifiedLibraryScreen(
-                                state = state,
-                                onOpenBook = ::openLibraryBook,
-                                onLongPressBook = { book -> state = state.toggleBookSelection(book.id) },
-                                onTogglePinned = { book -> state = state.toggleLibraryPinned(book.id) },
-                                onUpdateBook = { book -> updateIosBookMetadata(book) },
-                                selectionCapabilities = iosUnifiedLibrarySelectionCapabilities(),
-                                selectionActions = object : SharedMobileUnifiedLibraryActions {
-                                    override fun clearSelection() {
-                                        state = state.copy(selectedBookIds = emptySet())
-                                    }
 
-                                    override fun selectAll(visibleBookIds: Set<String>) {
-                                        state = SharedLibraryEditor.toggleVisibleBookSelectionInState(
-                                            state = state,
-                                            visibleBookIds = visibleBookIds,
-                                        )
-                                    }
+                                        override fun shareBook(book: BookItem) {
+                                            if (!bridge.shareFile(book.path.orEmpty())) {
+                                                showMessage("The original file is not available to share")
+                                            }
+                                        }
 
-                                    override fun toggleSelectedPins() {
-                                        SharedLibraryEditor.toggleSelectedPinsInState(
-                                            state = state,
-                                            bookIds = state.selectedBookIds,
-                                            isHome = false,
-                                        )?.let { state = it }
-                                    }
+                                        override fun exportAnnotations(book: BookItem) {
+                                            annotationExportBook = book
+                                        }
 
-                                    override fun addSelectedBooksToShelves(shelfIds: Set<String>) {
+                                        override fun deleteBooks(bookIds: Set<String>) {
+                                            val removedBooks = state.rawLibraryBooks.filter { it.id in bookIds }
+                                            val cloudRemoved = removedBooks.filter { it.sourceFolder == null }
+                                            bridge.purgeDeletedBookArtifacts(
+                                                bookIds = cloudRemoved.map { it.id },
+                                                bookPaths = cloudRemoved.mapNotNull { it.path },
+                                                coverPaths = cloudRemoved.mapNotNull { it.coverImagePath },
+                                                notifyNativeEvent = true,
+                                            )
+                                            removedBooks.filter { it.sourceFolder != null }
+                                                .groupBy { it.sourceFolder.orEmpty() }
+                                                .forEach { (folder, books) ->
+                                                    bridge.removeFolderManagedFiles(folder, books.mapNotNull { it.path })
+                                                }
+                                            val next = state.removeIosBooks(bookIds, recordCloudDeletion = true)
+                                            state = next
+                                            persistIosLibrarySnapshot(next)
+                                            requestCloudSyncIfEligible()
+                                        }
+                                    },
+                                    onCreateShelf = { name -> state = state.createIosShelf(name, emptySet()) },
+                                    onAddBooksToShelves = { bookIds, shelfIds ->
                                         SharedLibraryEditor.addBooksToShelvesInState(
                                             state = state,
-                                            bookIds = state.selectedBookIds,
+                                            bookIds = bookIds,
                                             shelfIds = shelfIds,
                                         )?.let { state = it }
-                                    }
-
-                                    override fun createShelfFromSelectedBooks(name: String) {
-                                        state = state.createIosShelf(name, state.selectedBookIds)
-                                    }
-
-                                    override fun createAndAssignTag(name: String) {
-                                        SharedLibraryEditor.createAndAssignTagInState(
-                                            state = state,
-                                            name = name,
-                                            bookIds = state.selectedBookIds,
-                                        )?.let { state = it }
-                                    }
-
-                                    override fun toggleTagForSelectedBooks(tagId: String, assign: Boolean) {
-                                        SharedLibraryEditor.toggleTagForBooksInState(
-                                            state = state,
-                                            tagId = tagId,
-                                            bookIds = state.selectedBookIds,
-                                            assign = assign,
-                                        )?.let { state = it }
-                                    }
-
-                                    override fun deleteTag(tagId: String) {
-                                        SharedLibraryEditor.deleteTagInState(state, tagId)?.let { state = it }
-                                    }
-
-                                    override fun saveBook(book: BookItem) {
-                                        if (!bridge.exportFile(book.path.orEmpty())) {
-                                            showMessage("The original file is not available to save")
-                                        }
-                                    }
-
-                                    override fun shareBook(book: BookItem) {
-                                        if (!bridge.shareFile(book.path.orEmpty())) {
-                                            showMessage("The original file is not available to share")
-                                        }
-                                    }
-
-                                    override fun exportAnnotations(book: BookItem) {
-                                        annotationExportBook = book
-                                    }
-
-                                    override fun deleteBooks(bookIds: Set<String>) {
-                                        val removedBooks = state.rawLibraryBooks.filter { it.id in bookIds }
-                                        removedBooks.filter { it.sourceFolder == null }
-                                            .mapNotNull { it.path }
-                                            .let(bridge::removeImportedFiles)
-                                        removedBooks.filter { it.sourceFolder != null }
-                                            .groupBy { it.sourceFolder.orEmpty() }
-                                            .forEach { (folder, books) ->
-                                                bridge.removeFolderManagedFiles(folder, books.mapNotNull { it.path })
-                                            }
-                                        state = state.removeIosBooks(bookIds, recordCloudDeletion = true)
-                                    }
-                                },
-                                onCreateShelf = { name -> state = state.createIosShelf(name, emptySet()) },
-                                onImportBooks = onImportBooks,
-                                onAddAudiobookFile = onImportAudiobookFile,
-                                onAddAudiobookMultiple = onImportAudiobookMultiple,
-                                // iOS's folder importer currently shares the
-                                // managed-folder scan path. The shared Add
-                                // sheet still exposes the dedicated action;
-                                // the host can specialize its scan later.
-                                onAddAudiobookFolder = onImportAudiobookFolder,
-                                onChooseTtsBook = { showIosTtsBookPicker = true },
-                                onAddFolder = onImportFolder,
-                                onScanFolders = ::refreshFolders,
-                                onSyncFolderMetadata = ::refreshFolders,
-                                onFolderLocalSyncChange = { folder, enabled ->
-                                    state = state.copy(
-                                        syncedFolders = state.syncedFolders.map {
-                                            if (it.uriString == folder.uriString) it.copy(localSyncEnabled = enabled) else it
-                                        },
-                                    )
-                                    if (enabled) refreshFolders()
-                                },
-                                onFolderFileTypesChange = { folder, types ->
-                                    state = state.withMobileFolderFileTypes(folder, types).state
-                                    refreshFolders()
-                                },
-                                onRemoveFolder = { folder ->
-                                    onRemoveFolder(folder.name)
-                                    val folderBookIds = state.rawLibraryBooks
-                                        .filter { it.sourceFolder == folder.name || it.sourceFolder == folder.uriString }
-                                        .mapTo(mutableSetOf()) { it.id }
-                                    state = state.copy(
-                                        syncedFolders = state.syncedFolders.filterNot { it.uriString == folder.uriString },
-                                        libraryFilters = state.libraryFilters.withoutIosFolderFilter(folder),
-                                    ).removeIosBooks(folderBookIds)
-                                },
-                                onOpenSettings = { utilityScreen = IosUtilityScreen.SETTINGS },
-                                onOpenAppTheme = { showAppThemePanel = true },
-                                onOpenFonts = { utilityScreen = IosUtilityScreen.FONTS },
-                                onOpenAccountDrawer = { scope.launch { accountDrawerState.open() } },
-                                accountAvatar = {
-                                    IosAccountAvatar(state.currentUser, Modifier.size(32.dp))
-                                },
-                                onSortOrderChange = { sortOrder ->
-                                    state = state.reduce(LibraryAction.SortChanged(sortOrder))
-                                },
-                                onFiltersChange = { filters ->
-                                    state = state.reduce(LibraryAction.FiltersChanged(filters))
-                                },
-                                drawerCapabilities = MobileUnifiedLibraryDrawerCapabilities(
-                                    catalogsAvailable = true,
-                                    aiSettingsAvailable = false,
-                                ),
-                                catalogContent = { catalogModifier ->
-                                    SharedOpdsScreen(
-                                        state = opdsState,
-                                        localLibraryBooks = state.rawLibraryBooks,
-                                        onOpenCatalog = { catalog ->
-                                            scope.launch { opdsController.openCatalog(catalog) { opdsState = it } }
-                                        },
-                                        onOpenFeedUrl = { url ->
-                                            scope.launch { opdsController.openFeedUrl(url) { opdsState = it } }
-                                        },
-                                        onNavigateBack = {
-                                            scope.launch { opdsController.navigateBack { opdsState = it } }
-                                        },
-                                        onSearch = { query ->
-                                            scope.launch { opdsController.search(query) { opdsState = it } }
-                                        },
-                                        onLoadNextPage = {
-                                            scope.launch { opdsController.loadNextPage { opdsState = it } }
-                                        },
-                                        onAddCatalog = { title, url, username, password ->
-                                            opdsState = opdsController.addCatalog(title, url, username, password)
-                                        },
-                                        onUpdateCatalog = { id, title, url, username, password ->
-                                            opdsState = opdsController.updateCatalog(id, title, url, username, password)
-                                        },
-                                        onRemoveCatalog = { catalog ->
-                                            opdsState = opdsController.removeCatalog(catalog.id)
-                                        },
-                                        onDeleteCatalogStreams = { catalogId ->
-                                            val streamIds = state.rawLibraryBooks
-                                                .opdsStreamBooksForCatalog(catalogId)
-                                                .mapTo(linkedSetOf()) { it.id }
-                                            state = state.removeIosBooks(streamIds)
-                                        },
-                                        onDownloadBook = { entry, acquisition ->
-                                            scope.launch {
-                                                opdsState = opdsController.updateDownloadState(
-                                                    entry.id,
-                                                    SharedOpdsDownloadState(isDownloading = true, progress = 0f),
-                                                )
-                                                val catalog = opdsState.currentCatalog
-                                                val destinationFolder = opdsState.downloadLocation
-                                                    ?.takeIf { it.folderUriString != null }
-                                                    ?.let { location ->
-                                                        state.syncedFolders.firstOrNull {
-                                                            location.matchesFolderUri(it.uriString)
-                                                        }
-                                                    }
-                                                opdsRepository.downloadBook(
-                                                    entry,
-                                                    acquisition,
-                                                    catalog?.username,
-                                                    catalog?.password,
-                                                    destinationFolder,
-                                                    onProgress = { transfer: SharedOpdsTransferProgress ->
-                                                        transfer.fraction?.let { progress ->
-                                                            scope.launch(Dispatchers.Main) {
-                                                                if (opdsState.downloadingState[entry.id]?.isDownloading == true) {
-                                                                    opdsState = opdsController.updateDownloadState(
-                                                                        entry.id,
-                                                                        SharedOpdsDownloadState(isDownloading = true, progress = progress),
-                                                                    )
-                                                                }
+                                    },
+                                    // Inside a shelf, selection delete removes the books from that
+                                    // shelf (Android's `removeContextualItemsFromShelf`) instead of
+                                    // purging them; the shelf stays open.
+                                    onRemoveBooksFromShelf = { shelfId, bookIds ->
+                                        SharedLibraryEditor.removeBooksFromShelf(state, shelfId, bookIds)
+                                            ?.let { state = it }
+                                    },
+                                    onImportBooks = onImportBooks,
+                                    onAddAudiobookFile = onImportAudiobookFile,
+                                    onAddAudiobookMultiple = onImportAudiobookMultiple,
+                                    // iOS's folder importer currently shares the
+                                    // managed-folder scan path. The shared Add
+                                    // sheet still exposes the dedicated action;
+                                    // the host can specialize its scan later.
+                                    onAddAudiobookFolder = onImportAudiobookFolder,
+                                    onAddFolder = onImportFolder,
+                                    onScanFolders = ::refreshFolders,
+                                    onSyncFolderMetadata = ::refreshFolders,
+                                    onFolderLocalSyncChange = { folder, enabled ->
+                                        state = state.copy(
+                                            syncedFolders = state.syncedFolders.map {
+                                                if (it.uriString == folder.uriString) it.copy(localSyncEnabled = enabled) else it
+                                            },
+                                        )
+                                        if (enabled) refreshFolders()
+                                    },
+                                    onFolderFileTypesChange = { folder, types ->
+                                        state = state.withMobileFolderFileTypes(folder, types).state
+                                        refreshFolders()
+                                    },
+                                    onRemoveFolder = { folder ->
+                                        onRemoveFolder(folder.name)
+                                        val folderBookIds = state.rawLibraryBooks
+                                            .filter { it.sourceFolder == folder.name || it.sourceFolder == folder.uriString }
+                                            .mapTo(mutableSetOf()) { it.id }
+                                        state = state.copy(
+                                            syncedFolders = state.syncedFolders.filterNot { it.uriString == folder.uriString },
+                                            libraryFilters = state.libraryFilters.withoutFolderFilter(folder),
+                                        ).removeIosBooks(folderBookIds)
+                                    },
+                                    onOpenSettings = { utilityScreen = IosUtilityScreen.SETTINGS },
+                                    onOpenAppTheme = { showAppThemePanel = true },
+                                    onOpenFonts = { utilityScreen = IosUtilityScreen.FONTS },
+                                    onViewingShelfIdChange = { shelfId ->
+                                        state = state.copy(
+                                            viewingShelfId = shelfId,
+                                            isAddingBooksToShelf = false,
+                                            addBooksSource = AddBooksSource.UNSHELVED,
+                                            booksSelectedForAdding = emptySet(),
+                                        )
+                                    },
+                                    onOpenAiSettings = { utilityScreen = IosUtilityScreen.AI_SETTINGS },
+                                    onOpenAccountDrawer = { scope.launch { accountDrawerState.open() } },
+                                    accountAvatar = {
+                                        IosAccountAvatar(state.currentUser, Modifier.size(32.dp))
+                                    },
+                                    onSortOrderChange = { sortOrder ->
+                                        state = state.reduce(LibraryAction.SortChanged(sortOrder))
+                                    },
+                                    onFiltersChange = { filters ->
+                                        state = state.reduce(LibraryAction.FiltersChanged(filters))
+                                    },
+                                    drawerCapabilities = MobileUnifiedLibraryDrawerCapabilities(
+                                        catalogsAvailable = true,
+                                        aiSettingsAvailable = true,
+                                    ),
+                                    catalogContent = { catalogModifier ->
+                                        SharedOpdsScreen(
+                                            state = opdsState,
+                                            localLibraryBooks = state.rawLibraryBooks,
+                                            onOpenCatalog = { catalog ->
+                                                scope.launch { opdsController.openCatalog(catalog) { opdsState = it } }
+                                            },
+                                            onOpenFeedUrl = { url ->
+                                                scope.launch { opdsController.openFeedUrl(url) { opdsState = it } }
+                                            },
+                                            onNavigateBack = {
+                                                scope.launch { opdsController.navigateBack { opdsState = it } }
+                                            },
+                                            onSearch = { query ->
+                                                scope.launch { opdsController.search(query) { opdsState = it } }
+                                            },
+                                            onLoadNextPage = {
+                                                scope.launch { opdsController.loadNextPage { opdsState = it } }
+                                            },
+                                            onAddCatalog = { title, url, username, password ->
+                                                opdsState = opdsController.addCatalog(title, url, username, password)
+                                            },
+                                            onUpdateCatalog = { id, title, url, username, password ->
+                                                opdsState = opdsController.updateCatalog(id, title, url, username, password)
+                                            },
+                                            onRemoveCatalog = { catalog ->
+                                                opdsState = opdsController.removeCatalog(catalog.id)
+                                            },
+                                            onDeleteCatalogStreams = { catalogId ->
+                                                val streamIds = state.rawLibraryBooks
+                                                    .opdsStreamBooksForCatalog(catalogId)
+                                                    .mapTo(linkedSetOf()) { it.id }
+                                                state = state.removeIosBooks(streamIds)
+                                            },
+                                            onDownloadBook = { entry, acquisition ->
+                                                scope.launch {
+                                                    opdsState = opdsController.updateDownloadState(
+                                                        entry.id,
+                                                        SharedOpdsDownloadState(isDownloading = true, progress = 0f),
+                                                    )
+                                                    val catalog = opdsState.currentCatalog
+                                                    val destinationFolder = opdsState.downloadLocation
+                                                        ?.takeIf { it.folderUriString != null }
+                                                        ?.let { location ->
+                                                            state.syncedFolders.firstOrNull {
+                                                                location.matchesFolderUri(it.uriString)
                                                             }
                                                         }
-                                                    },
-                                                ).onSuccess { result ->
-                                                    val folderName = result.folderName
-                                                    if (folderName == null) {
-                                                        bridge.recordImportedFiles(
-                                                            fileNames = listOf(result.book.name),
-                                                            filePaths = listOf(result.book.path),
-                                                            autoOpen = false,
+                                                    opdsRepository.downloadBook(
+                                                        entry,
+                                                        acquisition,
+                                                        catalog?.username,
+                                                        catalog?.password,
+                                                        destinationFolder,
+                                                        onProgress = { transfer: SharedOpdsTransferProgress ->
+                                                            transfer.fraction?.let { progress ->
+                                                                scope.launch(Dispatchers.Main) {
+                                                                    if (opdsState.downloadingState[entry.id]?.isDownloading == true) {
+                                                                        opdsState = opdsController.updateDownloadState(
+                                                                            entry.id,
+                                                                            SharedOpdsDownloadState(isDownloading = true, progress = progress),
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                    ).onSuccess { result ->
+                                                        val folderName = result.folderName
+                                                        if (folderName == null) {
+                                                            bridge.recordImportedFiles(
+                                                                fileNames = listOf(result.book.name),
+                                                                filePaths = listOf(result.book.path),
+                                                                autoOpen = false,
+                                                            )
+                                                            showMessage("Downloaded ${result.book.name}")
+                                                        } else {
+                                                            refreshFolders()
+                                                            showMessage("Downloaded ${result.book.name} to $folderName")
+                                                        }
+                                                    }.onFailure { error ->
+                                                        opdsState = opdsController.setErrorMessage(
+                                                            "Download failed: ${error.message ?: "unknown error"}",
                                                         )
-                                                        showMessage("Downloaded ${result.book.name}")
-                                                    } else {
-                                                        refreshFolders()
-                                                        showMessage("Downloaded ${result.book.name} to $folderName")
                                                     }
-                                                }.onFailure { error ->
-                                                    opdsState = opdsController.setErrorMessage(
-                                                        "Download failed: ${error.message ?: "unknown error"}",
-                                                    )
+                                                    opdsState = opdsController.updateDownloadState(entry.id, null)
                                                 }
-                                                opdsState = opdsController.updateDownloadState(entry.id, null)
-                                            }
-                                        },
-                                        onDownloadLocationChange = {
-                                            opdsState = opdsController.setDownloadLocation(it)
-                                        },
-                                        syncedFolders = state.syncedFolders,
-                                        onReadBook = ::openLibraryBook,
-                                        onStreamBook = { entry, catalog ->
-                                            val count = entry.pseCount
-                                            val template = entry.pseUrlTemplate
-                                            if (count == null || template.isNullOrBlank()) {
-                                                opdsState = opdsController.setErrorMessage("This OPDS entry cannot be streamed.")
-                                            } else {
-                                                val streamBook = entry.toIosStreamBook(catalog?.id)
-                                                addBooksToLibrary(listOf(streamBook), "Added ${entry.title} stream")
-                                                openLibraryBook(streamBook)
-                                            }
-                                        },
-                                        onClearError = { opdsState = opdsController.clearError() },
-                                        coverContent = { entry, coverModifier ->
-                                            IosOpdsCoverImage(
-                                                url = entry.coverUrl,
-                                                contentDescription = entry.title,
-                                                repository = opdsRepository,
-                                                username = opdsState.currentCatalog?.username,
-                                                password = opdsState.currentCatalog?.password,
-                                                modifier = coverModifier,
-                                            )
-                                        },
-                                        mobileLayout = true,
-                                        modifier = catalogModifier,
-                                    )
-                                },
-                                initialSection = loadIosUnifiedLibrarySection(),
-                                onSectionChange = ::persistIosUnifiedLibrarySection,
-                                useListView = bridge.iosUnifiedLibraryListView,
-                                onListViewChange = { useList ->
-                                    bridge.iosUnifiedLibraryListView = useList
-                                    persistIosUnifiedLibraryListView(useList)
-                                },
-                                audiobooks = state.audiobooks,
-                                audiobookPlayback = audiobookPlaybackSnapshot,
-                                onPlayAudiobook = { audiobook ->
-                                    ttsListenController.stop()
-                                    readerTtsEngine.stop()
-                                    readerCloudTts.stop()
-                                    audiobookPlayer.connect(
-                                        SharedAudiobookPlaybackRequest(
-                                            bookId = audiobook.bookId,
-                                            filePath = audiobook.filePath.resolvedIosImportedFilePath(),
-                                            title = audiobook.title,
-                                            author = audiobook.author,
-                                            narrator = audiobook.narrator,
-                                            album = audiobook.album,
-                                            coverPath = audiobook.coverPath,
-                                            positionMs = sharedAudiobookResumePosition(audiobook.positionMs),
-                                            durationMs = audiobook.durationMs,
-                                            speed = audiobook.playbackSpeed.takeIf { it > 0f } ?: 1f,
+                                            },
+                                            onDownloadLocationChange = {
+                                                opdsState = opdsController.setDownloadLocation(it)
+                                            },
+                                            syncedFolders = state.syncedFolders,
+                                            onReadBook = ::openLibraryBook,
+                                            onStreamBook = { entry, catalog ->
+                                                val count = entry.pseCount
+                                                val template = entry.pseUrlTemplate
+                                                if (count == null || template.isNullOrBlank()) {
+                                                    opdsState = opdsController.setErrorMessage("This OPDS entry cannot be streamed.")
+                                                } else {
+                                                    val streamBook = entry.toIosStreamBook(catalog?.id)
+                                                    addBooksToLibrary(listOf(streamBook), "Added ${entry.title} stream")
+                                                    openLibraryBook(streamBook)
+                                                }
+                                            },
+                                            onClearError = { opdsState = opdsController.clearError() },
+                                            coverContent = { entry, coverModifier ->
+                                                IosOpdsCoverImage(
+                                                    url = entry.coverUrl,
+                                                    contentDescription = entry.title,
+                                                    repository = opdsRepository,
+                                                    username = opdsState.currentCatalog?.username,
+                                                    password = opdsState.currentCatalog?.password,
+                                                    modifier = coverModifier,
+                                                )
+                                            },
+                                            mobileLayout = true,
+                                            modifier = catalogModifier,
                                         )
-                                    )
-                                },
-                                onToggleAudiobookPlayback = {
-                                    readerTtsEngine.stop()
-                                    readerCloudTts.stop()
-                                    ttsListenController.stop()
-                                    audiobookPlayer.togglePlayPause()
-                                },
-                                onSeekAudiobook = audiobookPlayer::seekTo,
-                                onAudiobookSpeedChange = audiobookPlayer::setSpeed,
-                                onAudiobookSleepTimer = { minutes -> if (minutes == null) audiobookPlayer.cancelSleepTimer() else audiobookPlayer.setSleepTimer(minutes) },
-                                customSleepTimerMinutes = customSleepTimerMinutes,
-                                onCustomSleepTimerMinutesChange = { values ->
-                                    customSleepTimerMinutes = sanitizeCustomSleepTimerMinutes(values)
-                                    persistIosCustomSleepTimerMinutes(customSleepTimerMinutes)
-                                },
-                                onStopAudiobookPlayback = {
-                                    audiobookPlayer.stop()
-                                },
-                                ttsListenState = ttsListenController.state,
-                                ttsProgress = ttsListenController.progressByBook.values.toList(),
-                                ttsChapterTitles = ttsListenController.chapterTitlesByBook,
-                                onStartTtsListen = { book, policy, chapterIndex ->
-                                    iosTtsListenLog(
-                                        "onStartTtsListen ENTRY bookId=${book.id} name=${book.displayName} " +
-                                            "type=${book.type} policy=$policy chapterIndex=$chapterIndex " +
-                                            "path=${book.path ?: "<null>"}"
-                                    )
-                                    audiobookPlayer.stop()
-                                    readerTtsEngine.stop()
-                                    readerCloudTts.stop()
-                                    ttsListenController.start(
-                                        book,
-                                        policy,
-                                        chapterIndex,
-                                        replacements = state.readerTtsReplacementPreferences,
-                                    )
-                                },
-                                onToggleTtsPlayback = ttsListenController::togglePlay,
-                                onSeekTtsChunk = ttsListenController::seekToChunk,
-                                onSeekTtsChapter = ttsListenController::selectChapter,
-                                onTtsSpeedChange = { rate ->
-                                    ttsListenController.setParameters(rate, ttsListenController.state.pitch)
-                                },
-                                onTtsSleepTimer = { minutes ->
-                                    if (minutes == null) {
-                                        ttsListenController.cancelSleepTimer()
-                                    } else {
-                                        ttsListenController.startSleepTimer(minutes)
-                                    }
-                                },
-                                onStopTtsPlayback = ttsListenController::stop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                                    },
+                                    initialSection = loadIosUnifiedLibrarySection(),
+                                    onSectionChange = ::persistIosUnifiedLibrarySection,
+                                    useListView = bridge.iosUnifiedLibraryListView,
+                                    onListViewChange = { useList ->
+                                        bridge.iosUnifiedLibraryListView = useList
+                                        persistIosUnifiedLibraryListView(useList)
+                                    },
+                                    useShelfListView = bridge.iosUnifiedShelfListView,
+                                    onShelfListViewChange = { useList ->
+                                        bridge.iosUnifiedShelfListView = useList
+                                        persistIosUnifiedShelfListView(useList)
+                                    },
+                                    audiobooks = state.audiobooks,
+                                    audiobookPlayback = audiobookPlaybackSnapshot,
+                                    onPlayAudiobook = { audiobook ->
+                                        listeningArbiter.onAudiobookStarting()
+                                        val request = audiobook.toPlaybackRequest()
+                                        audiobookPlayer.connect(
+                                            request.copy(
+                                                filePath = request.filePath.resolvedIosImportedFilePath(),
+                                                positionMs = sharedAudiobookResumePosition(request.positionMs),
+                                                parts = request.parts.map { part ->
+                                                    part.copy(filePath = part.filePath.resolvedIosImportedFilePath())
+                                                },
+                                            )
+                                        )
+                                    },
+                                    onToggleAudiobookPlayback = {
+                                        listeningArbiter.onAudiobookStarting()
+                                        audiobookPlayer.togglePlayPause()
+                                    },
+                                    onSeekAudiobook = audiobookPlayer::seekTo,
+                                    onAudiobookSpeedChange = audiobookPlayer::setSpeed,
+                                    onAudiobookSleepTimer = { minutes -> if (minutes == null) audiobookPlayer.cancelSleepTimer() else audiobookPlayer.setSleepTimer(minutes) },
+                                    customSleepTimerMinutes = customSleepTimerMinutes,
+                                    onCustomSleepTimerMinutesChange = { values ->
+                                        customSleepTimerMinutes = sanitizeCustomSleepTimerMinutes(values)
+                                        persistIosCustomSleepTimerMinutes(customSleepTimerMinutes)
+                                    },
+                                    onStopAudiobookPlayback = {
+                                        audiobookPlayer.stop()
+                                    },
+                                    ttsListenState = ttsListenController.state,
+                                    ttsProgress = ttsListenController.progressByBook.values.toList(),
+                                    ttsChapterTitles = ttsListenController.chapterTitlesByBook,
+                                    ttsOverlayInfoByBook = ttsListenController.overlayInfoByBook,
+                                    listenSourceByBook = ttsListenController.listenSourceByBook,
+                                    onListenSourceChange = { book, source ->
+                                        if (source.isOverlay()) {
+                                            listeningArbiter.onMediaOverlayStarting()
+                                        } else {
+                                            listeningArbiter.onListenSessionStarting()
+                                        }
+                                        ttsListenController.selectListenSource(book, source)
+                                    },
+                                    onStartTtsListen = { book, policy, chapterIndex ->
+                                        iosTtsListenLog(
+                                            "onStartTtsListen ENTRY bookId=${book.id} name=${book.displayName} " +
+                                                "type=${book.type} policy=$policy chapterIndex=$chapterIndex " +
+                                                "path=${book.path ?: "<null>"}"
+                                        )
+                                        listeningArbiter.onListenSessionStarting()
+                                        ttsListenController.start(
+                                            book,
+                                            policy,
+                                            chapterIndex,
+                                            replacements = state.readerTtsReplacementPreferences,
+                                        )
+                                    },
+                                    onPrepareTtsListen = { book ->
+                                        ttsListenController.ensureContent(
+                                            book,
+                                            replacements = state.readerTtsReplacementPreferences,
+                                        )
+                                    },
+                                    onToggleTtsPlayback = ttsListenController::togglePlay,
+                                    onSeekTtsChunk = ttsListenController::seekToChunk,
+                                    onSeekTtsChapter = ttsListenController::selectChapter,
+                                    onTtsSpeedChange = { rate ->
+                                        ttsListenController.setListenSpeed(rate)
+                                    },
+                                    onTtsSleepTimer = { minutes ->
+                                        if (minutes == null) {
+                                            ttsListenController.cancelSleepTimer()
+                                        } else {
+                                            ttsListenController.startSleepTimer(minutes)
+                                        }
+                                    },
+                                    onStopTtsPlayback = ttsListenController::stop,
+                                    onOpenTtsVoiceSettings = { showListenTtsVoiceSettings = true },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                            }
                                         }
                                     }
                                 }
@@ -7015,15 +8670,13 @@ private fun ReaderIosApp(
                         }
                     }
                 }
-            }
 
-            if (selectedPage == SharedMobileMainDestination.LIBRARY) {
-                // Android's Library screen has no navigation drawer; its tab
-                // pager owns horizontal gestures so edge swipes page the tabs.
-                MainScaffoldContent()
-            } else {
+                // Library Beta is the only destination, so the app drawer always wraps it.
                 ModalNavigationDrawer(
                     drawerState = drawerState,
+                    // While a utility screen is open, an edge drag belongs to that screen (its own
+                    // navigation), not to the drawer home is transitioning out from.
+                    gesturesEnabled = utilityScreen == null,
                     drawerContent = {
                         IosAppDrawerContent(
                             capabilities = appDrawerCapabilities,
@@ -7032,6 +8685,675 @@ private fun ReaderIosApp(
                     }
                 ) {
                     MainScaffoldContent()
+                }
+            }
+
+            // Route-level swap (Android AppNavigation parity): the home scaffold and the
+            // utility screen are both composed for the duration of the transition, so the pair
+            // slides as one rigid surface instead of the incoming screen appearing over a
+            // blank background. `utilityScreen` is null on home, which is what makes the
+            // hub and every utility page return to the library with the mirrored motion.
+            val utilitySwapRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+            AnimatedContent(
+                targetState = utilityScreen,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = {
+                    if (appReduceMotion) {
+                        sharedReducedMotionSwap()
+                    } else {
+                        val forward = iosUtilitySwapForwards(initialState, targetState)
+                        sharedScreenEnter(rtl = utilitySwapRtl, forward = forward) togetherWith
+                            sharedScreenExit(rtl = utilitySwapRtl, forward = forward)
+                    }
+                },
+                label = "ios-utility-screen",
+            ) { screen ->
+                if (screen == null) {
+                    IosHomeRouteContent()
+                } else {
+                    when (screen) {
+                        IosUtilityScreen.ACCOUNT -> IosAccountScreen(
+                            account = bridge.accountState,
+                            onBack = {
+                                // Setup intents are one-shot: leaving the
+                                // account screen abandons the interrupted
+                                // action instead of firing it at the next
+                                // unrelated link.
+                                pendingCloudSyncSetup = false
+                                pendingFolderSyncSetup = false
+                                utilityScreen = null
+                            },
+                            onAuthenticate = bridge::requestAuthentication,
+                            onSignOut = { showSignOutConfirmation = true },
+                            onDeleteAccount = { showDeleteAccountConfirmation = true },
+                        )
+                        IosUtilityScreen.PRO -> IosLocalStoreKitScreen(
+                            store = bridge.localStoreKitState,
+                            account = bridge.accountState,
+                            onBack = { utilityScreen = null },
+                            onPurchase = bridge::requestLocalStoreKitPurchase,
+                            onRestore = bridge::requestLocalStoreKitRestore,
+                            // Android parity (`HomeScreen.AppDrawerContent.onSignInClick` ->
+                            // `viewModel.signIn`): trigger Apple sign-in directly instead of
+                            // opening the account screen.
+                            onSignInClick = { bridge.requestAuthentication("APPLE") },
+                        )
+                        IosUtilityScreen.DEVICES -> IosDeviceManagementScreen(
+                            devices = bridge.registeredDevices,
+                            isLoading = bridge.isDeviceManagementLoading,
+                            status = bridge.deviceManagementStatus,
+                            onBack = { utilityScreen = null },
+                            onRefresh = bridge::requestDeviceManagement,
+                            onRevoke = bridge::requestDeviceRevoke,
+                        )
+                        IosUtilityScreen.SETTINGS -> {
+                            val cloudSyncSetupIntent = resolveCloudSyncSetupIntent(
+                                isProUser = state.isProUser,
+                                providers = bridge.accountState.providers,
+                                hasGoogleDrivePermission = bridge.accountState.googleDriveAuthorized,
+                                requiresGoogle = IosFeatureGating.REQUIRES_GOOGLE_DRIVE_FOR_SYNC,
+                            )
+                            // Model build allocates section/item lists; remember on its
+                            // real inputs so unrelated state emissions (progress,
+                            // sync ticks) skip it. Android SettingsScreen parity.
+                            // readerString is composable, so the summary resolves
+                            // outside remember; appLanguageTag keys it.
+                            val languageSummary = sharedAppLanguageOption(state.appLanguageTag).let { option ->
+                                readerString(option.labelKey, sharedAppLanguageLabel(state.appLanguageTag))
+                            }
+                            // Android parity (`SettingsScreen.androidSettingsItemValues`): the host owns
+                            // the persisted defaults, so it supplies the row previews. The formatting is
+                            // shared, keeping "Sepia", "12 of 24 tools", and the version identical on
+                            // both platforms; iOS adds the current language, which Android does not show.
+                            val baseSettingsItemValues = rememberSharedSettingsItemValues(
+                                epubDefaults = state.readerDefaultSettings,
+                                pdfDefaults = state.pdfReaderDefaultSettings,
+                                toolbarPreferences = state.readerToolbarPreferences,
+                                customFontCount = state.customFonts.count { !it.isDeleted },
+                                appVersion = iosAppVersionName(),
+                            )
+                            val startupBehaviorValue = rememberStartupBehaviorValue(startupBehavior)
+                            val settingsItemValues = remember(
+                                baseSettingsItemValues,
+                                languageSummary,
+                                startupBehaviorValue,
+                            ) {
+                                baseSettingsItemValues +
+                                    (SharedSettingsAction.LANGUAGE.name to languageSummary) +
+                                    (SharedSettingsAction.STARTUP_BEHAVIOR.name to startupBehaviorValue)
+                            }
+                            val settingsModel = remember(
+                                bridge.isDebugBuild,
+                                bridge.accountState.uid,
+                                state.isProUser,
+                                cloudSyncSetupIntent,
+                                state.isTabsEnabled,
+                                state.isSyncEnabled,
+                                state.isFolderSyncEnabled,
+                                state.useStrictFileFilter,
+                                state.usePdfFileNameAsDisplayName,
+                                state.hideReaderAi,
+                                state.appLanguageTag,
+                                settingsItemValues,
+                            ) {
+                                sharedSettingsHubModel(
+                                SharedSettingsHubInput(
+                                    platform = SharedSettingsPlatform.IOS,
+                                    isDebugBuild = bridge.isDebugBuild,
+                                    isSignedIn = bridge.accountState.uid != null,
+                                    isProUser = state.isProUser,
+                                    accountAvailable = true,
+                                    includeAccountAuthActions = true,
+                                    // Library sync is exposed on the CloudKit
+                                    // backend; Android benchmark inputs are
+                                    // unchanged.
+                                    syncAvailable = IosFeatureGating.SHOW_CLOUD_SYNC,
+                                    cloudSyncSetupIntent = cloudSyncSetupIntent,
+                                    // Drive folder mirror is not ported to CloudKit.
+                                    folderSyncAvailable = IosFeatureGating.SHOW_FOLDER_SYNC,
+                                    aiSettingsAvailable = true,
+                                    ttsSettingsAvailable = true,
+                                    bookCacheMaintenanceAvailable = true,
+                                    reflowCacheMaintenanceAvailable = true,
+                                    includeLanguage = true,
+                                    includeScreenCaptureProtection = false,
+                                    // The destructive clear action deletes Drive +
+                                    // Firestore content, which is not this CloudKit
+                                    // silo, so it stays hidden until a CloudKit
+                                    // zone reset exists.
+                                    includeCloudLocalDataClear = IosFeatureGating.SHOW_CLOUD_DATA_CLEAR,
+                                    // Account deletion is always available on iOS
+                                    // (Apple review requirement); sync rows above
+                                    // use their own backend flags.
+                                    includeAccountDeletion = true,
+                                    includeDiagnosticLogExport = true,
+                                    includeFpsOverlayToggle = bridge.isDebugBuild,
+                                    fpsOverlayEnabled = fpsOverlayEnabled,
+                                    includeHideReaderAi = true,
+                                    // App Review 3.1.1: the Support project screen linked out to
+                                    // GitHub Sponsors and Patreon for donations. Apple permits
+                                    // external tip links, but this surface is withdrawn to keep
+                                    // review unambiguous. Set to true to restore it.
+                                    supportProjectAvailable = false,
+                                    isTabsEnabled = state.isTabsEnabled,
+                                    isSyncEnabled = state.isSyncEnabled,
+                                    isFolderSyncEnabled = state.isFolderSyncEnabled,
+                                    useStrictFileFilter = state.useStrictFileFilter,
+                                    includePdfFileNameDisplayName = true,
+                                    usePdfFileNameAsDisplayName = state.usePdfFileNameAsDisplayName,
+                                    hideReaderAi = state.hideReaderAi,
+                                    // Android parity: the row shows the translated language name as
+                                    // its current value instead of overwriting the shared copy.
+                                    itemValues = settingsItemValues,
+                                )
+                              )
+                            }
+                            val settingsPage = remember(settingsModel, settingsDestination) {
+                                settingsModel.page(settingsDestination)
+                            }
+                             Scaffold(
+                                 topBar = {
+                                     SharedMobileTopAppBar(
+                                         title = {
+                                             // The title follows the page, so it fades through with it
+                                             // (Android SettingsScreen parity): cutting to a new title
+                                             // while the body slides made the bar look detached.
+                                             AnimatedContent(
+                                                 targetState = readerSharedText(settingsPage.title),
+                                                 transitionSpec = { sharedFadeThrough() },
+                                                 label = "settings-title"
+                                             ) { title ->
+                                                 Text(title)
+                                             }
+                                         },
+                                         navigationIcon = {
+                                             IconButton(onClick = ::navigateIosSettingsUp) {
+                                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = readerString("action_back", "Back"))
+                                             }
+                                         },
+                                     )
+                                 },
+                                 contentWindowInsets = WindowInsets.navigationBars
+                             ) { settingsPadding ->
+                             SharedSettingsHub(
+                                model = settingsModel,
+                                query = settingsQuery,
+                                onQueryChange = { settingsQuery = it },
+                                modifier = Modifier.fillMaxSize(),
+                                readerDefaultSettings = state.readerDefaultSettings,
+                                onReaderDefaultSettingsChange = {
+                                    state = state.reduce(AppAction.ReaderDefaultSettingsChanged(it))
+                                },
+                                pdfReaderDefaultSettings = state.pdfReaderDefaultSettings,
+                                onPdfReaderDefaultSettingsChange = {
+                                    state = state.reduce(AppAction.PdfReaderDefaultSettingsChanged(it))
+                                },
+                                ttsReplacementPreferences = state.readerTtsReplacementPreferences,
+                                onTtsReplacementPreferencesChange = {
+                                    state = state.reduce(AppAction.ReaderTtsReplacementPreferencesChanged(it))
+                                },
+                                readerToolbarPreferences = state.readerToolbarPreferences,
+                                onReaderToolbarPreferencesChange = {
+                                    state = state.reduce(AppAction.ReaderToolbarPreferencesChanged(it))
+                                },
+                                customFonts = state.customFonts,
+                                customReaderThemes = state.customReaderThemes,
+                                onCustomReaderThemesChange = {
+                                    state = state.reduce(AppAction.CustomReaderThemesChanged(it))
+                                },
+                                destination = settingsDestination,
+                                onDestinationChange = { settingsDestination = it },
+                                onBack = { navigateIosSettingsUp() },
+                                contentPadding = settingsPadding,
+                                onAction = { action ->
+                                    // Android parity (SettingsScreen.kt:385-398): FOLDER_SYNC
+                                    // opens the cloud-folder selection surface and
+                                    // nulls the legacy toggle mutation. Toggling
+                                    // the local-indexing switch merely by opening
+                                    // the dialog would diverge from Android.
+                                    val portableMutation = if (action == SharedSettingsAction.FOLDER_SYNC) {
+                                        null
+                                    } else {
+                                        planMobileSettingsMutation(
+                                            action = action,
+                                            state = MobileSettingsMutationState(
+                                                tabsEnabled = state.isTabsEnabled,
+                                                strictFileFilterEnabled = state.useStrictFileFilter,
+                                                pdfFileNameAsDisplayName = state.usePdfFileNameAsDisplayName,
+                                                folderSyncEnabled = state.isFolderSyncEnabled,
+                                                hideReaderAi = state.hideReaderAi,
+                                            ),
+                                        )
+                                    }
+                                    when (portableMutation) {
+                                        is MobileSettingsMutation.SetTabsEnabled -> {
+                                            setMobileTabsEnabled(portableMutation.enabled)
+                                        }
+                                        is MobileSettingsMutation.ChangeStrictFileFilter -> {
+                                            when (portableMutation.effect) {
+                                                MobileStrictFileFilterEffect.DISABLE -> {
+                                                    state = state.copy(useStrictFileFilter = false)
+                                                }
+                                                MobileStrictFileFilterEffect.CONFIRM_ENABLE -> {
+                                                    showStrictFilterConfirmation = true
+                                                }
+                                            }
+                                        }
+                                        is MobileSettingsMutation.SetPdfFileNameAsDisplayName -> {
+                                            state = state.copy(usePdfFileNameAsDisplayName = portableMutation.enabled)
+                                        }
+                                        is MobileSettingsMutation.SetFolderSyncEnabled -> {
+                                            setFolderSyncEnabled(portableMutation.enabled)
+                                        }
+                                        is MobileSettingsMutation.SetHideReaderAi -> state = state.copy(hideReaderAi = portableMutation.hidden)
+                                        null -> Unit
+                                    }
+                                    when (action) {
+                                        SharedSettingsAction.APP_THEME -> showAppThemePanel = true
+                                        SharedSettingsAction.LANGUAGE -> {
+                                            languageReturnScreen = IosUtilityScreen.SETTINGS
+                                            utilityScreen = IosUtilityScreen.LANGUAGE
+                                        }
+                                        SharedSettingsAction.CUSTOM_FONTS -> utilityScreen = IosUtilityScreen.FONTS
+                                        SharedSettingsAction.SIGN_IN -> utilityScreen = IosUtilityScreen.ACCOUNT
+                                        SharedSettingsAction.SIGN_OUT -> showSignOutConfirmation = true
+                                        SharedSettingsAction.DELETE_ACCOUNT -> showDeleteAccountConfirmation = true
+                                        SharedSettingsAction.CLOUD_SYNC -> {
+                                            val enabled = !state.isSyncEnabled
+                                            if (!enabled) {
+                                                state = state.reduce(AppAction.SyncEnabledChanged(enabled))
+                                            } else {
+                                                when (cloudSyncSetupRoute(cloudSyncSetupIntent)) {
+                                                    CloudSyncSetupRoute.TOGGLE_SYNC -> {
+                                                        state = state.reduce(AppAction.SyncEnabledChanged(true))
+                                                        requestCloudSyncIfEligible()
+                                                    }
+                                                    CloudSyncSetupRoute.OPEN_PRO -> {
+                                                        pendingCloudSyncSetup = false
+                                                        utilityScreen = IosUtilityScreen.PRO
+                                                    }
+                                                    CloudSyncSetupRoute.OPEN_ACCOUNT -> {
+                                                        pendingCloudSyncSetup = true
+                                                        utilityScreen = IosUtilityScreen.ACCOUNT
+                                                    }
+                                                    CloudSyncSetupRoute.AUTHORIZE_GOOGLE_DRIVE -> {
+                                                        pendingCloudSyncSetup = true
+                                                        showMessage(
+                                                            stringResolver.string(
+                                                                "account_authorize_google_drive",
+                                                                "Authorize Google Drive to enable full library sync.",
+                                                            )
+                                                        )
+                                                        bridge.requestAuthentication("GOOGLE")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        SharedSettingsAction.HELP_FEEDBACK -> utilityScreen = IosUtilityScreen.FEEDBACK
+                                        SharedSettingsAction.SUPPORT -> Unit // Removed for App Review 3.1.1; donations must use IAP.
+                                        SharedSettingsAction.ABOUT -> utilityScreen = IosUtilityScreen.ABOUT
+                                        SharedSettingsAction.AI_SETTINGS -> utilityScreen = IosUtilityScreen.AI_SETTINGS
+                                        SharedSettingsAction.DEVICE_MANAGEMENT -> utilityScreen = IosUtilityScreen.DEVICES
+                                        SharedSettingsAction.EXTERNAL_FILE_BEHAVIOR -> {
+                                            showExternalFileBehaviorDialog = true
+                                        }
+                                        SharedSettingsAction.STARTUP_BEHAVIOR -> {
+                                            showStartupBehaviorDialog = true
+                                        }
+                                        SharedSettingsAction.TTS_SETTINGS -> {
+                                            showTtsSettings = true
+                                        }
+                                        SharedSettingsAction.CLEAR_REFLOW_CACHE -> {
+                                            showClearReflowCacheConfirmation = true
+                                        }
+                                        SharedSettingsAction.CLEAR_BOOK_CACHE -> {
+                                            showClearBookCacheConfirmation = true
+                                        }
+                                        SharedSettingsAction.TEXT_READER_DEFAULTS,
+                                        SharedSettingsAction.PDF_READER_DEFAULTS,
+                                        SharedSettingsAction.READER_TOOLBAR,
+                                        SharedSettingsAction.TTS_REPLACEMENTS,
+                                        SharedSettingsAction.LOCAL_OVERRIDE_NOTE,
+                                        SharedSettingsAction.TABS_TOGGLE,
+                                        SharedSettingsAction.STRICT_FILE_FILTER,
+                                        SharedSettingsAction.PDF_FILENAME_DISPLAY_NAME,
+                                        SharedSettingsAction.HIDE_READER_AI -> Unit
+                                        SharedSettingsAction.FOLDER_SYNC -> openIosFolderSync()
+                                        // Intentional platform differences (IosSettingsParity.kt): hidden by the
+                                        // shared settings model (includeScreenCaptureProtection=false), so
+                                        // unreachable — no error toast.
+                                        SharedSettingsAction.SCREEN_CAPTURE_PROTECTION -> Unit
+                                        SharedSettingsAction.CLEAR_CLOUD_LOCAL_DATA -> {
+                                            showClearCloudLocalDataConfirmation = true
+                                        }
+                                        // DEBUG_ONLY per IosSettingsParity.kt: hidden unless debug Android,
+                                        // so unreachable on iOS — no error toast.
+                                        SharedSettingsAction.TEST_PANEL_DETECTION,
+                                        SharedSettingsAction.TEST_SPEECH_BUBBLE_DETECTION,
+                                        SharedSettingsAction.DEBUG_MARKETING_THEME -> Unit
+                                        SharedSettingsAction.EXPORT_LOGS -> {
+                                            if (!bridge.exportDiagnosticLogs()) {
+                                                showMessage("Unable to export diagnostic logs")
+                                            }
+                                        }
+                                        SharedSettingsAction.FPS_OVERLAY -> {
+                                            val next = !fpsOverlayEnabled
+                                            fpsOverlayEnabled = next
+                                            IosDebugFpsStore.setEnabled(next)
+                                        }
+                                    }
+                                },
+                                reduceMotion = appReduceMotion,
+                             )
+                             }
+                        }
+                        IosUtilityScreen.FONTS -> {
+                            val selectedCountLabel = readerString("items_selected_count", "%1\$d selected")
+                            val fileCountLabel = readerString("file_count_one", "%1\$d file")
+                            val fileCountLabelPlural = readerString("file_count_other", "%1\$d files")
+                            val deleteSingleBodyLabel = readerString("desktop_delete_font_desc", "Delete %1\$s? Books using it will fall back to the default font.")
+                            val deleteMultipleBodyLabel = readerString("dialog_delete_fonts_desc", "Delete %1\$d fonts? Books using them will fall back to the default font.")
+                            SharedMobileFontsScreen(
+                                fonts = state.customFonts,
+                                appFontPreference = state.appFontPreference,
+                                showGoogleFontsOption = true,
+                                isLoading = false,
+                                strings = SharedMobileFontsStrings(
+                                    title = readerString("custom_fonts", "Custom fonts"),
+                                    backDescription = readerString("action_back", "Back"),
+                                    selectAllDescription = readerString("select_all", "Select all"),
+                                    selectedCount = { count -> selectedCountLabel.replace("%1\$d", count.toString()) },
+                                    clearSelectionDescription = readerString("clear_selection", "Clear selection"),
+                                    deleteDescription = readerString("action_delete", "Delete"),
+                                    googleFonts = readerString("google_fonts", "Google Fonts"),
+                                    importFont = readerString("import_font", "Import font"),
+                                    emptyTitle = readerString("no_custom_fonts", "No custom fonts"),
+                                    emptyMessage = readerString("import_fonts_desc", "Import TTF, OTF, or WOFF2 files to use them in books."),
+                                    selectFile = readerString("empty_select_file", "Select file"),
+                                    browseGoogleFonts = readerString("action_browse_google_fonts", "Browse Google Fonts"),
+                                    previewText = readerString("font_preview_text", "The quick brown fox jumps over the lazy dog"),
+                                    previewError = readerString("font_preview_error", "Preview unavailable"),
+                                    variableWeight = readerString("font_variable_weight", "Variable weight"),
+                                    fileCount = { count ->
+                                        (if (count == 1) fileCountLabel else fileCountLabelPlural).replace("%1\$d", count.toString())
+                                    },
+                                    deleteSingleTitle = readerString("dialog_delete_font", "Delete font?"),
+                                    deleteMultipleTitle = readerString("dialog_delete_fonts", "Delete fonts?"),
+                                    deleteSingleBody = { name -> deleteSingleBodyLabel.replace("%1\$s", name) },
+                                    deleteMultipleBody = { count -> deleteMultipleBodyLabel.replace("%1\$d", count.toString()) },
+                                    cancelAction = readerString("action_cancel", "Cancel"),
+                                ),
+                                onBackClick = { utilityScreen = null },
+                                onImportFonts = onImportFonts,
+                                onDeleteFonts = { fontIds ->
+                                    val fontsToDelete = state.customFonts.filter { it.id in fontIds }
+                                    fontsToDelete.forEach { font ->
+                                        bridge.deleteImportedFont(font.path)
+                                    }
+                                    state = state.reduce(
+                                        AppAction.CustomFontsChanged(state.customFonts.filterNot { it.id in fontIds })
+                                    )
+                                },
+                                onAppFontPreferenceChange = {
+                                    state = state.reduce(AppAction.AppFontPreferenceChanged(it))
+                                },
+                                fontFamilyForPreview = { font ->
+                                    font?.path?.let { path ->
+                                        runCatching {
+                                            val family = FontFamily(
+                                                Font(identity = "app-font-${font.id}", getData = {
+                                                    NSData.dataWithContentsOfFile(path)?.toByteArray()
+                                                        ?: error("font file unavailable: $path")
+                                                })
+                                            )
+                                            family
+                                        }.getOrNull()
+                                    }
+                                },
+                                googleFontsSheet = { onDismiss ->
+                                    val noMatchesLabel = readerString("google_fonts_no_matches", "No fonts match \"%1\$s\"")
+                                    SharedGoogleFontsBottomSheet(
+                                        onDismiss = onDismiss,
+                                        existingFontNames = state.customFonts.filterNot { it.isDeleted }.map { it.displayName },
+                                        getFullFontList = { googleFontNames },
+                                        onDownloadFont = { fontName, onComplete ->
+                                            downloadGoogleFont(fontName, onComplete)
+                                        },
+                                        labels = SharedGoogleFontsLabels(
+                                            title = readerString("action_browse_google_fonts", "Browse Google Fonts"),
+                                            searchPlaceholder = readerString("google_fonts_search_placeholder", "Search fonts"),
+                                            popularChoices = readerString("google_fonts_popular_choices", "Popular choices"),
+                                            noMatches = { query -> noMatchesLabel.replace("%1\$s", query) },
+                                            alreadyDownloadedContentDescription = readerString(
+                                                "content_desc_already_downloaded",
+                                                "Already downloaded",
+                                            ),
+                                            downloadContentDescription = readerString("action_download", "Download"),
+                                        ),
+                                    )
+                                },
+                                platformBackHandler = { _, _ -> },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        IosUtilityScreen.AI_SETTINGS -> {
+                            SharedAiSettingsScreen(
+                            settings = effectiveReaderAiSettings,
+                            maskedKeys = readerAiSettingsStore.maskedKeys(),
+                            strings = SharedAiSettingsStrings(
+                                // Cloud TTS ships on iOS now, so the full title applies.
+                                title = if (IosFeatureGating.SHOW_CLOUD_TTS) {
+                                    readerString("ai_settings_title", "AI and cloud TTS")
+                                } else {
+                                    readerString("ai_settings_title_no_cloud_tts", "AI settings")
+                                },
+                                backDescription = readerString("action_back", "Back"),
+                                savedKeys = readerString("ai_settings_saved_keys", "Saved API keys"),
+                                noKeySaved = readerString("ai_settings_no_key_saved", "No key saved"),
+                                addOrReplaceKey = readerString("ai_settings_add_or_replace_key", "Add or replace a key"),
+                                providerLabel = readerString("label_provider", "Provider"),
+                                apiKeyLabel = readerString("label_api_key", "API key"),
+                                saveKey = readerString("ai_settings_save_key", "Save key"),
+                                useOneModel = readerString("ai_settings_use_one_model", "Use one model for all AI features"),
+                                useOneModelDescription = readerString(
+                                    "ai_settings_use_one_model_desc",
+                                    "Use the same model for definitions, summaries, and recaps.",
+                                ),
+                                allFeatures = readerString("ai_settings_all_features", "All AI features"),
+                                allFeaturesDescription = readerString("ai_settings_all_features_desc", "Choose the default text model."),
+                                smartDictionary = readerString("ai_settings_smart_dictionary", "Smart dictionary"),
+                                smartDictionaryDescription = readerString(
+                                    "ai_settings_smart_dictionary_desc",
+                                    "Define selected words and passages.",
+                                ),
+                                summaries = readerString("ai_settings_summaries", "Summaries"),
+                                summariesDescription = readerString("ai_settings_summaries_desc", "Generate concise summaries."),
+                                recaps = readerString("ai_settings_recaps", "Recaps"),
+                                recapsDescription = readerString("ai_settings_recaps_desc", "Catch up from earlier reading context."),
+                                cloudTts = readerString("credits_cloud_tts_title", "Cloud TTS"),
+                                cloudTtsDescription = readerString(
+                                    "ai_settings_cloud_tts_desc",
+                                    "Natural reading aloud via the wallet when signed in, or your own Gemini/Fish key.",
+                                ),
+                                modelLabel = readerString("label_model", "Model"),
+                                noModelSelected = readerString("ai_settings_no_model_selected", "No model selected"),
+                                saveDialogDescription = readerString(
+                                    "dialog_save_key_desc",
+                                    "The key is stored securely in the iOS Keychain.",
+                                ),
+                                deleteDialogDescription = readerString(
+                                    "dialog_delete_key_desc",
+                                    "This removes the saved key from this device.",
+                                ),
+                                saveAction = readerString("action_save", "Save"),
+                                deleteAction = readerString("action_delete", "Delete"),
+                                cancelAction = readerString("action_cancel", "Cancel"),
+                                providerLabels = mapOf("gemini" to "Gemini", "groq" to "Groq", "fish" to "Fish Audio"),
+                                saveDialogTitle = { provider ->
+                                    stringResolver.string("dialog_save_provider_key", "Save %1\$s key?", provider)
+                                },
+                                deleteDialogTitle = { provider ->
+                                    stringResolver.string("dialog_delete_provider_key", "Delete %1\$s key?", provider)
+                                },
+                                deleteKeyDescription = { provider ->
+                                    stringResolver.string("content_desc_delete_provider_key", "Delete saved %1\$s key", provider)
+                                },
+                                languageFilterLabel = readerString("tts_language_filter", "Language"),
+                                favoritesLabel = readerString("tts_favorites", "Favorites"),
+                                allLanguagesLabel = readerString("filter_all", "All"),
+                                noFishVoicesFound = readerString(
+                                    "ai_settings_no_fish_voices",
+                                    "No Fish voices found. Save a Fish API key and create voices at fish.audio.",
+                                ),
+                                noFavoriteVoices = readerString(
+                                    "tts_no_favorite_voices",
+                                    "No favorite voices yet. Tap the star on any voice to add it here.",
+                                ),
+                                noVoicesForLanguage = { _ ->
+                                    stringResolver.string("tts_no_voices_for_language", "No voices found for this language.")
+                                },
+                                addFavoriteDescription = readerString("tts_add_favorite", "Add to favorites"),
+                                removeFavoriteDescription = readerString("tts_remove_favorite", "Remove from favorites"),
+                                voicesSectionTitle = readerString("ai_settings_voices_title", "Read aloud voice"),
+                                voicesSectionDescription = readerString(
+                                    "ai_settings_voices_desc",
+                                    "Pick the voice used for read aloud. The model above decides which engine speaks.",
+                                ),
+                                // Android appends "Key saved." after the provider label.
+                                keySavedMessage = readerString("ai_settings_key_saved", "Key saved."),
+                                backendStatusSignedIn = bridge.accountState.uid != null,
+                                backendStatusHasToken = !bridge.accountState.authToken.isNullOrBlank(),
+                                backendStatusHasWorkerUrl = IOS_READER_AI_WORKER_URL.isNotBlank(),
+                            ),
+                            onBackClick = { utilityScreen = null },
+                            onSaveKey = { provider, key ->
+                                // Report the real outcome: a keychain write that is
+                                // rejected used to look identical to a successful
+                                // save that then did not stick.
+                                val result = readerAiSettingsStore.saveKey(provider, key)
+                                if (result.isSaved) readerAiSettings = readerAiSettingsStore.load()
+                                result
+                            },
+                            onDeleteKey = { provider ->
+                                readerAiSettingsStore.deleteKey(provider)
+                                readerAiSettings = readerAiSettingsStore.load()
+                            },
+                            onSettingsChange = { updated ->
+                                readerAiSettings = updated.sanitized()
+                                readerAiSettingsStore.save(readerAiSettings)
+                            },
+                            loadModels = { provider, apiKey ->
+                                readerAiAdapter.fetchModels(provider, apiKey)
+                            },
+                            ttsModelOptions = iosGeminiTtsOptions,
+                            cloudCacheSummary = readerCloudTts.state.cacheSummary,
+                            onClearCloudTtsCache = readerCloudTts::clearCache,
+                            showCloudTts = IosFeatureGating.SHOW_CLOUD_TTS,
+                            fishVoices = iosReaderFishVoices,
+                            fishVoicesLoading = iosReaderFishVoicesLoading,
+                            favoriteFishVoiceIds = iosFavoriteCloudVoices,
+                            onToggleFavoriteFishVoice = { referenceId ->
+                                iosFavoriteCloudVoices =
+                                    if (referenceId in iosFavoriteCloudVoices) {
+                                        iosFavoriteCloudVoices - referenceId
+                                    } else {
+                                        iosFavoriteCloudVoices + referenceId
+                                    }
+                                iosSaveTtsFavoriteVoices(iosFavoriteCloudVoices)
+                            },
+                            fishLanguageSelection = iosCloudVoiceLanguage,
+                            onFishLanguageSelectionChange = { selection ->
+                                iosCloudVoiceLanguage = selection
+                                iosSaveFishLanguageFilter(selection)
+                            },
+                            modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                        )
+                        }
+                        IosUtilityScreen.LANGUAGE -> IosUtilityPage(title = readerString("options_language", "Language"), onBack = { utilityScreen = languageReturnScreen }) {
+                            // Android parity: the same search-filtered, radio-buttoned
+                            // list as HomeScreen's LanguageSelectionDialog, with the
+                            // localized labels resolving from the Android catalog.
+                            SharedMobileLanguageSelectionList(
+                                selectedTag = state.appLanguageTag,
+                                onSelect = { tag ->
+                                    state = state.copy(appLanguageTag = tag)
+                                    utilityScreen = languageReturnScreen
+                                },
+                                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                            )
+                        }
+                        IosUtilityScreen.FEEDBACK -> IosUtilityPage(title = readerString("feedback_title", "Feedback"), onBack = { utilityScreen = null }) {
+                            SharedHelpFeedbackScreen(
+                                onOpenGitHubIssues = {
+                                    openSharedMobileExternalUrl("https://github.com/Aryan-Raj3112/episteme/issues")
+                                },
+                                onEmailSupport = {
+                                    openSharedMobileExternalUrl("mailto:epistemereader@gmail.com?subject=Episteme%20iOS%20feedback")
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        IosUtilityScreen.ABOUT -> IosUtilityPage(title = readerString("about_title", "About"), onBack = { utilityScreen = null }) {
+                            SharedAboutScreen(
+                                versionName = iosAppVersionName(),
+                                buildLabel = iosAppBuildLabel(),
+                                subtitle = readerString("ios_reader_subtitle", "iOS reader"),
+                                onOpenSource = {
+                                    openSharedMobileExternalUrl("https://github.com/Aryan-Raj3112/episteme")
+                                },
+                                onOpenIssues = {
+                                    openSharedMobileExternalUrl("https://github.com/Aryan-Raj3112/episteme/issues")
+                                },
+                                onOpenPrivacyPolicy = {
+                                    openSharedMobileExternalUrl(IosLegalLinks.privacyPolicyUrl)
+                                },
+                                onOpenTerms = {
+                                    openSharedMobileExternalUrl(IosLegalLinks.termsUrl)
+                                },
+                                onOpenLicenses = {
+                                    openSharedMobileExternalUrl(IosLegalLinks.licensesUrl)
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        IosUtilityScreen.FOLDER_SYNC -> {
+                            val folderOptions = projectCloudFolderSyncOptions(
+                                localFolders = state.syncedFolders.map { it.toLocalBindingView() },
+                                repositoryRoots = bridge.cloudFolderRootsState,
+                                deviceBindings = bridge.cloudFolderBindingsState,
+                                syncProgress = bridge.cloudFolderProgressState,
+                            )
+                            val folderUiState = CloudFolderSyncSettingsUiState(
+                                selection = cloudFolderSelection,
+                                folders = folderOptions,
+                                conflicts = bridge.cloudFolderConflictsState,
+                            ).normalized()
+                            IosCloudFolderSyncScreen(
+                                uiState = folderUiState,
+                                isSyncEnabled = state.isSyncEnabled,
+                                isProUser = state.isProUser,
+                                isLoading = false,
+                                onBack = { utilityScreen = null },
+                                onSelectionChange = ::setIosCloudFolderSelection,
+                                onConflictResolution = ::resolveIosCloudFolderConflict,
+                                onBindLocalFolder = { prompt ->
+                                    pendingFolderBindPrompt = prompt
+                                    onImportFolder()
+                                },
+                                incomingPrompt = cloudFolderIncomingPrompt,
+                                onIncomingChoice = ::recordIosIncomingCloudFolderChoice,
+                                onDismissIncoming = ::dismissIosIncomingCloudFolderPrompt,
+                                onRemoveFromDevice = ::removeIosCloudFolderFromDevice,
+                                onDeleteEverywhere = ::deleteIosCloudFolderEverywhere,
+                                onAddFolder = onImportFolder,
+                                onSyncNow = {
+                                    // An explicit pass: same entry point the
+                                    // toggle and foreground pull use.
+                                    bridge.requestCloudFolderSync("sync", null, true)
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -7044,10 +9366,7 @@ private fun ReaderIosApp(
         )
         if (showReaderTtsMiniBar && readerTtsMiniBarState != null) {
             val miniBarState = readerTtsMiniBarState!!
-            val isOnMainRoute = activeReaderBook == null &&
-                (selectedPage == SharedMobileMainDestination.HOME ||
-                    selectedPage == SharedMobileMainDestination.LIBRARY ||
-                    selectedPage == SharedMobileMainDestination.UNIFIED_LIBRARY)
+            val isOnMainRoute = activeReaderBook == null
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.BottomCenter
@@ -7070,14 +9389,15 @@ private fun ReaderIosApp(
             }
         }
     }
-    if (showRecentLimitDialog) {
-        IosRecentLimitDialog(
-            currentLimit = state.recentFilesLimit,
-            onSelect = {
-                state = state.copy(recentFilesLimit = it)
-                showRecentLimitDialog = false
-            },
-            onDismiss = { showRecentLimitDialog = false },
+    if (tagEditorBookIds.isNotEmpty()) {
+        SharedMobileTagSheet(
+            allTags = state.allTags,
+            selectedBookIds = tagEditorBookIds,
+            books = state.rawLibraryBooks,
+            onCreateAndAssign = { name -> createTagForEditor(name) },
+            onToggleTag = { tagId, assign -> toggleTagForEditor(tagId, assign) },
+            onDeleteTag = { tagId -> deleteTagForEditor(tagId) },
+            onDismiss = { tagEditorBookIds = emptySet() },
         )
     }
     annotationExportBook?.let { book ->
@@ -7101,6 +9421,17 @@ private fun ReaderIosApp(
                     showMessage(stringResolver.string("banner_no_annotations_to_export", "This book has no annotations to export"))
                 }
             }
+        )
+    }
+    if (showStartupBehaviorDialog) {
+        IosStartupBehaviorDialog(
+            currentBehavior = startupBehavior,
+            onSelect = {
+                startupBehavior = it
+                saveIosStartupBehavior(it)
+                showStartupBehaviorDialog = false
+            },
+            onDismiss = { showStartupBehaviorDialog = false },
         )
     }
     if (showExternalFileBehaviorDialog) {
@@ -7172,6 +9503,24 @@ private fun ReaderIosApp(
                 showClearReflowCacheConfirmation = false
             },
             onDismiss = { showClearReflowCacheConfirmation = false },
+        )
+    }
+    if (showClearBookCacheConfirmation) {
+        // Resolved outside `onConfirm`: `readerString` is @Composable, and the callback is not.
+        val bookCacheClearedMessage = readerString("banner_book_cache_cleared", "Book cache cleared")
+        IosConfirmationDialog(
+            title = readerString("dialog_clear_book_cache", "Clear Book Cache"),
+            message = readerString(
+                "dialog_clear_book_cache_desc",
+                "This will clear all processed pages in pagination mode. This helps fix layout issues but will require books to be re-processed next time you open them.",
+            ),
+            confirmLabel = readerString("action_clear", "Clear"),
+            onConfirm = {
+                clearIosBookCaches()
+                showMessage(bookCacheClearedMessage)
+                showClearBookCacheConfirmation = false
+            },
+            onDismiss = { showClearBookCacheConfirmation = false },
         )
     }
     if (showSignOutConfirmation) {
@@ -7341,33 +9690,63 @@ private fun iosAppBuildLabel(): String {
     return if (buildNumber == null) "Standard edition" else "Standard edition · Build $buildNumber"
 }
 
+/**
+ * Startup behaviour chooser. The remembered reader session is never cleared here, so switching back
+ * to "reopen the last book" resumes the previous book on the next launch.
+ */
 @Composable
-private fun IosRecentLimitDialog(
-    currentLimit: Int,
-    onSelect: (Int) -> Unit,
+private fun IosStartupBehaviorDialog(
+    currentBehavior: MobileStartupBehavior,
+    onSelect: (MobileStartupBehavior) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val options = listOf(
+        Triple(
+            MobileStartupBehavior.OPEN_LAST_READING,
+            readerString("startup_behavior_open_last", "Reopen the last book"),
+            readerString(
+                "startup_behavior_open_last_desc",
+                "The book you were reading opens automatically when the app starts",
+            ),
+        ),
+        Triple(
+            MobileStartupBehavior.HOME,
+            readerString("startup_behavior_home", "Start at your library"),
+            readerString(
+                "startup_behavior_home_desc",
+                "The app always opens on your library so you can pick what to read",
+            ),
+        ),
+    )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(readerString("options_recent_limit", "Recent Files Limit")) },
+        title = { Text(readerString("startup_behavior_title", "On startup")) },
         text = {
             Column {
-                listOf(0, 10, 20, 50, 100).forEach { limit ->
-                    val label = if (limit == 0) {
-                        readerString("options_no_limit", "No limit")
-                    } else {
-                        readerString("options_files_limit", "%1\$d files", limit)
-                    }
+                options.forEach { (behavior, label, description) ->
+                    // The whole row is the selectable target so VoiceOver announces "selected" for
+                    // the current choice; the radio itself is decorative.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(limit) }
-                            .padding(vertical = 10.dp),
+                            .selectable(
+                                selected = currentBehavior == behavior,
+                                role = Role.RadioButton,
+                                onClick = { onSelect(behavior) },
+                            )
+                            .padding(vertical = 12.dp),
                     ) {
-                        RadioButton(selected = currentLimit == limit, onClick = null)
+                        RadioButton(selected = currentBehavior == behavior, onClick = null)
                         Spacer(Modifier.width(16.dp))
-                        Text(label)
+                        Column(Modifier.weight(1f)) {
+                            Text(label)
+                            Text(
+                                description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -7787,9 +10166,11 @@ private fun IosAccountScreen(
                     }
                 )
             }
-            // Intentional temporary iOS scope: Google sign-in is hidden from
-            // the UI (auth/linking logic kept for later). Only Apple remains.
-            // To restore: remove this `if` gate.
+            // Intentional temporary iOS scope: no Google identity is offered
+            // here at all (auth/linking logic kept for later); Apple remains
+            // the only way in. Nothing on iOS needs a Google account any
+            // more: library and folder sync both run on CloudKit.
+            // To restore full Google sign-in: remove this `if` gate.
             if (IosFeatureGating.SHOW_GOOGLE_SIGN_IN) {
                 TextButton(onClick = { onAuthenticate("GOOGLE") }) {
                     Text(
@@ -7805,7 +10186,9 @@ private fun IosAccountScreen(
             }
             // Intentional temporary iOS scope: linking copy only makes sense
             // with a second provider visible, so it is hidden with Google.
-            if (IosFeatureGating.SHOW_GOOGLE_SIGN_IN && account.uid != null && account.providers.size == 1) {
+            if (IosFeatureGating.SHOW_GOOGLE_SIGN_IN && account.uid != null &&
+                AccountAuthProvider.GOOGLE !in account.providers
+            ) {
                 Text(
                     readerString(
                         "account_linking_desc",
@@ -7814,6 +10197,7 @@ private fun IosAccountScreen(
                     modifier = Modifier.padding(bottom = 12.dp),
                 )
             }
+
             // Sync status copy follows the active backend: the CloudKit path never
             // mentions Google, the Drive path keeps the benchmark strings.
             if (IosFeatureGating.SHOW_CLOUD_SYNC) {
@@ -8601,7 +10985,11 @@ private fun SharedReaderScreenState.toggleLibraryPinned(bookId: String): SharedR
 }
 
 private fun SharedReaderScreenState.closeTab(bookId: String): SharedReaderScreenState {
-    return withMobileBookClosed(bookId)
+    // Home and the library rows close a tab by id alone, so the set is resolved from the
+    // library row: a book belongs to exactly one reader.
+    val kind = rawLibraryBooks.firstOrNull { it.id == bookId }?.readerTabKind()
+        ?: ReaderTabKind.FIXED_LAYOUT
+    return withMobileBookClosed(kind, bookId)
 }
 
 private fun SharedReaderScreenState.withIosImportsFolder(importedBooks: List<BookItem>): SharedReaderScreenState {
@@ -8610,7 +10998,7 @@ private fun SharedReaderScreenState.withIosImportsFolder(importedBooks: List<Boo
     }
     val folderIds = sourceNames.associateWith { name -> "ios_folder_${name.normalizedId()}" }
     val folders = sourceNames.map { sourceName ->
-        val books = rawLibraryBooks.filter { it.sourceFolder == sourceName }
+        val books = sortBooks(rawLibraryBooks.filter { it.sourceFolder == sourceName }, sortOrder)
         Shelf(
             id = folderIds.getValue(sourceName),
             name = sourceName,
@@ -8649,13 +11037,15 @@ private fun SharedReaderScreenState.createIosShelf(
     val id = "ios_shelf_${currentTimestamp()}"
     val books = rawLibraryBooks.filter { it.id in bookIds }
     val addedAt = currentTimestamp()
+    // New shelves are built straight into state, so they must already carry the active sort order.
+    val sortedBooks = sortBooks(books, sortOrder)
     return copy(
         shelves = shelves + Shelf(
             id = id,
             name = trimmedName,
             type = ShelfType.MANUAL,
-            books = books,
-            directBooks = books,
+            books = sortedBooks,
+            directBooks = sortedBooks,
             directBookAddedAt = books.associate { it.id to addedAt },
         ),
         selectedBookIds = emptySet(),
@@ -8690,13 +11080,36 @@ private fun SharedReaderScreenState.removeIosBooks(
         cloudBookTombstones
     }
     fun List<BookItem>.withoutRemoved() = filterNot { it.id in bookIds }
+    val remainingRawBooks = rawLibraryBooks.withoutRemoved()
+    val remainingActiveTabBookId = activeTabBookId?.takeUnless { it in bookIds }
+    // Android parity: a deleted open book falls back to the active tab
+    // instead of leaving the reader selection on a missing file. The open
+    // reader itself is synced by the deletion effect below.
+    val nextSelectedBook: BookItem? = if (selectedBookId in bookIds) {
+        remainingActiveTabBookId?.let { nextId ->
+            remainingRawBooks.firstOrNull { it.id == nextId }
+        }
+    } else {
+        selectedBookId?.let { currentId ->
+            remainingRawBooks.firstOrNull { it.id == currentId }
+        }
+    }
+    // Session-only (temporary/external) selections are not in the raw
+    // library; keep them unless that exact session was removed.
+    val keepExternalSelection = selectedBookId !in bookIds &&
+        selectedBookId != null &&
+        nextSelectedBook == null &&
+        rawLibraryBooks.none { it.id == selectedBookId }
     return copy(
-        rawLibraryBooks = rawLibraryBooks.withoutRemoved(),
+        rawLibraryBooks = remainingRawBooks,
         libraryBooks = libraryBooks.withoutRemoved(),
         recentBooks = recentBooks.withoutRemoved(),
         openTabs = openTabs.withoutRemoved(),
         openTabIds = openTabIds.filterNot { it in bookIds },
-        activeTabBookId = activeTabBookId?.takeUnless { it in bookIds },
+        activeTabBookId = remainingActiveTabBookId,
+        selectedBookId = if (keepExternalSelection) selectedBookId else nextSelectedBook?.id,
+        selectedUriString = if (keepExternalSelection) selectedUriString else nextSelectedBook?.path,
+        selectedFileType = if (keepExternalSelection) selectedFileType else nextSelectedBook?.type,
         pinnedHomeBookIds = pinnedHomeBookIds - bookIds,
         pinnedLibraryBookIds = pinnedLibraryBookIds - bookIds,
         cloudBookTombstones = newTombstones,
@@ -8715,10 +11128,13 @@ private fun SharedReaderScreenState.withMessage(message: String): SharedReaderSc
     return reduce(AppAction.BannerShown(BannerMessage(message)))
 }
 
-private fun BookItem.withIosPdfReaderProgress(state: SharedPdfReaderState): BookItem {
+private fun BookItem.withIosPdfReaderProgress(
+    state: SharedPdfReaderState,
+    spreadSettings: com.aryan.reader.shared.reader.ReaderSettings,
+): BookItem {
     return withPdfReadingProgress(
         pageIndex = state.pageIndex,
-        progressPercentage = state.progressPercent,
+        progressPercentage = state.progressPercent(spreadSettings),
     )
 }
 
@@ -8736,7 +11152,7 @@ private fun SharedReaderScreenState.withUpdatedIosBook(book: BookItem): SharedRe
                 directBooks = shelf.directBooks.updated(),
             )
         },
-        allTags = (allTags + book.tags).distinctBy { it.id }.sortedBy { it.name.lowercase() },
+        allTags = (allTags + book.tags).distinctBy { it.id }.sortedWith(compareByNatural { it.name }),
     )
 }
 
@@ -8748,6 +11164,18 @@ private fun SharedReaderScreenState.withUpdatedIosMetadata(edited: BookItem): Sh
 private fun persistIosEpubMetadataEdit(current: BookItem, edited: BookItem): Result<BookItem> = runCatching {
     val updated = current.withUserEditedMetadata(edited)
     if (current.type != FileType.EPUB || updated === current) return@runCatching updated
+    // A linked-folder book is the user's own file, not an app-owned import.
+    // Rewriting the EPUB in place would modify a file the user may sync through
+    // another app, and the sidecar in `EpistemeSyncData/` is the supported way
+    // to carry a title/author edit for a folder book. Refuse rather than
+    // silently touching their data; the in-memory edit still applies.
+    if (SharedIosBookSourceRef.isProviderRef(current.path)) {
+        IosDiagnosticLogStore.record(
+            LOCAL_FOLDER_SCAN_LOG_TAG,
+            "epubMetadata.skipped id=${current.id} reason=linked_folder_book path=${current.path}",
+        )
+        return@runCatching updated
+    }
     val sourcePath = current.path?.takeIf(String::isNotBlank)
         ?: error("Book file is not available.")
     require(NSFileManager.defaultManager.fileExistsAtPath(sourcePath)) {
@@ -9081,29 +11509,51 @@ private fun persistIosGeneratedCover(book: BookItem, bytes: ByteArray): String? 
         attributes = null,
         error = null,
     )
+    val storedBytes = runCatching { normalizeBookCoverBytesWithSkia(bytes) }.getOrNull() ?: bytes
     val extension = when {
-        bytes.size >= 3 &&
-            bytes[0] == 0xFF.toByte() &&
-            bytes[1] == 0xD8.toByte() &&
-            bytes[2] == 0xFF.toByte() -> "jpg"
-        bytes.size >= 8 &&
-            bytes[0] == 0x89.toByte() &&
-            bytes[1] == 0x50.toByte() &&
-            bytes[2] == 0x4E.toByte() &&
-            bytes[3] == 0x47.toByte() -> "png"
-        bytes.size >= 6 && bytes.decodeToString(0, 6) in setOf("GIF87a", "GIF89a") -> "gif"
+        storedBytes.size >= 3 &&
+            storedBytes[0] == 0xFF.toByte() &&
+            storedBytes[1] == 0xD8.toByte() &&
+            storedBytes[2] == 0xFF.toByte() -> "jpg"
+        storedBytes.size >= 8 &&
+            storedBytes[0] == 0x89.toByte() &&
+            storedBytes[1] == 0x50.toByte() &&
+            storedBytes[2] == 0x4E.toByte() &&
+            storedBytes[3] == 0x47.toByte() -> "png"
+        storedBytes.size >= 6 && storedBytes.decodeToString(0, 6) in setOf("GIF87a", "GIF89a") -> "gif"
         else -> "img"
     }
     val outputPath = "$directoryPath/${book.id.normalizedId()}.$extension"
-    val file = fopen(outputPath, "wb") ?: return null
+    val file = fopen(outputPath, "wb")
+    if (file == null) {
+        IosDiagnosticLogStore.record(
+            LIBRARY_COVER_LOG_TAG,
+            "persist.open-failed id=${book.id} path=$outputPath bytes=${storedBytes.size}",
+        )
+        return null
+    }
     val written = try {
-        bytes.usePinned { pinned ->
-            fwrite(pinned.addressOf(0), 1u, bytes.size.toULong(), file)
+        storedBytes.usePinned { pinned ->
+            fwrite(pinned.addressOf(0), 1u, storedBytes.size.toULong(), file)
         }
     } finally {
         fclose(file)
     }
-    return outputPath.takeIf { written == bytes.size.toULong() }
+    val succeeded = outputPath.takeIf { written == storedBytes.size.toULong() }
+    // The whole point of logging the resolved path: the renderer is later handed
+    // whatever this returns, and a mismatch between the two is invisible otherwise.
+    IosDiagnosticLogStore.record(
+        LIBRARY_COVER_LOG_TAG,
+        "persist.done id=${book.id} path=$outputPath expected=${storedBytes.size} written=$written " +
+            "exists=${NSFileManager.defaultManager.fileExistsAtPath(outputPath)} ok=${succeeded != null}",
+    )
+    // Covers are rewritten in place at a stable path, so any decoded bitmap still
+    // held for it is stale. Dropping it here is what lets a replaced or newly
+    // generated cover show up without waiting for a relaunch.
+    if (succeeded != null) {
+        BookCoverImageCache.invalidate(succeeded)
+    }
+    return succeeded
 }
 
 private fun List<IosImportedFile>.toImportedBooks(existingBooks: List<BookItem>): List<BookItem> {
@@ -9119,7 +11569,11 @@ private fun List<IosImportedFile>.toImportedBooks(existingBooks: List<BookItem>)
                 localPath = file.path,
                 size = 0L,
                 sourceFolder = file.sourceFolder.takeIf { it.isNotBlank() },
+                // Content hash before the path fallback, for the same reason as the
+                // other import site: the id is the CloudKit record name and must be
+                // identical on every device for the same bytes.
                 id = file.contentId.takeIf { it.isNotBlank() }
+                    ?: iosFileContentSha256Hex(file.path)
                     ?: "ios_import_${file.path.stableIosImportedFilePath().normalizedId()}",
             )
         },

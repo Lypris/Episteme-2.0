@@ -27,14 +27,14 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.Slider
 import com.aryan.reader.shared.ui.whitebear.Switch
 import androidx.compose.material3.Surface
@@ -94,7 +94,27 @@ data class SharedReaderVisualOptionsLabels(
     val hideImagesDescription: String,
     val pageSpread: String = "",
     val pageSpreadDescription: String = "",
-    val spreadOptions: Map<ReaderPageSpreadMode, String> = emptyMap()
+    val spreadOptions: Map<ReaderPageSpreadMode, String> = emptyMap(),
+    val pageInfoBarPlain: String = "",
+    val pageInfoBarPlainDescription: String = "",
+    val pageInfoBarCompact: String = "",
+    val pageInfoBarCompactDescription: String = "",
+    val pageInfoBarSeparator: String = "",
+    val pageInfoBarSeparatorDescription: String = ""
+)
+
+/**
+ * Fork: the look of the page info bar — its fill, its height and the hairline
+ * that separates it from the page. Passed as one optional value so a platform
+ * that does not offer these switches simply leaves it out.
+ */
+data class SharedReaderPageInfoBarLook(
+    val plain: Boolean,
+    val onPlainChange: (Boolean) -> Unit,
+    val compact: Boolean,
+    val onCompactChange: (Boolean) -> Unit,
+    val separator: Boolean,
+    val onSeparatorChange: (Boolean) -> Unit
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,7 +136,8 @@ fun SharedReaderVisualOptionsSheet(
     labels: SharedReaderVisualOptionsLabels,
     onDismiss: () -> Unit,
     pageSpreadMode: ReaderPageSpreadMode? = null,
-    onPageSpreadModeChange: ((ReaderPageSpreadMode) -> Unit)? = null
+    onPageSpreadModeChange: ((ReaderPageSpreadMode) -> Unit)? = null,
+    pageInfoBarLook: SharedReaderPageInfoBarLook? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -161,6 +182,29 @@ fun SharedReaderVisualOptionsSheet(
             Spacer(Modifier.height(8.dp))
             SharedReaderOptionSegmentedControl(PageInfoPosition.entries, pageInfoPosition, onPageInfoPositionChange) {
                 labels.pageInfoPositionOptions.getValue(it)
+            }
+            if (pageInfoBarLook != null) {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        SharedReaderPageInfoBarLookRow(
+                            labels.pageInfoBarPlain, labels.pageInfoBarPlainDescription,
+                            pageInfoBarLook.plain, pageInfoBarLook.onPlainChange
+                        )
+                        SharedReaderPageInfoBarLookRow(
+                            labels.pageInfoBarCompact, labels.pageInfoBarCompactDescription,
+                            pageInfoBarLook.compact, pageInfoBarLook.onCompactChange
+                        )
+                        SharedReaderPageInfoBarLookRow(
+                            labels.pageInfoBarSeparator, labels.pageInfoBarSeparatorDescription,
+                            pageInfoBarLook.separator, pageInfoBarLook.onSeparatorChange
+                        )
+                    }
+                }
             }
             if (pageSpreadMode != null && onPageSpreadModeChange != null) {
                 Spacer(Modifier.height(24.dp))
@@ -236,6 +280,27 @@ fun SharedReaderVisualOptionsSheet(
             }
             Spacer(Modifier.height(32.dp))
         }
+    }
+}
+
+@Composable
+private fun SharedReaderPageInfoBarLookRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(16.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -560,7 +625,7 @@ fun SharedReaderFormatPreview(
     fontWeight: Int,
     letterSpacing: Float,
     lineHeightMultiplier: Float,
-    previewText: String = "The art of reading, perfected",
+    previewText: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_preview_tagline", "The art of reading, perfected"),
     sampleText: String = "0123456789  ·  Aa Bb Cc"
 ) {
     Surface(
@@ -600,8 +665,8 @@ fun SharedReaderFormatStepperRow(
     onDecrease: () -> Unit,
     onIncrease: () -> Unit,
     onClick: () -> Unit,
-    decreaseContentDescription: String = "Decrease $label",
-    increaseContentDescription: String = "Increase $label"
+    decreaseContentDescription: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_decrease", "Decrease %1\$s", label),
+    increaseContentDescription: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_increase", "Increase %1\$s", label)
 ) {
     Surface(
         onClick = onClick,
@@ -737,7 +802,7 @@ fun SharedReaderTextFormatSheet(
                         )
                         Icon(Icons.Default.ArrowDropDown, contentDescription = labels.selectMode, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                     }
-                    DropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }) {
+                    SharedDropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }) {
                         DropdownMenuItem(
                             text = {
                                 Column {

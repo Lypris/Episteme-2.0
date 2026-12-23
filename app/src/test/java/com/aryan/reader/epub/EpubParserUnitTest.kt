@@ -4,10 +4,12 @@ import android.content.Context
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -130,6 +132,34 @@ class EpubParserUnitTest {
     }
 
     @Test
+    fun `createEpubBook builds toc from the epub3 nav document when there is no ncx`() = runTest {
+        val cacheDir = temp.newFolder("cache-nav-only")
+        val extractionDir = temp.newFolder("extract-nav-only")
+        val parser = EpubParser(contextWithCache(cacheDir))
+
+        val book = parser.createEpubBook(
+            inputStream = ByteArrayInputStream(navOnlyEpubBytes()),
+            // Distinct id per test: a shared id lets a book cached by another test be returned
+            // instead of the fresh parse, which would quietly assert against the wrong book.
+            bookId = "nav-only-book-id",
+            shouldUseToc = true,
+            originalBookNameHint = "nav-only.epub",
+            parseContent = true,
+            extractionDirOverride = extractionDir
+        )
+
+        // A nav-only package ships no NCX at all: before nav support this book had an empty TOC
+        // and untitled chapters, which is the bug this test locks down on the platform I test on.
+        assertEquals(listOf("Part One", "Chapter One", "Chapter Two"), book.tableOfContents.map { it.label })
+        assertEquals(listOf(0, 1, 0), book.tableOfContents.map { it.depth })
+        assertEquals("OPS/chapter1.xhtml", book.tableOfContents[0].absolutePath)
+        assertEquals(listOf<String?>(null, "deep", null), book.tableOfContents.map { it.fragmentId })
+        // One row per spine document: the nav names the document twice, but the document still
+        // splits into one chapter.
+        assertEquals(listOf("Part One", "Chapter Two"), book.chapters.map { it.title })
+    }
+
+    @Test
     fun `createEpubBook parses ncx with canonical epub2 doctype`() = runTest {
         val cacheDir = temp.newFolder("cache-ncx-doctype")
         val extractionDir = temp.newFolder("extract-ncx-doctype")
@@ -176,6 +206,122 @@ class EpubParserUnitTest {
             listOf(book.chapters[0].absPath, book.chapters[0].absPath, book.chapters[1].absPath),
             book.tableOfContents.map { it.absolutePath }
         )
+
+        // Materialized section files keep the source shell (doctype, head) and only their own
+        // body content — regression cover for the shell-only clone in materializeTocSections.
+        val sectionHtmlFiles = book.chapters.map { File(book.extractionBasePath, it.htmlFilePath).readText() }
+        assertTrue(sectionHtmlFiles.all { it.contains("head-marker") })
+        assertTrue(sectionHtmlFiles.all { it.contains("<!doctype html>", ignoreCase = true) })
+        assertTrue(sectionHtmlFiles[0].contains("id=\"book\""))
+        assertTrue(sectionHtmlFiles[0].contains("id=\"nested\""))
+        assertFalse(sectionHtmlFiles[0].contains("id=\"later\""))
+        assertTrue(sectionHtmlFiles[1].contains("id=\"later\""))
+        assertFalse(sectionHtmlFiles[1].contains("id=\"book\""))
+    }
+
+    @Test
+    fun `toc rows of a split document remap to section files and keep the document opening`() = runTest {
+        val parser = EpubParser(contextWithCache(temp.newFolder("cache-split-document-toc")))
+        val book = parser.createEpubBook(
+            inputStream = ByteArrayInputStream(splitDocumentTocEpubBytes()),
+            bookId = "split-document-toc",
+            shouldUseToc = true,
+            originalBookNameHint = "split-document-toc.epub",
+            extractionDirOverride = temp.newFolder("extract-split-document-toc")
+        )
+
+        // Calibre writes a parent TOC row without a fragment and child rows that name anchors in
+        // the same document. Splitting the document used to leave the parent row pointing at the
+        // now-missing original file, so tapping it did nothing at all.
+        assertEquals(listOf("Chapter One", "Scene Two", "Scene Three"), book.tableOfContents.map { it.label })
+        assertEquals(listOf(0, 1, 1), book.tableOfContents.map { it.depth })
+        assertEquals(2, book.chapters.size)
+        val chapterPaths = book.chapters.map { it.absPath }.toSet()
+        assertTrue(
+            "every TOC row must resolve to an extracted chapter: " +
+                book.tableOfContents.map { it.absolutePath },
+            book.tableOfContents.all { it.absolutePath in chapterPaths }
+        )
+        assertEquals(
+            listOf(book.chapters[0].absPath, book.chapters[0].absPath, book.chapters[1].absPath),
+            book.tableOfContents.map { it.absolutePath }
+        )
+
+        // The pre-anchor document opening belongs to the first section instead of being dropped.
+        assertTrue(book.chapters[0].plainTextContent.contains("Opening paragraph"))
+        assertTrue(book.chapters[0].plainTextContent.contains("Second part text"))
+        assertFalse(book.chapters[0].plainTextContent.contains("Third part text"))
+        assertTrue(book.chapters[1].plainTextContent.contains("Third part text"))
+        val sectionHtmlFiles = book.chapters.map { File(book.extractionBasePath, it.htmlFilePath).readText() }
+        assertTrue(sectionHtmlFiles[0].contains("id=\"s2\""))
+        assertFalse(sectionHtmlFiles[0].contains("id=\"s3\""))
+        assertTrue(sectionHtmlFiles[1].contains("id=\"s3\""))
+    }
+
+    @Test
+    fun `toc rows whose anchors share one body child stay resolvable after sectioning`() = runTest {
+        val parser = EpubParser(contextWithCache(temp.newFolder("cache-shared-anchor-toc")))
+        val book = parser.createEpubBook(
+            inputStream = ByteArrayInputStream(sharedAnchorTocEpubBytes()),
+            bookId = "shared-anchor-toc",
+            shouldUseToc = true,
+            originalBookNameHint = "shared-anchor-toc.epub",
+            extractionDirOverride = temp.newFolder("extract-shared-anchor-toc")
+        )
+
+        // "Part A note" anchors inside Part A's body child, so both rows are cut at the same
+        // child and only one of them can own the section boundary.
+        assertEquals(listOf("Part A", "Part A note", "Part B"), book.tableOfContents.map { it.label })
+        // Both anchors sit in the same body child, so only one of them can title the section.
+        assertEquals(2, book.chapters.size)
+        assertTrue(book.chapters.all { it.title.isNotBlank() })
+        val chapterPaths = book.chapters.map { it.absPath }.toSet()
+        assertTrue(
+            "every TOC row must resolve to an extracted chapter: " +
+                book.tableOfContents.map { it.absolutePath },
+            book.tableOfContents.all { it.absolutePath in chapterPaths }
+        )
+        assertEquals(
+            listOf(book.chapters[0].absPath, book.chapters[0].absPath, book.chapters[1].absPath),
+            book.tableOfContents.map { it.absolutePath }
+        )
+
+        // The nested anchor stays in the section it is read from, so the page-level anchor
+        // lookup still finds it when the row is tapped.
+        val firstSectionHtml = File(book.extractionBasePath, book.chapters[0].htmlFilePath).readText()
+        assertTrue(firstSectionHtml.contains("id=\"part-a\""))
+        assertTrue(firstSectionHtml.contains("id=\"note\""))
+        assertFalse(firstSectionHtml.contains("id=\"part-b\""))
+    }
+
+    @Test
+    fun `cloneDocumentShell skips the body copy without changing shell output or the source document`() {
+        val source = Jsoup.parse(
+            """
+                <!DOCTYPE html>
+                <html lang="en">
+                    <head><title>Section</title><meta name="head-marker" content="kept"/></head>
+                    <body><h1 id="one">One</h1><p id="two">Two</p></body>
+                </html>
+            """.trimIndent(),
+            "UTF-8"
+        )
+        val originalHtml = source.outerHtml()
+        val originalBodyChildren = source.body().childNodes().toList()
+
+        val shell = cloneDocumentShell(source)
+
+        // Same output as the previous full clone followed by emptying the body.
+        val fullCloneWithEmptyBody = source.clone().apply { body().empty() }
+        assertEquals(0, shell.body().childNodes().size)
+        assertEquals(fullCloneWithEmptyBody.outerHtml(), shell.outerHtml())
+        assertTrue(shell.outerHtml().contains("head-marker"))
+        assertTrue(shell.outerHtml().contains("<!doctype html>", ignoreCase = true))
+
+        // The source document is restored exactly: same markup, same nodes, same parents.
+        assertEquals(originalHtml, source.outerHtml())
+        assertEquals(originalBodyChildren, source.body().childNodes())
+        source.body().childNodes().forEach { assertSame(source.body(), it.parent()) }
     }
 
     @Test
@@ -870,7 +1016,76 @@ class EpubParserUnitTest {
                 <navPoint><navLabel><text>Later section</text></navLabel><content src="chapter.xhtml#later"/></navPoint>
             </navMap></ncx>
         """.trimIndent(),
-        "OEBPS/chapter.xhtml" to "<html><body><h1 id=\"book\">Book</h1><h2 id=\"nested\">Nested</h2><h1 id=\"later\">Later</h1></body></html>"
+        "OEBPS/chapter.xhtml" to """
+            <!DOCTYPE html>
+            <html><head><title>Fragment</title><meta name="head-marker" content="kept"/></head>
+            <body><h1 id="book">Book</h1><h2 id="nested">Nested</h2><h1 id="later">Later</h1></body></html>
+        """.trimIndent()
+    )
+
+    private fun splitDocumentTocEpubBytes(): ByteArray = zipBytes(
+        "META-INF/container.xml" to """
+            <container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>
+        """.trimIndent(),
+        "OEBPS/content.opf" to """
+            <package xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <metadata><dc:title>Split TOC</dc:title></metadata>
+                <manifest>
+                    <item id="chapter" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                </manifest>
+                <spine toc="toc"><itemref idref="chapter"/></spine>
+            </package>
+        """.trimIndent(),
+        "OEBPS/toc.ncx" to """
+            <ncx><navMap>
+                <navPoint><navLabel><text>Chapter One</text></navLabel><content src="chapter1.xhtml"/>
+                    <navPoint><navLabel><text>Scene Two</text></navLabel><content src="chapter1.xhtml#s2"/></navPoint>
+                    <navPoint><navLabel><text>Scene Three</text></navLabel><content src="chapter1.xhtml#s3"/></navPoint>
+                </navPoint>
+            </navMap></ncx>
+        """.trimIndent(),
+        "OEBPS/chapter1.xhtml" to """
+            <!DOCTYPE html>
+            <html><head><title>Split</title></head>
+            <body>
+                <div><h1>Chapter One</h1><p>Opening paragraph that belongs before the first anchor.</p></div>
+                <div id="s2"><h2>Scene Two</h2><p>Second part text.</p></div>
+                <div id="s3"><h2>Scene Three</h2><p>Third part text.</p></div>
+            </body></html>
+        """.trimIndent()
+    )
+
+    private fun sharedAnchorTocEpubBytes(): ByteArray = zipBytes(
+        "META-INF/container.xml" to """
+            <container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>
+        """.trimIndent(),
+        "OEBPS/content.opf" to """
+            <package xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <metadata><dc:title>Shared Anchor</dc:title></metadata>
+                <manifest>
+                    <item id="chapter" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                </manifest>
+                <spine toc="toc"><itemref idref="chapter"/></spine>
+            </package>
+        """.trimIndent(),
+        "OEBPS/toc.ncx" to """
+            <ncx><navMap>
+                <navPoint><navLabel><text>Part A</text></navLabel><content src="chapter1.xhtml#part-a"/>
+                    <navPoint><navLabel><text>Part A note</text></navLabel><content src="chapter1.xhtml#note"/></navPoint>
+                </navPoint>
+                <navPoint><navLabel><text>Part B</text></navLabel><content src="chapter1.xhtml#part-b"/></navPoint>
+            </navMap></ncx>
+        """.trimIndent(),
+        "OEBPS/chapter1.xhtml" to """
+            <!DOCTYPE html>
+            <html><head><title>Anchor</title></head>
+            <body>
+                <div id="part-a"><h1>Part A</h1><p>Alpha text.</p><p><a id="note"></a>Note text.</p></div>
+                <div id="part-b"><h1>Part B</h1><p>Beta text.</p></div>
+            </body></html>
+        """.trimIndent()
     )
 
     private fun minimalEpubBytesWithoutOptionalMetadata(): ByteArray = zipBytes(
@@ -903,6 +1118,39 @@ class EpubParserUnitTest {
             </package>
         """.trimIndent(),
         "OEBPS/images/page1.jpg" to "not-real-image"
+    )
+
+    /**
+     * A valid EPUB 3 package whose only table of contents is the navigation document: it declares
+     * no NCX at all, which is legal (EPUB 3.3 §D.6.3) and what a growing share of books do.
+     */
+    private fun navOnlyEpubBytes(): ByteArray = zipBytes(
+        "META-INF/container.xml" to """
+            <container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>
+        """.trimIndent(),
+        "OPS/content.opf" to """
+            <package xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0">
+                <metadata><dc:title>Nav Only</dc:title></metadata>
+                <manifest>
+                    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+                    <item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="c2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
+                </manifest>
+                <spine><itemref idref="c1"/><itemref idref="c2"/></spine>
+            </package>
+        """.trimIndent(),
+        "OPS/nav.xhtml" to """
+            <html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+              <nav epub:type="toc"><ol>
+                <li><a href="chapter1.xhtml">Part One</a>
+                  <ol><li><a href="chapter1.xhtml#deep">Chapter One</a></li></ol>
+                </li>
+                <li><a href="chapter2.xhtml">Chapter Two</a></li>
+              </ol></nav>
+            </body></html>
+        """.trimIndent(),
+        "OPS/chapter1.xhtml" to "<html><body><h1> Chapter One </h1><p>Text.</p></body></html>",
+        "OPS/chapter2.xhtml" to "<html><body><h1> Chapter Two </h1><p>Text.</p></body></html>"
     )
 
     private fun zipBytes(vararg entries: Pair<String, String>): ByteArray {

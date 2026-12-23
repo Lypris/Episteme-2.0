@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,10 +37,10 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.AssistChip
 import com.aryan.reader.shared.ui.whitebear.Button
-import androidx.compose.material3.Checkbox
+import com.aryan.reader.shared.ui.whitebear.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.RowScope
@@ -239,7 +241,7 @@ fun SharedManageShelfBooksDialog(
                 book.cardTitle().contains(normalizedQuery, ignoreCase = true) ||
                     book.cardAuthor().contains(normalizedQuery, ignoreCase = true) ||
                     book.displayName.contains(normalizedQuery, ignoreCase = true) ||
-                    book.tags.any { tag -> tag.name.contains(normalizedQuery, ignoreCase = true) }
+                    book.tags.any { tag -> com.aryan.reader.shared.ui.whitebear.wbTagMatches(tag.id, tag.name, normalizedQuery) }
             }
         }
     }
@@ -490,8 +492,8 @@ fun SharedBookInfoDialog(
                         // shiroikuma fork: the whole read-only body is selectable, so every
                         // value — title, author, series, publisher, file name, tags — can be
                         // long-pressed and copied, not just the two rows with copy buttons.
-                        // SelectionContainer stacks its children like a Box: the cards need
-                        // their own Column, or they are all drawn over one another.
+                        // A SelectionContainer stacks its children on top of each other, so the
+                        // cards need a column of their own inside it.
                         SelectionContainer {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         SharedBookMetadataInfoContent(
@@ -697,6 +699,57 @@ private fun SharedBookMetadataInfoContent(
         )
     }
 
+    // 白い熊: tags come second and take one line — the heading, the tags, and the edit pill.
+    SharedInfoCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                readerString("section_tags", "Tags"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                if (tagChipsContent != null && book.tags.isNotEmpty()) {
+                    tagChipsContent()
+                } else if (book.tags.isEmpty()) {
+                    Text(
+                        readerString("msg_no_tags_assigned", "No tags assigned."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        book.tags.joinToString("  ·  ") { com.aryan.reader.shared.ui.whitebear.wbTagName(it.id, it.name) },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (onOpenTags != null) {
+                // shiroikuma fork: keep the button label out of a selection drag.
+                DisableSelection {
+                    TextButton(
+                        onClick = onOpenTags,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text(readerString("action_add_edit", "Add / Edit"))
+                    }
+                }
+            }
+        }
+    }
+
+    book.description?.takeIf { it.isNotBlank() }?.let { summary ->
+        SharedInfoSection(title = readerString("label_summary", "Summary")) {
+            SharedExpandableSummaryText(summary, collapsedMaxLines = 8)
+        }
+    }
+
     SharedInfoSection(title = readerString("section_metadata", "Metadata")) {
         SharedInfoRowDetailed(readerString("label_title", "Title"), book.title?.takeIf { it.isNotBlank() } ?: book.displayName, maxLines = 3)
         book.author?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }?.let {
@@ -734,52 +787,6 @@ private fun SharedBookMetadataInfoContent(
         }
         if (displayLocation == null) book.sourceFolder?.takeIf { it.isNotBlank() }?.let {
             SharedInfoRowDetailed(readerString("filter_source_folder", "Source folder"), it, maxLines = 3)
-        }
-    }
-
-    book.description?.takeIf { it.isNotBlank() }?.let { summary ->
-        SharedInfoSection(title = readerString("label_summary", "Summary")) {
-            SharedExpandableSummaryText(summary, collapsedMaxLines = 4)
-        }
-    }
-
-    SharedInfoSection(title = readerString("section_tags", "Tags")) {
-        if (onOpenTags != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    readerString("label_library_tags", "Library tags"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                // shiroikuma fork: keep the button label out of a selection drag.
-                DisableSelection {
-                    TextButton(onClick = onOpenTags) {
-                        Text(readerString("action_add_edit", "Add / Edit"))
-                    }
-                }
-            }
-        }
-        if (tagChipsContent != null) {
-            tagChipsContent()
-        } else if (book.tags.isEmpty()) {
-            Text(
-                readerString("msg_no_tags_assigned", "No tags assigned."),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                book.tags.forEach { tag ->
-                    AssistChip(onClick = {}, label = { Text(tag.name) })
-                }
-            }
         }
     }
 }
@@ -1107,7 +1114,10 @@ private fun SharedExpandableSummaryText(
     val renderableSummary = remember(value) {
         if (value.looksLikeHtml()) value.htmlToMarkdownSummary() else value
     }
-    val canExpand = value.length > 220 || value.count { it == '\n' } >= collapsedMaxLines || value.looksLikeHtml()
+    // 白い熊: the “more” pill appears only when the text really is taller than the folded box.
+    val collapsedMaxPx = with(androidx.compose.ui.platform.LocalDensity.current) { (collapsedMaxLines * 26).dp.roundToPx() }
+    var fullHeightPx by remember(value) { mutableStateOf(0) }
+    val canExpand = fullHeightPx > collapsedMaxPx
     val contentModifier = if (expanded) {
         Modifier.fillMaxWidth()
     } else {
@@ -1120,7 +1130,10 @@ private fun SharedExpandableSummaryText(
     Box(modifier = contentModifier) {
         SharedMarkdownText(
             markdown = renderableSummary,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                .onSizeChanged { fullHeightPx = it.height },
             style = MaterialTheme.typography.bodyMedium
         )
     }
@@ -1137,7 +1150,7 @@ private fun SharedMoreButton(
 ) {
     TextButton(
         onClick = onClick,
-        contentPadding = PaddingValues(0.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         modifier = Modifier.height(32.dp)
     ) {
         Text(if (expanded) readerString("desktop_less", "Less") else readerString("desktop_more", "...more"))
@@ -1184,11 +1197,11 @@ private fun BookItem.seriesLabel(): String? {
 
 private fun BookItem.readingProgressText(): String {
     val progress = progressPercentage?.coerceIn(0f, 100f)
-    val progressText = progress?.toDouble()?.formatMetadataNumber()?.let { "$it%" } ?: "Not started"
+    val progressText = progress?.toDouble()?.formatMetadataNumber()?.let { "$it%" } ?: com.aryan.reader.shared.ui.whitebear.wbText("wb_up_not_started", "Not started")
     val chapterIndex = readerPosition?.chapterIndex
     val locatorText = when {
-        lastPageIndex != null -> "Last page ${lastPageIndex + 1}"
-        chapterIndex != null -> "Chapter ${chapterIndex + 1}"
+        lastPageIndex != null -> com.aryan.reader.shared.ui.whitebear.wbText("wb_up_last_page", "Last page %1\$d", lastPageIndex + 1)
+        chapterIndex != null -> com.aryan.reader.shared.ui.whitebear.wbText("wb_up_chapter_n", "Chapter %1\$d", chapterIndex + 1)
         else -> null
     }
     return listOfNotNull(progressText, locatorText).joinToString(" - ")

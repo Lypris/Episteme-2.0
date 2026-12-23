@@ -5,7 +5,6 @@ import androidx.compose.ui.input.pointer.PointerEvent
 class LibraryProjector {
     fun home(state: LibraryState): HomeScreenModel {
         val recentBooks = sortBooks(state.books.filter { it.isRecent }, SortOrder.RECENT)
-            .take(state.recentLimit)
         return HomeScreenModel(
             recentBooks = recentBooks,
             selectedBooks = state.books.filter { it.id in state.selectedBookIds },
@@ -64,8 +63,12 @@ class LibraryProjector {
             SortOrder.RECENT -> books.sortedByDescending { it.timestamp }
             SortOrder.DATE_ADDED_NEWEST -> books.sortedByDescending { it.libraryFileDateTimestamp() }
             SortOrder.DATE_ADDED_OLDEST -> books.sortedBy { it.libraryFileDateTimestamp() }
-            SortOrder.TITLE_ASC -> books.sortedBy { it.title?.lowercase() ?: it.displayName.lowercase() }
-            SortOrder.AUTHOR_ASC -> books.sortedWith(compareBy(nullsLast()) { it.author?.lowercase() })
+            SortOrder.TITLE_ASC -> books.sortedWith(
+                Comparator { a, b ->
+                    compareNatural(a.title ?: a.displayName, b.title ?: b.displayName)
+                }
+            )
+            SortOrder.AUTHOR_ASC -> books.sortedWith(compareBy(nullsLast(::compareNatural)) { it.author })
             SortOrder.SERIES_ASC -> books.sortedWith(
                 compareBy<BookItem, String?>(
                     nullsLast(String.CASE_INSENSITIVE_ORDER)
@@ -88,7 +91,7 @@ class LibraryProjector {
             book.displayName.contains(normalized, ignoreCase = true) ||
                 book.title?.contains(normalized, ignoreCase = true) == true ||
                 book.author?.contains(normalized, ignoreCase = true) == true ||
-                book.tags.any { it.name.contains(normalized, ignoreCase = true) }
+                book.tags.any { com.aryan.reader.shared.ui.whitebear.wbTagMatches(it.id, it.name, normalized) }
         }
     }
 
@@ -140,14 +143,19 @@ class LibraryProjector {
             .map { (tag, taggedBooks) ->
                 Shelf(
                     id = "tag_${tag.id}",
-                    name = tag.name,
+                    name = com.aryan.reader.shared.ui.whitebear.wbTagName(tag.id, tag.name),
                     type = ShelfType.TAG,
                     books = sortBooks(taggedBooks, SortOrder.TITLE_ASC)
                 )
             }
 
         return (seriesShelves + folderShelves + tagShelves)
-            .sortedWith(compareBy({ it.type.ordinal }, { it.name.lowercase() }))
+            .sortedWith(
+                Comparator { a, b ->
+                    val typeCmp = a.type.ordinal.compareTo(b.type.ordinal)
+                    if (typeCmp != 0) typeCmp else compareNatural(a.name, b.name)
+                }
+            )
     }
 }
 

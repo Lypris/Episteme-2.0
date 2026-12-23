@@ -1,9 +1,14 @@
 package com.aryan.reader.shared.ui
 
+import androidx.compose.runtime.AbstractApplier
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Composition
+import androidx.compose.runtime.Recomposer
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import com.aryan.reader.shared.ReaderTheme
 import com.aryan.reader.shared.pdf.PdfReverseColorMode
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -24,7 +29,7 @@ class SharedMobilePdfThumbnailThemeAndroidTest {
     }
 
     @Test
-    fun `thumbnail applies selected theme filter unless bitmap already baked`() {
+    fun `thumbnail applies selected theme filter unless bitmap already baked`() = inComposition {
         // no_theme never tints, regardless of phone dark mode.
         assertNull(sharedMobilePdfThumbnailColorFilter(noTheme))
         assertNull(
@@ -68,5 +73,25 @@ class SharedMobilePdfThumbnailThemeAndroidTest {
         assertEquals(BlendMode.Multiply, sharedMobilePdfThumbnailBlendMode(noTheme))
         assertEquals(BlendMode.Screen, sharedMobilePdfThumbnailBlendMode(dark))
         assertEquals(BlendMode.Screen, sharedMobilePdfThumbnailBlendMode(reverse))
+    }
+
+    /** The filter reads the e-ink locals, so it needs a composition; a node-less one is enough. */
+    private fun inComposition(content: @Composable () -> Unit) {
+        val recomposer = Recomposer(EmptyCoroutineContext)
+        val composition = Composition(NoNodes(), recomposer)
+        try {
+            composition.setContent(content)
+        } finally {
+            composition.dispose()
+            recomposer.cancel()
+        }
+    }
+
+    private class NoNodes : AbstractApplier<Unit>(Unit) {
+        override fun insertTopDown(index: Int, instance: Unit) = Unit
+        override fun insertBottomUp(index: Int, instance: Unit) = Unit
+        override fun remove(index: Int, count: Int) = Unit
+        override fun move(from: Int, to: Int, count: Int) = Unit
+        override fun onClear() = Unit
     }
 }

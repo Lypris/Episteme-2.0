@@ -29,6 +29,8 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
+import com.aryan.reader.data.AudiobookImporter
+import com.aryan.reader.data.FolderAudioFile
 import com.aryan.reader.data.RecentFileItem
 import com.aryan.reader.data.RecentFilesRepository
 import com.aryan.reader.data.AndroidBookArtifactPaths
@@ -41,6 +43,7 @@ import com.aryan.reader.data.LocalSyncUtils
 import com.aryan.reader.data.FolderBookMetadata
 import com.aryan.reader.data.effectiveReadingPositionModifiedTimestamp
 import com.aryan.reader.data.toSharedFolderBookMetadata
+import com.aryan.reader.shared.keepNonEmptyJson
 import com.aryan.reader.shared.BookItem as SharedBookItem
 import com.aryan.reader.shared.EpubAnnotationSerializer
 import com.aryan.reader.shared.EpubBookmark
@@ -55,6 +58,45 @@ import com.aryan.reader.whitebear.WhiteBearPathAccess
 import java.io.File
 import java.util.concurrent.TimeUnit
 import android.provider.DocumentsContract
+
+/**
+ * Picks the bookmarks/highlights JSON to persist while merging a folder sidecar.
+ *
+ * Empty payloads travel through unaware that they may mean "this device has
+ * nothing to share" rather than "the user cleared everything", so an empty
+ * applied or mapped payload never wins against a non-empty local one
+ * ([keepNonEmptyJson]). [preferMappedOverExplicit] preserves the historical
+ * asymmetry between the two fields: explicit metadata wins for bookmarks, while
+ * a non-empty mapped highlight set wins over explicit metadata.
+ *
+ * [mappedJson] is a provider because the mapping is a JSON serialization per book: a folder scan
+ * maps every book in the folder, and the mapped payload is discarded whenever the sidecar or the
+ * existing row already decides the outcome.
+ */
+internal fun resolveFolderAnnotationJson(
+    hasAppliedMetadata: Boolean,
+    appliedFieldIsExplicit: Boolean,
+    preferMappedOverExplicit: Boolean,
+    appliedJson: String?,
+    existingJson: String?,
+    mappedJson: () -> String?,
+): String? {
+    var mappedResolved = false
+    var mappedValue: String? = null
+    fun mapped(): String? {
+        if (!mappedResolved) {
+            mappedValue = mappedJson()
+            mappedResolved = true
+        }
+        return mappedValue
+    }
+    return when {
+        !hasAppliedMetadata && existingJson != null -> existingJson
+        appliedFieldIsExplicit && !(preferMappedOverExplicit && mapped() != null) ->
+            keepNonEmptyJson(appliedJson, existingJson)
+        else -> mapped() ?: keepNonEmptyJson(appliedJson, existingJson)
+    }
+}
 
 class FolderSyncWorker(
     private val appContext: Context,
@@ -472,7 +514,11 @@ class FolderSyncWorker(
 
         filesSeenTotal += walkStats.filesSeen
 
-        if (newBooks > 0 && !isStopped && !walkStats.stoppedForUnlinkedFolder) {
+        // Fork: starting this scan cancels a running extraction (the start-up backfill, for one), so
+        // resume it when books are still waiting, not only when the scan found new ones.
+        val extractionPending = newBooks > 0 ||
+            recentFilesRepository.hasFolderBooksNeedingTextMetadata(folderUriString)
+        if (extractionPending && !isStopped && !walkStats.stoppedForUnlinkedFolder) {
             enqueueMetadataExtraction(folderUriString)
         }
 
@@ -567,16 +613,19 @@ class FolderSyncWorker(
         allowedFileTypes: Set<FileType>
     ): AndroidFolderScanResult {
         val files = mutableListOf<SharedFolderScannedFile>()
+        val audiobookFiles = mutableListOf<FolderAudioFile>()
         val stats = walkFolderFiles(
             folderUri = folderUri,
             folderUriString = folderUriString,
             allowedFileTypes = allowedFileTypes,
-            onProgress = { filesSeen -> reportProgress(PHASE_SCAN, filesSeen, newBooks = 0) }
+            onProgress = { filesSeen -> reportProgress(PHASE_SCAN, filesSeen, newBooks = 0) },
+            onAudioFile = { audiobookFiles += it }
         ) { file ->
             files += file
         }
         return AndroidFolderScanResult(
             files = files,
+            audiobookFiles = audiobookFiles,
             dirsScanned = stats.dirsScanned,
             filesSeen = stats.filesSeen,
             stoppedForUnlinkedFolder = stats.stoppedForUnlinkedFolder,
@@ -674,6 +723,16 @@ class FolderSyncWorker(
                     "appManaged=${folderConfig.isAppManaged}"
             )
 
+            // Rows load before the sidecars so the sidecar read can skip books whose metadata the
+            // DB already holds (see LocalSyncUtils.getAllFolderMetadata).
+            val existingFolderBooks = ReaderPerfLog.measureSuspend(
+                name = "FolderSync phase load-existing-db",
+                minLogMs = 25L
+            ) {
+                recentFilesRepository.getFilesBySourceFolder(folderUriString)
+            }
+            val existingItemsMap = existingFolderBooks.associateBy { it.bookId }.toMutableMap()
+
             val folderMetadataMap = ReaderPerfLog.measureSuspend(
                 name = "FolderSync phase metadata-sidecars",
                 minLogMs = 25L,
@@ -682,20 +741,18 @@ class FolderSyncWorker(
                 if (appStorageRoot != null) {
                     LocalSyncUtils.getAllFolderMetadataFromAppStorage(appStorageRoot).toMutableMap()
                 } else {
-                    LocalSyncUtils.getAllFolderMetadata(appContext, folderUri).toMutableMap()
+                    LocalSyncUtils.getAllFolderMetadata(
+                        context = appContext,
+                        sourceFolderUri = folderUri,
+                        knownLocalTimestamps = existingFolderBooks.associate {
+                            it.bookId to it.lastModifiedTimestamp
+                        },
+                    ).toMutableMap()
                 }
             }
             ReaderPerfLog.d(
                 "FolderSync metadata-sidecars records=${folderMetadataMap.size} metadataOnly=$metadataOnly folder=$folderUriString"
             )
-
-            val existingFolderBooks = ReaderPerfLog.measureSuspend(
-                name = "FolderSync phase load-existing-db",
-                minLogMs = 25L
-            ) {
-                recentFilesRepository.getFilesBySourceFolder(folderUriString)
-            }
-            val existingItemsMap = existingFolderBooks.associateBy { it.bookId }.toMutableMap()
 
             val scanResult = if (metadataOnly) {
                 AndroidFolderScanResult(scanStatus = LocalFolderScanStatus.NOT_SCANNED)
@@ -739,6 +796,30 @@ class FolderSyncWorker(
                         "status=${scanResult.scanStatus} folder=$folderUriString"
                 )
                 return FolderSyncOutcome(success = false, completedScan = false)
+            }
+
+            if (!metadataOnly && scanResult.audiobookFiles.isNotEmpty()) {
+                ReaderPerfLog.measureSuspend(
+                    name = "FolderSync phase audiobooks",
+                    minLogMs = 25L
+                ) {
+                    runCatching {
+                        AudiobookImporter(appContext).importNewFolderAudio(
+                            scanResult.audiobookFiles
+                        )
+                    }.onSuccess { results ->
+                        val imported = results.count { it.isSuccess }
+                        if (imported > 0) {
+                            ReaderPerfLog.i(
+                                "FolderSync audiobooks imported=$imported folder=$folderUriString"
+                            )
+                        }
+                    }.onFailure { error ->
+                        // Audio is an auxiliary library: a bad file must never
+                        // fail the reader-book sync for the same folder.
+                        Timber.tag("FolderSync").w(error, "Audiobook import from folder failed")
+                    }
+                }
             }
 
             val nowMillis = System.currentTimeMillis()
@@ -824,9 +905,10 @@ class FolderSyncWorker(
                     nowMillis = nowMillis
                 )
             }
-            folderMetadataMap.forEach { (bookId, metadata) ->
+            syncedItems.forEach { after ->
+                val metadata = folderMetadataMap[after.bookId] ?: return@forEach
+                val bookId = after.bookId
                 val before = existingItemsMap[bookId]
-                val after = syncedItems.firstOrNull { it.bookId == bookId } ?: return@forEach
                 cloudFolderLogD(
                     "event=folder_metadata_apply operation=$operation correlation=$correlation " +
                         "root=$safeRoot book=${cloudFolderSafeId(bookId)} " +
@@ -872,6 +954,14 @@ class FolderSyncWorker(
                     recentFilesRepository.getFilesBySourceFolder(folderUriString)
                 }
             }
+            // Clean stale Syncthing/app conflict copies even for books that are not saved again.
+            // Without this sweep a conflict file can stay in the folder indefinitely, and its
+            // stale payload is merged back on every scan.
+            val conflictGroupsReconciled = if (appStorageRoot != null) {
+                LocalSyncUtils.reconcileSidecarConflictsFromAppStorage(appStorageRoot)
+            } else {
+                LocalSyncUtils.reconcileSidecarConflicts(appContext, folderUri)
+            }
             sidecarsImported += importAnnotationSidecarsForBooks(
                 folderUri = folderUri,
                 folderUriString = folderUriString,
@@ -883,7 +973,7 @@ class FolderSyncWorker(
             cloudFolderLogD(
                 "event=folder_index_sidecars operation=$operation correlation=$correlation root=$safeRoot " +
                     "phase=${if (metadataOnly) "metadata_only" else "post_scan"} " +
-                    "imported=$sidecarsImported",
+                    "imported=$sidecarsImported conflictsReconciled=$conflictGroupsReconciled",
             )
 
             val elapsed = ReaderPerfLog.elapsedMs(folderStart)
@@ -968,15 +1058,18 @@ class FolderSyncWorker(
             return 0
         }
 
+        // Only sidecar *stamps* are resolved up front (cached per folder, see
+        // LocalSyncUtils.preloadAnnotationSidecarIndex); payloads are read for the few books that
+        // are actually newer than their local counterpart.
         val preloadedSidecars = ReaderPerfLog.measureSuspend(
             name = "FolderSync phase annotation-sidecars",
             minLogMs = 25L,
             details = { "phase=$phase" }
         ) {
             if (appStorageRoot != null) {
-                LocalSyncUtils.preloadAnnotationSidecarsFromAppStorage(appStorageRoot)
+                LocalSyncUtils.preloadAnnotationSidecarIndexFromAppStorage(appContext, appStorageRoot)
             } else {
-                LocalSyncUtils.preloadAnnotationSidecars(appContext, folderUri)
+                LocalSyncUtils.preloadAnnotationSidecarIndex(appContext, folderUri)
             }
         }
 
@@ -1013,23 +1106,49 @@ class FolderSyncWorker(
                 FolderAnnotationExportWorker.schedulePendingNow(appContext, book.bookId)
                 continue
             }
-            val (remoteTs, jsonPayload) = sidecarData
+            val remoteTs = sidecarData.timestamp
 
+            // Timestamp probes must mirror the names the repositories use or a
+            // long book id is probed at a legacy path that never exists, and
+            // every remote sidecar looks "newer" than local forever.
             val safeSlashBookId = book.bookId.replace("/", "_")
             val localFiles = listOf(
-                File(appContext.filesDir, "annotations/annotation_$safeSlashBookId.json"),
+                File(
+                    appContext.filesDir,
+                    "annotations/" + AndroidBookArtifactPaths.sidecarName(
+                        prefix = "annotation_",
+                        sanitizedId = safeSlashBookId,
+                        stableKey = book.bookId,
+                    ),
+                ),
                 AndroidBookArtifactPaths.richTextFile(appContext.filesDir, book.bookId),
                 File(appContext.filesDir, "page_layouts/layout_$safeSlashBookId.json"),
-                File(appContext.filesDir, "textboxes/textboxes_$safeSlashBookId.json"),
-                File(appContext.filesDir, "pdf_highlights/highlights_$safeSlashBookId.json")
+                File(
+                    appContext.filesDir,
+                    "textboxes/" + AndroidBookArtifactPaths.sidecarName(
+                        prefix = "textboxes_",
+                        sanitizedId = safeSlashBookId,
+                        stableKey = book.bookId,
+                    ),
+                ),
+                File(
+                    appContext.filesDir,
+                    "pdf_highlights/" + AndroidBookArtifactPaths.sidecarName(
+                        prefix = "highlights_",
+                        sanitizedId = safeSlashBookId,
+                        stableKey = book.bookId,
+                    ),
+                )
             )
             val localTs = localFiles.maxOfOrNull { if (it.exists()) it.lastModified() else 0L } ?: 0L
 
             if (remoteTs > (localTs + 1000)) {
+                val jsonPayload = LocalSyncUtils.readAnnotationSidecarPayload(appContext, sidecarData)
+                    ?: continue
                 cloudFolderLogD(
                     "event=annotation_sidecar_import operation=$operation correlation=$correlation " +
                         "root=$safeRoot book=${cloudFolderSafeId(book.bookId)} phase=${phase.replace('-', '_')} " +
-                        "result=applied remoteTs=$remoteTs localTs=$localTs bytes=${jsonPayload.toByteArray(Charsets.UTF_8).size}",
+                        "result=applied remoteTs=$remoteTs localTs=$localTs bytes=${jsonPayload.length}",
                 )
                 Timber.tag("FolderAnnotationSync").i(">>> Newer sidecar found for ${book.displayName}. Importing.")
                 recentFilesRepository.importAnnotationBundle(
@@ -1062,6 +1181,8 @@ class FolderSyncWorker(
 
     private data class AndroidFolderScanResult(
         val files: List<SharedFolderScannedFile> = emptyList(),
+        /** Audio files are indexed by the Listen library, never as reader books. */
+        val audiobookFiles: List<FolderAudioFile> = emptyList(),
         val dirsScanned: Int = 0,
         val filesSeen: Int = 0,
         val stoppedForUnlinkedFolder: Boolean = false,
@@ -1080,6 +1201,7 @@ class FolderSyncWorker(
         allowedFileTypes: Set<FileType>,
     ): AndroidFolderScanResult {
         val scannedFiles = mutableListOf<SharedFolderScannedFile>()
+        val audiobookFiles = mutableListOf<FolderAudioFile>()
         val directories = ArrayDeque<Pair<File, String>>()
         directories.add(root to "")
         var dirsScanned = 0
@@ -1121,6 +1243,17 @@ class FolderSyncWorker(
                         }
                     }
                     child.isFile -> {
+                        if (
+                            !name.startsWith(".") &&
+                            AudiobookImporter.isSupportedAudiobookFileName(name)
+                        ) {
+                            audiobookFiles += FolderAudioFile(
+                                uri = android.net.Uri.fromFile(child),
+                                relativePath = relativePath,
+                                rootFolderUri = folderUriString,
+                            )
+                            continue
+                        }
                         val type = getFileType(name, null)
                         if (
                             type == null ||
@@ -1158,6 +1291,7 @@ class FolderSyncWorker(
         if (isStopped || stoppedForUnlinkedFolder) scanStatus = LocalFolderScanStatus.PARTIAL
         return AndroidFolderScanResult(
             files = scannedFiles,
+            audiobookFiles = audiobookFiles,
             dirsScanned = dirsScanned,
             filesSeen = filesSeen,
             stoppedForUnlinkedFolder = stoppedForUnlinkedFolder,
@@ -1175,6 +1309,8 @@ class FolderSyncWorker(
         folderUriString: String,
         allowedFileTypes: Set<FileType>,
         onProgress: suspend (filesSeen: Int) -> Unit = {},
+        // Upstream 1.0.61: audio files go to the Listen library, never to the reader's books.
+        onAudioFile: (FolderAudioFile) -> Unit = {},
         onFile: suspend (SharedFolderScannedFile) -> Unit
     ): FolderWalkStats {
         // 白い熊, 2026-09-25: the same walk, over the path, when the grant behind this folder is
@@ -1261,6 +1397,22 @@ class FolderSyncWorker(
                             continue
                         }
 
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(folderUri, docId)
+                        val relativePath = buildRelativePath(rootDocId, docId, name)
+                        if (
+                            !name.startsWith(".") &&
+                            AudiobookImporter.isSupportedAudiobookFileName(name)
+                        ) {
+                            onAudioFile(
+                                FolderAudioFile(
+                                    uri = docUri,
+                                    relativePath = relativePath,
+                                    rootFolderUri = folderUriString,
+                                )
+                            )
+                            continue
+                        }
+
                         val type = getFileType(name, mimeType)
                         if (
                             type == null ||
@@ -1272,8 +1424,6 @@ class FolderSyncWorker(
                             continue
                         }
 
-                        val docUri = DocumentsContract.buildDocumentUriUsingTree(folderUri, docId)
-                        val relativePath = buildRelativePath(rootDocId, docId, name)
                         onFile(
                             SharedFolderScannedFile(
                                 name = name,
@@ -1360,23 +1510,35 @@ class FolderSyncWorker(
             else -> nowMillis
         }
         val legacyPosition = readerPosition
-        val mappedBookmarksJson = readerBookmarks.toAndroidBookmarksJson(id)
-        val mappedHighlightsJson = readerHighlights
-            .takeIf { it.isNotEmpty() }
-            ?.let(EpubAnnotationSerializer::highlightsToJson)
+        val mappedBookmarksJson = { readerBookmarks.toAndroidBookmarksJson(id) }
+        val mappedHighlightsJson = {
+            readerHighlights.takeIf { it.isNotEmpty() }
+                ?.let(EpubAnnotationSerializer::highlightsToJson)
+        }
         val metadataHas = { name: String -> appliedMetadata?.hasExplicitField(name) == true }
-        val bookmarksJson = when {
-            appliedMetadata == null && existing != null -> existing.bookmarksJson
-            metadataHas("bookmarksJson") -> appliedMetadata?.bookmarksJson
-            mappedBookmarksJson != null -> mappedBookmarksJson
-            else -> appliedMetadata?.bookmarksJson ?: existing?.bookmarksJson
-        }
-        val highlightsJson = when {
-            appliedMetadata == null && existing != null -> existing.highlightsJson
-            metadataHas("highlightsJson") && mappedHighlightsJson == null -> appliedMetadata?.highlightsJson
-            mappedHighlightsJson != null -> mappedHighlightsJson
-            else -> appliedMetadata?.highlightsJson ?: existing?.highlightsJson
-        }
+        // An empty/absent bookmarksJson or highlightsJson in an applied v2
+        // sidecar ("this device has nothing to share") must never erase a
+        // non-empty local payload. The v2 writer always emits the keys, even
+        // with a null value, so an explicit-null is indistinguishable from an
+        // empty set and is therefore treated as "keep local". An explicit
+        // delete-all can still be persisted on the writing device; it simply
+        // does not propagate as a clear marker.
+        val bookmarksJson = resolveFolderAnnotationJson(
+            hasAppliedMetadata = appliedMetadata != null,
+            appliedFieldIsExplicit = metadataHas("bookmarksJson"),
+            preferMappedOverExplicit = false,
+            appliedJson = appliedMetadata?.bookmarksJson,
+            existingJson = existing?.bookmarksJson,
+            mappedJson = mappedBookmarksJson,
+        )
+        val highlightsJson = resolveFolderAnnotationJson(
+            hasAppliedMetadata = appliedMetadata != null,
+            appliedFieldIsExplicit = metadataHas("highlightsJson"),
+            preferMappedOverExplicit = true,
+            appliedJson = appliedMetadata?.highlightsJson,
+            existingJson = existing?.highlightsJson,
+            mappedJson = mappedHighlightsJson,
+        )
         val lastChapterIndex = when {
             legacyPosition?.chapterIndex != null -> legacyPosition.chapterIndex
             metadataHas("lastChapterIndex") -> appliedMetadata?.lastChapterIndex

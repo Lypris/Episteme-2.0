@@ -18,7 +18,30 @@ import kotlin.math.roundToLong
 import kotlin.time.TimeSource
 
 private const val SharedEpubPaginationCacheSchemaVersion = 1
-private const val SharedEpubPaginationProcessingVersion = 18
+// 18 -> 19: measured pagination now honors letter-spacing/font-weight with the
+// Android benchmark line breaking, and shared semantic blocks carry the merged
+// book CSS, so pages measured under 18 must rebuild.
+// 19 -> 20: default leading is the reader base (never size-scaled), block
+// weight/family/style follow the Android whole-text-span priority, and sub/sup
+// baseline shifts are measured; pages measured under 19 must rebuild.
+// 20 -> 21: chapters are restyled per pagination config with live reader size,
+// density and viewport (Android benchmark parity), so pages carrying nominal
+// load-time styles must rebuild.
+// 21 -> 22: measured pagination commits a chapter's trailing partial page (the
+// Android benchmark already does), and native pagination leading converts the
+// stored CSS line spacing to the Compose multiplier Android uses, so pages
+// measured under 21 are both short of their chapter tail and too loosely led.
+// 22 -> 23: native pagination renders the stored WebView-based font size at
+// Android's 16sp bodyLarge base instead of 18sp, so pages measured under 22
+// are set ~12.5% too large on every line, heading and paragraph gap.
+// 23 -> 24: header relative sizes resolve once instead of twice (spans under
+// a sized header no longer compound to ~75% too large), header default
+// leading is level-scaled like Android draws, and spacers measure the same
+// density-aware 8.dp / base-font heights both platforms render.
+// 24 -> 25: em/ex-sized math SVGs resolve against the ambient font like
+// Android instead of falling back to the viewBox, so their measured size
+// (and any page break after them) moves.
+private const val SharedEpubPaginationProcessingVersion = 25
 private const val SharedEpubPaginationPageCacheVersion = 3
 
 data class SharedEpubPaginationCacheKey(
@@ -39,7 +62,11 @@ class SharedEpubPaginationCache(
 ) {
     private val proto = ProtoBuf {
         serializersModule = semanticBlockModule
-        encodeDefaults = true
+        // ProtoBuf cannot encode explicit nulls for optional fields. Semantic blocks carry
+        // nullable elementId/cfi values, so encodeDefaults = true makes every measured-page save
+        // throw "'null' is not supported for optional properties in ProtoBuf" and the cache is
+        // silently never written. SharedBookLoadCache uses the same setting for the same reason.
+        encodeDefaults = false
     }
 
     private val memoryCache = SharedLruMemoryCache<String, List<ReaderPage>>(maxEntries = 10)
@@ -263,7 +290,6 @@ class SharedEpubPaginationCache(
             memoryCacheMutex.withLock {
                 memoryCache[key.cacheId] = pages.mapIndexed { index, page -> page.copy(pageIndex = index) }
             }
-            saveChapterCaches(key, book, pages)
             cleanupOldConfigurations(key.bookHash)
             logEpubPaginationCache {
                 "cache_save result=ok book=\"${book.title.logPreview()}\" pages=${pages.size} " +
@@ -349,7 +375,7 @@ class SharedEpubPaginationCache(
         density: Float = 1f,
         fontScale: Float = 1f
     ): SharedEpubPaginationCacheKey {
-        val chapterVersions = book.chapters.map(::chapterContentVersion)
+        val chapterVersions = book.contentVersions
         val bookFingerprint = bookFingerprint(book, chapterVersions)
         val configHash = stableHash(
             SharedEpubPaginationProcessingVersion,
@@ -359,6 +385,8 @@ class SharedEpubPaginationCache(
             density.roundCacheValue(),
             fontScale.roundCacheValue(),
             settings.fontSize,
+            settings.fontWeight,
+            settings.letterSpacing.roundCacheValue(),
             settings.lineSpacing.roundCacheValue(),
             settings.resolvedHorizontalMargin,
             settings.resolvedVerticalMargin,
@@ -382,7 +410,7 @@ class SharedEpubPaginationCache(
     }
 
     suspend fun clearBook(book: SharedEpubBook) {
-        val chapterVersions = book.chapters.map(::chapterContentVersion)
+        val chapterVersions = book.contentVersions
         val bookFingerprint = bookFingerprint(book, chapterVersions)
         val bookHash = sharedSha256Hex("${book.id}|${book.fileName}|$bookFingerprint").take(32)
         storage.deleteDirectory(bookHash)
@@ -414,37 +442,6 @@ class SharedEpubPaginationCache(
 
     private fun chapterCacheFilePath(key: SharedEpubPaginationCacheKey, chapterIndex: Int): String {
         return "${chapterCacheDirPath(key)}/chapter_$chapterIndex.pages.pb"
-    }
-
-    private suspend fun saveChapterCaches(
-        key: SharedEpubPaginationCacheKey,
-        book: SharedEpubBook,
-        pages: List<ReaderPage>
-    ) {
-        pages.groupBy { it.chapterIndex }.forEach { (chapterIndex, chapterPages) ->
-            if (chapterIndex !in key.chapterVersions.indices) return@forEach
-            if (!chapterPages.carriesRequiredSemanticBlocksForChapter(book, chapterIndex)) return@forEach
-            val firstPageIndex = chapterPages.minOfOrNull { it.pageIndex } ?: return@forEach
-            val normalizedPages = chapterPages
-                .sortedBy { it.pageIndex }
-                .mapIndexed { index, page -> page.copy(pageIndex = firstPageIndex + index) }
-            val record = CachedReaderChapterPages(
-                schemaVersion = SharedEpubPaginationCacheSchemaVersion,
-                processingVersion = SharedEpubPaginationProcessingVersion,
-                pageCacheVersion = SharedEpubPaginationPageCacheVersion,
-                bookFingerprint = key.bookFingerprint,
-                configHash = key.configHash,
-                chapterVersion = key.chapterVersions[chapterIndex],
-                chapterIndex = chapterIndex,
-                firstPageIndex = firstPageIndex,
-                pageCount = normalizedPages.size,
-                pages = normalizedPages.map(CachedReaderPage::from)
-            )
-            storage.writeBytesAtomically(chapterCacheFilePath(key, chapterIndex), proto.encodeToByteArray(record))
-            chapterMemoryCacheMutex.withLock {
-                chapterMemoryCache[key.chapterCacheId(chapterIndex)] = normalizedPages
-            }
-        }
     }
 
     private fun cleanupOldConfigurations(bookHash: String) {

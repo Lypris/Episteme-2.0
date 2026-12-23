@@ -39,7 +39,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.magnifier
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,10 +63,8 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.geometry.toRect
@@ -74,17 +72,16 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import com.aryan.reader.shared.LocalEInkImageColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -130,14 +127,15 @@ import coil.imageLoader
 import coil.request.ImageRequest.Builder
 import com.aryan.reader.R
 import com.aryan.reader.countWords
+import com.aryan.reader.shouldOfferSmartDictionaryUpsell
 import com.aryan.reader.epubreader.HighlightColor
 import com.aryan.reader.epubreader.PaginatedTextSelectionMenu
 import com.aryan.reader.epubreader.PaletteManagerDialog
-import com.aryan.reader.epubreader.TtsHighlightInfo
 import com.aryan.reader.epubreader.UserHighlight
 import com.aryan.reader.shared.HighlightStyle
 import com.aryan.reader.shared.ReaderLocator as SharedReaderLocator
 import com.aryan.reader.shared.ui.drawSharedSpreadSpineCrease
+import com.aryan.reader.shared.ui.sharedNativeCssBox
 import com.aryan.reader.shared.ui.sharedPaginatedCurlTranslationX
 import com.aryan.reader.shared.ui.sharedPaginatedPagerRightToLeft
 import com.aryan.reader.shared.ui.spreadPageCurlFold
@@ -149,7 +147,23 @@ import timber.log.Timber
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.aryan.reader.shared.reader.SharedPlaybackFragment
+import com.aryan.reader.shared.reader.withPlaybackFragmentBackground
 
+
+/**
+ * The filter a content image is drawn with.
+ *
+ * An e-ink panel dithers any colour it is handed. Greying the bitmap at the image, rather
+ * than the whole page, keeps the already-painted chrome at its exact palette levels; and
+ * desaturation wins over a book's `invert(100%)`, because inverting first would only draw
+ * the negative of a picture on a page meant to read as print.
+ */
+internal fun imageColorFilterFor(invert: Boolean, eInkFilter: ColorFilter?): ColorFilter? = when {
+    eInkFilter != null -> eInkFilter
+    invert -> ColorFilter.colorMatrix(ColorMatrix(nativeInvertColorMatrix()))
+    else -> null
+}
 
 @Suppress("unused")
 @SuppressLint("UnusedBoxWithConstraintsScope", "BinaryOperationInTimber")
@@ -167,7 +181,7 @@ internal fun PaginatedReaderContent(
     effectiveBg: Color,
     effectiveText: Color,
     searchQuery: String,
-    ttsHighlightInfo: TtsHighlightInfo?,
+    ttsHighlightInfo: SharedPlaybackFragment?,
     textStyle: TextStyle,
     imageSizeMultiplier: Float,
     hideImages: Boolean = false,
@@ -195,8 +209,34 @@ internal fun PaginatedReaderContent(
     onStartTtsFromSelection: (String, Int) -> Unit,
     onNoteRequested: (String?) -> Unit,
     onGetChapterInfo: (Int) -> Pair<String, Int?>?,
+    /**
+     * The whole chapter's text blocks, for placing highlights that carry no absolute offsets.
+     *
+     * Every highlight created in a WebView surface stores only its selected text. Resolving that
+     * against a single page's blocks is what duplicated repeated sentences and lost multi-paragraph
+     * selections, so this returns the chapter, and it suspends because the chapter may still need
+     * parsing.
+     */
+    /**
+     * The reader-wide chapter indexes highlights are placed against.
+     *
+     * Owned above this surface so every surface shares one answer: a highlight created in a WebView
+     * stores only its text, and each surface resolving that text separately meant each could anchor it
+     * differently, and switching modes redid the work.
+     */
+    chapterHighlightIndexes: ChapterHighlightIndexes,
     userHighlights: List<UserHighlight>,
     onHighlightCreated: (String, String, String, SharedReaderLocator, HighlightStyle) -> Unit,
+    /**
+     * Recolour/restyle a highlight that already exists, by id.
+     *
+     * A selection made inside an existing highlight is the same highlight, and the WebView surface
+     * has always treated a colour tap there as an edit (`updateHighlightStyle`), not as a second
+     * annotation stacked on the first. Adding one here instead made the tap look like it did nothing:
+     * the new highlight covered the same words with the same colour, so nothing visibly changed while
+     * the annotation list grew.
+     */
+    onHighlightRecolored: (highlightId: String, colorArgb: Int, style: HighlightStyle) -> Unit,
     onHighlightDeleted: (String) -> Unit,
     activeHighlightPalette: List<Int>,
     onUpdatePalette: (Int, Int) -> Unit,
@@ -214,6 +254,14 @@ internal fun PaginatedReaderContent(
     val imageLoader = context.imageLoader
     val textMeasurer = rememberTextMeasurer()
     var activeSelection by remember { mutableStateOf<PaginatedSelection?>(null) }
+    // Resolved highlights of the page the active selection starts on, published by that page.
+    //
+    // The selection menu lives above the pages, so it never sees the block-local ranges that a page
+    // resolves; without them it cannot tell whether the selected words are already highlighted, and
+    // it used to answer that question by marking the palette's first colour. The page owns both the
+    // answer and the coordinate space, so it publishes the pair (book page, resolution) here and the
+    // menu only accepts the entry for the selection's own page.
+    val selectionPageHighlights = remember { mutableStateOf<Pair<Int, PaginatedPageHighlights>?>(null) }
 
     if (showExternalLinkDialog != null) {
         val urlToShow = showExternalLinkDialog!!
@@ -340,23 +388,33 @@ internal fun PaginatedReaderContent(
         val pageTextBlocks = remember(pageContent) {
             pageContent?.content?.extractTextBlocks().orEmpty()
         }
-        val pageCharRange = remember(pageTextBlocks) {
-            val starts = pageTextBlocks.map { it.startCharOffsetInSource }
-            val ends = pageTextBlocks.map {
-                it.endCharOffsetInSource.takeIf { end -> end > it.startCharOffsetInSource }
-                    ?: (it.startCharOffsetInSource + it.content.text.length)
-            }
-            if (starts.isEmpty() || ends.isEmpty()) null
-            else starts.min()..ends.max()
-        }
-        val pageUserHighlights = remember(pageChapterIndex, userHighlights, pageCharRange, pageTextBlocks) {
-            highlightsForPaginatedPage(
-                pageChapterIndex = pageChapterIndex,
-                userHighlights = userHighlights,
-                pageStartOffset = pageCharRange?.first,
-                pageEndOffset = pageCharRange?.last,
-                pageBlocks = pageTextBlocks.ifEmpty { null }
+        // Placed highlights are cached against their exact inputs. Resolving one can mean searching a
+        // whole chapter for the highlight's text, and this is called for every composed page on every
+        // recomposition, so doing it unconditionally made page turns redo the same searches dozens of
+        // times for answers that had not changed. The chapter index is a key rather than read inside,
+        // so landing one for a chapter recomputes exactly the pages that needed it.
+        val pageChapterIndexValue = chapterHighlightIndexes.forChapter(pageChapterIndex)
+        val pageUserHighlights = remember(
+            pageChapterIndex,
+            pageTextBlocks,
+            userHighlights,
+            pageChapterIndexValue
+        ) {
+            resolvePaginatedPageHighlights(
+                scope = PaginatedPageScope(
+                    chapterIndex = pageChapterIndex,
+                    textBlocks = pageTextBlocks
+                ),
+                highlights = userHighlights,
+                chapterTextIndex = pageChapterIndexValue
             )
+        }
+        // Publish this page's resolution for the selection menu (see selectionPageHighlights).
+        val selectionStartsHere = activeSelection?.startPageIndex == bookPageIndex
+        LaunchedEffect(bookPageIndex, pageUserHighlights, selectionStartsHere) {
+            if (selectionStartsHere) {
+                selectionPageHighlights.value = bookPageIndex to pageUserHighlights
+            }
         }
         val themedPageContent = remember(pageContent, isDarkTheme, effectiveBg, effectiveText) {
             pageContent?.applyReaderThemeForDisplay(
@@ -370,15 +428,6 @@ internal fun PaginatedReaderContent(
         LaunchedEffect(bookPageIndex, themedPageContent != null) {
             Timber.tag(EpubSpreadBlinkTag).d(
                 "page_shown book=$bookPageIndex hasContent=${themedPageContent != null} gen=${uiState.generation}"
-            )
-        }
-
-        if (pageUserHighlights.size != userHighlights.size) {
-            Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                "page_scope page=$bookPageIndex pageChapter=$pageChapterIndex " +
-                    "inputHighlightCount=${userHighlights.size} " +
-                    "pageHighlightCount=${pageUserHighlights.size} " +
-                    "inputHighlightChapters=${userHighlights.map { it.chapterIndex }.distinct()}"
             )
         }
 
@@ -547,13 +596,30 @@ internal fun PaginatedReaderContent(
         }
 
         val onGeneralTapCallback: (Offset) -> Unit = { offset ->
-            Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
-                "page_general_tap source=content page=$bookPageIndex x=${offset.x.roundToInt()} y=${offset.y.roundToInt()}"
-            )
-            activeSelection = null
-            onTap(offset)
+            if (activeSelection != null) {
+                // A tap outside the selection menu only dismisses the selection; it must not
+                // also toggle the bars, turn a page or activate content under the finger.
+                activeSelection = null
+            } else {
+                Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
+                    "page_general_tap source=content page=$bookPageIndex x=${offset.x.roundToInt()} y=${offset.y.roundToInt()}"
+                )
+                onTap(offset)
+            }
         }
-        val onLinkClickCallback: (String) -> Unit = { href ->
+        val onHighlightTapCallback: (UserHighlight, Rect) -> Unit = { highlight, _ ->
+            if (activeSelection != null) {
+                activeSelection = null
+            } else {
+                onNoteRequested(highlight.cfi)
+                activeSelection = null
+            }
+        }
+        val onLinkClickCallback: (String) -> Unit = link@{ href ->
+            if (activeSelection != null) {
+                activeSelection = null
+                return@link
+            }
             Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
                 "link_click_callback page=$bookPageIndex currentPagerPage=${pagerState.currentPage} " +
                     "chapterPath=${currentChapterPath.orEmpty().readerLinkDiagPreview()} " +
@@ -687,12 +753,15 @@ internal fun PaginatedReaderContent(
                 Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { offset ->
-                            Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
-                                "page_general_tap source=background page=$bookPageIndex " +
-                                    "x=${offset.x.roundToInt()} y=${offset.y.roundToInt()}"
-                            )
-                            activeSelection = null
-                            onTap(offset)
+                            if (activeSelection != null) {
+                                activeSelection = null
+                            } else {
+                                Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
+                                    "page_general_tap source=background page=$bookPageIndex " +
+                                        "x=${offset.x.roundToInt()} y=${offset.y.roundToInt()}"
+                                )
+                                onTap(offset)
+                            }
                         })
                 })
                 Box(modifier = Modifier.fillMaxSize().padding(
@@ -730,22 +799,25 @@ internal fun PaginatedReaderContent(
                                     searchHighlightColor = searchHighlightColor,
                                     ttsHighlightInfo = ttsHighlightInfo,
                                     ttsHighlightColor = ttsHighlightColor,
-                                    pageUserHighlights = pageUserHighlights,
+                                    pageUserHighlights = pageUserHighlights.highlights,
+                                    highlightRangesByBlock = pageUserHighlights.rangesByBlock(),
+                                    highlightById = pageUserHighlights.highlights.associateBy { it.id },
                                     fallbackTextColor = effectiveText,
                                     onLinkClick = onLinkClickCallback,
                                     onGeneralTap = onGeneralTapCallback,
-                                    onHighlightClick = { highlight ->
-                                        onNoteRequested(highlight.cfi)
-                                        activeSelection = null
-                                    }
+                                    onHighlightClick = { highlight -> onHighlightTapCallback(highlight, Rect.Zero) }
                                 )
                             }
                         } else {
                         // Measure page blocks at their natural height; pagination, not Column, owns page breaks.
+                        // The content must start at the page's top edge: wrapContentHeight's default
+                        // alignment centres an overlong page inside the page box, which cuts the first
+                        // line in half (visible as soon as a page opens with a block that has a top
+                        // margin) instead of letting the page clip at the bottom where it belongs.
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .wrapContentHeight(unbounded = true)
+                                .wrapContentHeight(Alignment.Top, unbounded = true)
                         ) {
                             displayPage.content.forEach { block ->
                                 val marginModifier = Modifier.padding(
@@ -769,20 +841,25 @@ internal fun PaginatedReaderContent(
                                         )
                                     }
 
-                                val widthModifier =
-                                    if (block.style.width != Dp.Unspecified) {
-                                        Modifier.width(block.style.width)
-                                    } else {
-                                        Modifier.fillMaxWidth()
-                                    }.then(
-                                        Modifier.widthIn(
-                                            min = block.style.minWidth.takeIf { it.isSpecified && it > 0.dp } ?: Dp.Unspecified,
-                                            max = block.style.maxWidth.takeIf { it.isSpecified && it > 0.dp } ?: Dp.Unspecified
-                                        )
+                                // Narrow the space offered to the block before it fills it. The other order
+                                // pins the width to the page and silently drops `max-width`: an epigraph
+                                // with `display: table; max-width: 80%; margin: auto` then rendered at full
+                                // width even though the paginator had measured it narrower.
+                                val widthModifier = Modifier
+                                    .widthIn(
+                                        min = block.style.minWidth.takeIf { it.isSpecified && it > 0.dp } ?: Dp.Unspecified,
+                                        max = block.style.maxWidth.takeIf { it.isSpecified && it > 0.dp } ?: Dp.Unspecified
+                                    )
+                                    .then(
+                                        if (block.style.width != Dp.Unspecified) {
+                                            Modifier.width(block.style.width)
+                                        } else {
+                                            Modifier.fillMaxWidth()
+                                        }
                                     )
 
                                 val styleModifier =
-                                    alignModifier.then(if (block.style.horizontalAlign == "center") widthModifier else Modifier)
+                                    alignModifier.then(widthModifier)
                                         .drawCssBorders(
                                             blockStyle = block.style,
                                             density = density
@@ -887,7 +964,7 @@ internal fun PaginatedReaderContent(
                                                     50
                                                 )
 
-                                                else -> "Non-text content"
+                                                else -> com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_non_text)
                                             }
 
                                             checkLayoutMismatch(
@@ -1008,7 +1085,8 @@ internal fun PaginatedReaderContent(
                                                 model = if (backgroundFile.exists()) backgroundFile else backgroundImagePath,
                                                 contentDescription = null,
                                                 modifier = Modifier.matchParentSize(),
-                                                contentScale = imageContentScale(block.style)
+                                                contentScale = imageContentScale(block.style),
+                                                colorFilter = LocalEInkImageColorFilter.current
                                             )
                                         }
 
@@ -1025,78 +1103,13 @@ internal fun PaginatedReaderContent(
                                                     searchQuery,
                                                     searchHighlightColor
                                                 )
-                                            val finalContent =
-                                                if (ttsHighlightInfo != null && block.cfi == ttsHighlightInfo.cfi) {
-                                                    buildAnnotatedString {
-                                                        append(searchHighlighted)
-
-                                                        // Define absolute ranges
-                                                        val blockStartAbs =
-                                                            block.startCharOffsetInSource
-                                                        val blockEndAbs =
-                                                            block.startCharOffsetInSource + searchHighlighted.length
-                                                        val highlightStartAbs =
-                                                            ttsHighlightInfo.offset
-                                                        val highlightEndAbs =
-                                                            ttsHighlightInfo.offset + ttsHighlightInfo.text.length
-
-                                                        // Calculate intersection
-                                                        val intersectionStartAbs =
-                                                            maxOf(
-                                                                blockStartAbs,
-                                                                highlightStartAbs
-                                                            )
-                                                        val intersectionEndAbs =
-                                                            minOf(
-                                                                blockEndAbs,
-                                                                highlightEndAbs
-                                                            )
-
-                                                        // Check for overlap and apply
-                                                        // style
-                                                        if (intersectionStartAbs < intersectionEndAbs) {
-                                                            val highlightStartRelative =
-                                                                intersectionStartAbs - blockStartAbs
-                                                            val highlightEndRelative =
-                                                                intersectionEndAbs - blockStartAbs
-                                                            addStyle(
-                                                                style = SpanStyle(
-                                                                    background = ttsHighlightColor
-                                                                ),
-                                                                start = highlightStartRelative,
-                                                                end = highlightEndRelative
-                                                            )
-                                                        }
-                                                    }
-                                                } else {
-                                                    searchHighlighted
-                                                }
-
-                                            @Suppress(
-                                                "UnusedVariable",
-                                                "Unused"
-                                            ) val diagnosticModifier =
-                                                if (block.textAlign == TextAlign.Justify) {
-                                                    Modifier.onGloballyPositioned { coordinates ->
-                                                        val width =
-                                                            coordinates.size.width
-                                                        Timber.d(
-                                                            """
-                                                [UI Render]
-                                                Block Index: ${block.blockIndex}
-                                                Text Start: ${
-                                                                block.content.text.take(
-                                                                    20
-                                                                )
-                                                            }...
-                                                Actual Render Width Px: $width
-                                                ------------------------------------------------
-                                            """.trimIndent()
-                                                        )
-                                                    }
-                                                } else {
-                                                    Modifier
-                                                }
+                                            val finalContent = searchHighlighted.withPlaybackFragmentBackground(
+                                                fragment = ttsHighlightInfo,
+                                                blockCfi = block.cfi,
+                                                blockStartAbs = block.startCharOffsetInSource,
+                                                blockLength = searchHighlighted.length,
+                                                color = ttsHighlightColor
+                                            )
 
                                             TextWithEmphasis(
                                                 text = finalContent,
@@ -1107,15 +1120,14 @@ internal fun PaginatedReaderContent(
                                                 onLinkClick = onLinkClickCallback,
                                                 onGeneralTap = onGeneralTapCallback,
                                                 block = block,
-                                                userHighlights = pageUserHighlights,
+                                                userHighlights = pageUserHighlights.highlights,
+                                                highlightRanges = pageUserHighlights.rangesForBlock(block.blockIndex),
+                                                noteBadgeEndOffsets = pageUserHighlights.noteBadgeEndsForBlock(block.blockIndex),
                                                 activeSelection = activeSelection,
                                                 onSelectionChange = { sel ->
                                                     activeSelection = sel
                                                 },
-                                                onHighlightClick = { highlight, _ ->
-                                                    onNoteRequested(highlight.cfi)
-                                                    activeSelection = null
-                                                },
+                                                onHighlightClick = onHighlightTapCallback,
                                                 isDarkTheme = isDarkTheme,
                                                 themeBackgroundColor = effectiveBg,
                                                 themeTextColor = effectiveText,
@@ -1144,48 +1156,13 @@ internal fun PaginatedReaderContent(
                                                     searchQuery,
                                                     searchHighlightColor
                                                 )
-                                            val finalContent =
-                                                if (ttsHighlightInfo != null && block.cfi == ttsHighlightInfo.cfi) {
-                                                    buildAnnotatedString {
-                                                        append(searchHighlighted)
-
-                                                        val blockStartAbs =
-                                                            block.startCharOffsetInSource
-                                                        val blockEndAbs =
-                                                            block.startCharOffsetInSource + searchHighlighted.length
-                                                        val highlightStartAbs =
-                                                            ttsHighlightInfo.offset
-                                                        val highlightEndAbs =
-                                                            ttsHighlightInfo.offset + ttsHighlightInfo.text.length
-
-                                                        val intersectionStartAbs =
-                                                            maxOf(
-                                                                blockStartAbs,
-                                                                highlightStartAbs
-                                                            )
-                                                        val intersectionEndAbs =
-                                                            minOf(
-                                                                blockEndAbs,
-                                                                highlightEndAbs
-                                                            )
-
-                                                        if (intersectionStartAbs < intersectionEndAbs) {
-                                                            val highlightStartRelative =
-                                                                intersectionStartAbs - blockStartAbs
-                                                            val highlightEndRelative =
-                                                                intersectionEndAbs - blockStartAbs
-                                                            addStyle(
-                                                                style = SpanStyle(
-                                                                    background = ttsHighlightColor
-                                                                ),
-                                                                start = highlightStartRelative,
-                                                                end = highlightEndRelative
-                                                            )
-                                                        }
-                                                    }
-                                                } else {
-                                                    searchHighlighted
-                                                }
+                                                val finalContent = searchHighlighted.withPlaybackFragmentBackground(
+                                                    fragment = ttsHighlightInfo,
+                                                    blockCfi = block.cfi,
+                                                    blockStartAbs = block.startCharOffsetInSource,
+                                                    blockLength = searchHighlighted.length,
+                                                    color = ttsHighlightColor
+                                                )
                                             TextWithEmphasis(
                                                 text = finalContent,
                                                 style = style,
@@ -1195,17 +1172,14 @@ internal fun PaginatedReaderContent(
                                                 onLinkClick = onLinkClickCallback,
                                                 onGeneralTap = onGeneralTapCallback,
                                                 block = block,
-                                                userHighlights = pageUserHighlights,
+                                                userHighlights = pageUserHighlights.highlights,
+                                                highlightRanges = pageUserHighlights.rangesForBlock(block.blockIndex),
+                                                noteBadgeEndOffsets = pageUserHighlights.noteBadgeEndsForBlock(block.blockIndex),
                                                 activeSelection = activeSelection,
                                                 onSelectionChange = { sel ->
                                                     activeSelection = sel
                                                 },
-                                                onHighlightClick = { highlight, _ ->
-                                                    onNoteRequested(
-                                                        highlight.cfi
-                                                    )
-                                                    activeSelection = null
-                                                },
+                                                onHighlightClick = onHighlightTapCallback,
                                                 isDarkTheme = isDarkTheme,
                                                 themeBackgroundColor = effectiveBg,
                                                 themeTextColor = effectiveText,
@@ -1235,48 +1209,13 @@ internal fun PaginatedReaderContent(
                                                     searchQuery,
                                                     searchHighlightColor
                                                 )
-                                            val finalContent =
-                                                if (ttsHighlightInfo != null && block.cfi == ttsHighlightInfo.cfi) {
-                                                    buildAnnotatedString {
-                                                        append(searchHighlighted)
-
-                                                        val blockStartAbs =
-                                                            block.startCharOffsetInSource
-                                                        val blockEndAbs =
-                                                            block.startCharOffsetInSource + searchHighlighted.length
-                                                        val highlightStartAbs =
-                                                            ttsHighlightInfo.offset
-                                                        val highlightEndAbs =
-                                                            ttsHighlightInfo.offset + ttsHighlightInfo.text.length
-
-                                                        val intersectionStartAbs =
-                                                            maxOf(
-                                                                blockStartAbs,
-                                                                highlightStartAbs
-                                                            )
-                                                        val intersectionEndAbs =
-                                                            minOf(
-                                                                blockEndAbs,
-                                                                highlightEndAbs
-                                                            )
-
-                                                        if (intersectionStartAbs < intersectionEndAbs) {
-                                                            val highlightStartRelative =
-                                                                intersectionStartAbs - blockStartAbs
-                                                            val highlightEndRelative =
-                                                                intersectionEndAbs - blockStartAbs
-                                                            addStyle(
-                                                                style = SpanStyle(
-                                                                    background = ttsHighlightColor
-                                                                ),
-                                                                start = highlightStartRelative,
-                                                                end = highlightEndRelative
-                                                            )
-                                                        }
-                                                    }
-                                                } else {
-                                                    searchHighlighted
-                                                }
+                                                val finalContent = searchHighlighted.withPlaybackFragmentBackground(
+                                                    fragment = ttsHighlightInfo,
+                                                    blockCfi = block.cfi,
+                                                    blockStartAbs = block.startCharOffsetInSource,
+                                                    blockLength = searchHighlighted.length,
+                                                    color = ttsHighlightColor
+                                                )
                                             TextWithEmphasis(
                                                 text = finalContent,
                                                 style = quoteStyle,
@@ -1286,15 +1225,14 @@ internal fun PaginatedReaderContent(
                                                 onLinkClick = onLinkClickCallback,
                                                 onGeneralTap = onGeneralTapCallback,
                                                 block = block,
-                                                userHighlights = pageUserHighlights,
+                                                userHighlights = pageUserHighlights.highlights,
+                                                highlightRanges = pageUserHighlights.rangesForBlock(block.blockIndex),
+                                                noteBadgeEndOffsets = pageUserHighlights.noteBadgeEndsForBlock(block.blockIndex),
                                                 activeSelection = activeSelection,
                                                 onSelectionChange = { sel ->
                                                     activeSelection = sel
                                                 },
-                                                onHighlightClick = { highlight, _ ->
-                                                    onNoteRequested(highlight.cfi)
-                                                    activeSelection = null
-                                                },
+                                                onHighlightClick = onHighlightTapCallback,
                                                 isDarkTheme = isDarkTheme,
                                                 themeBackgroundColor = effectiveBg,
                                                 themeTextColor = effectiveText,
@@ -1317,8 +1255,8 @@ internal fun PaginatedReaderContent(
                                                 verticalAlignment = Alignment.Top
                                             ) {
                                                 val markerAreaModifier =
-                                                    Modifier.width(32.dp)
-                                                        .padding(end = 8.dp)
+                                                    Modifier.width(NATIVE_LIST_MARKER_AREA_WIDTH_DP.dp)
+                                                        .padding(end = NATIVE_LIST_MARKER_END_PADDING_DP.dp)
                                                 val itemMarkerImage = block.itemMarkerImage
                                                 val itemMarker = block.itemMarker
 
@@ -1330,7 +1268,7 @@ internal fun PaginatedReaderContent(
                                                             )
                                                         ).crossfade(true).build()
                                                     val imageSize = with(density) {
-                                                        (textStyle.fontSize.value * 0.8f).sp.toDp()
+                                                        nativeListMarkerImageSizeSp(textStyle.fontSize.value).sp.toDp()
                                                     }
 
                                                     AsyncImage(
@@ -1357,48 +1295,13 @@ internal fun PaginatedReaderContent(
                                                         searchQuery,
                                                         searchHighlightColor
                                                     )
-                                                val finalContent =
-                                                    if (ttsHighlightInfo != null && block.cfi == ttsHighlightInfo.cfi) {
-                                                        buildAnnotatedString {
-                                                            append(searchHighlighted)
-
-                                                            val blockStartAbs =
-                                                                block.startCharOffsetInSource
-                                                            val blockEndAbs =
-                                                                block.startCharOffsetInSource + searchHighlighted.length
-                                                            val highlightStartAbs =
-                                                                ttsHighlightInfo.offset
-                                                            val highlightEndAbs =
-                                                                ttsHighlightInfo.offset + ttsHighlightInfo.text.length
-
-                                                            val intersectionStartAbs =
-                                                                maxOf(
-                                                                    blockStartAbs,
-                                                                    highlightStartAbs
-                                                                )
-                                                            val intersectionEndAbs =
-                                                                minOf(
-                                                                    blockEndAbs,
-                                                                    highlightEndAbs
-                                                                )
-
-                                                            if (intersectionStartAbs < intersectionEndAbs) {
-                                                                val highlightStartRelative =
-                                                                    intersectionStartAbs - blockStartAbs
-                                                                val highlightEndRelative =
-                                                                    intersectionEndAbs - blockStartAbs
-                                                                addStyle(
-                                                                    style = SpanStyle(
-                                                                        background = ttsHighlightColor
-                                                                    ),
-                                                                    start = highlightStartRelative,
-                                                                    end = highlightEndRelative
-                                                                )
-                                                            }
-                                                        }
-                                                    } else {
-                                                        searchHighlighted
-                                                    }
+                                                    val finalContent = searchHighlighted.withPlaybackFragmentBackground(
+                                                        fragment = ttsHighlightInfo,
+                                                        blockCfi = block.cfi,
+                                                        blockStartAbs = block.startCharOffsetInSource,
+                                                        blockLength = searchHighlighted.length,
+                                                        color = ttsHighlightColor
+                                                    )
                                                 TextWithEmphasis(
                                                     text = finalContent,
                                                     style = textStyle,
@@ -1408,15 +1311,14 @@ internal fun PaginatedReaderContent(
                                                     onLinkClick = onLinkClickCallback,
                                                     onGeneralTap = onGeneralTapCallback,
                                                     block = block,
-                                                    userHighlights = pageUserHighlights,
+                                                    userHighlights = pageUserHighlights.highlights,
+                                                    highlightRanges = pageUserHighlights.rangesForBlock(block.blockIndex),
+                                                    noteBadgeEndOffsets = pageUserHighlights.noteBadgeEndsForBlock(block.blockIndex),
                                                     activeSelection = activeSelection,
                                                     onSelectionChange = { sel ->
                                                         activeSelection = sel
                                                     },
-                                                    onHighlightClick = { highlight, _ ->
-                                                        onNoteRequested(highlight.cfi)
-                                                        activeSelection = null
-                                                    },
+                                                    onHighlightClick = onHighlightTapCallback,
                                                     isDarkTheme = isDarkTheme,
                                                     themeBackgroundColor = effectiveBg,
                                                     themeTextColor = effectiveText,
@@ -1454,25 +1356,27 @@ internal fun PaginatedReaderContent(
                                         }
 
                                         is FlexContainerBlock -> {
-
-                                            if (block.style.flexDirection == "row") {
-                                                val horizontalArrangement =
-                                                    when (block.style.justifyContent) {
-                                                        "center" -> Arrangement.Center
-                                                        "flex-end" -> Arrangement.End
-                                                        "space-between" -> Arrangement.SpaceBetween
-                                                        "space-around" -> Arrangement.SpaceAround
-                                                        else -> Arrangement.Start
-                                                    }
-                                                val verticalAlignment =
-                                                    when (block.style.alignItems) {
-                                                        "center" -> Alignment.CenterVertically
-                                                        "flex-end" -> Alignment.Bottom
-                                                        else -> Alignment.Top
-                                                    }
-                                                val chantChildren: @Composable () -> Unit = {
-                                                    block.children.forEach { childBlock ->
-                                                        RenderFlexChildBlock(
+                                            // One argument list for both flex directions: an item that opts out of
+                                            // stretch is wrapped in its own alignment box instead of repeating
+                                            // these parameters at each call site.
+                                            // The paginator reserved each child's margins as part of the
+                                            // container's height (`childrenWithFlexMargins`), and a browser draws
+                                            // them around the child, so they are painted here. A column of a plain
+                                            // wrapper keeps the publication's paragraph spacing this way; without it
+                                            // Exhalation's copyright page collapsed into one block of text.
+                                            val flexChildren = block.childrenWithFlexMargins()
+                                            val renderFlexChild: @Composable (ContentBlock) -> Unit = { childBlock ->
+                                                val childMargin = childBlock.style.margin
+                                                val centersOnMargins = childBlock.style.horizontalAlign == "center"
+                                                Box(
+                                                    modifier = Modifier.padding(
+                                                        start = if (centersOnMargins) 0.dp else childMargin.left.coerceAtLeast(0.dp),
+                                                        end = if (centersOnMargins) 0.dp else childMargin.right.coerceAtLeast(0.dp),
+                                                        top = childMargin.top.coerceAtLeast(0.dp),
+                                                        bottom = childMargin.bottom.coerceAtLeast(0.dp)
+                                                    )
+                                                ) {
+                                                RenderFlexChildBlock(
                                                             childBlock = childBlock,
                                                             textStyle = textStyle,
                                                             imageSizeMultiplier = imageSizeMultiplier,
@@ -1484,19 +1388,19 @@ internal fun PaginatedReaderContent(
                                                             textMeasurer = textMeasurer,
                                                             onLinkClickCallback = onLinkClickCallback,
                                                             onGeneralTapCallback = onGeneralTapCallback,
-                                                            userHighlights = pageUserHighlights,
+                                                            userHighlights = pageUserHighlights.highlights,
+                                                            // The child owns its text, so it owns its ranges: keying the
+                                                            // lookup on the container's index found nothing and every
+                                                            // highlight inside a flex column (every paragraph of a book
+                                                            // that wraps its chapter in a column) went unpainted.
+                                                            highlightRanges = pageUserHighlights.rangesForBlock(childBlock.blockIndex),
+                                                            noteBadgeEndOffsets = pageUserHighlights.noteBadgeEndsForBlock(childBlock.blockIndex),
                                                             activeSelection = activeSelection,
                                                             onSelectionChange = { sel ->
                                                                 activeSelection =
                                                                     sel
                                                             },
-                                                            onHighlightClick = { highlight, _ ->
-                                                                onNoteRequested(
-                                                                    highlight.cfi
-                                                                )
-                                                                activeSelection =
-                                                                    null
-                                                            },
+                                                            onHighlightClick = onHighlightTapCallback,
                                                             isDarkTheme = isDarkTheme,
                                                             themeBackgroundColor = effectiveBg,
                                                             themeTextColor = effectiveText,
@@ -1504,83 +1408,71 @@ internal fun PaginatedReaderContent(
                                                             density = density,
                                                             imageLoader = imageLoader,
                                                             pageIndex = bookPageIndex
-                                                        )
-                                                    }
+                                                )
                                                 }
+                                            }
+
+                                            if (block.style.isFlexRow) {
+                                                val horizontalArrangement = nativeFlexRowHorizontalArrangement(
+                                                    block.style.justifyContent,
+                                                    block.style.flexMainAxisGap
+                                                )
+                                                val verticalAlignment = nativeFlexRowVerticalAlignment(block.style.alignItems)
                                                 if (block.style.display == "reader-chant-flow") {
                                                     FlowRow(
                                                         modifier = paddingModifier.fillMaxWidth(),
                                                         horizontalArrangement = Arrangement.SpaceBetween,
                                                         verticalArrangement = Arrangement.Bottom,
-                                                        content = { chantChildren() }
+                                                        content = { flexChildren.forEach { childBlock -> renderFlexChild(childBlock) } }
                                                     )
                                                 } else {
                                                     Row(
                                                         modifier = paddingModifier.fillMaxWidth(),
                                                         horizontalArrangement = horizontalArrangement,
-                                                        verticalAlignment = verticalAlignment,
-                                                        content = { chantChildren() }
-                                                    )
+                                                        verticalAlignment = verticalAlignment
+                                                    ) {
+                                                        flexChildren.forEach { childBlock ->
+                                                            if (childBlock.style.hasSelfAlignment()) {
+                                                                val alignment = nativeFlexRowChildVerticalAlignment(
+                                                                    childBlock.style.alignSelf,
+                                                                    block.style.alignItems
+                                                                )
+                                                                Box(modifier = Modifier.align(alignment)) {
+                                                                    renderFlexChild(childBlock)
+                                                                }
+                                                            } else {
+                                                                renderFlexChild(childBlock)
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             } else {
-                                                val verticalArrangement =
-                                                    when (block.style.justifyContent) {
-                                                        "center" -> Arrangement.Center
-                                                        "flex-end" -> Arrangement.Bottom
-                                                        "space-between" -> Arrangement.SpaceBetween
-                                                        "space-around" -> Arrangement.SpaceAround
-                                                        else -> Arrangement.Top
-                                                    }
-                                                val horizontalAlignment =
-                                                    when (block.style.alignItems) {
-                                                        "center" -> Alignment.CenterHorizontally
-                                                        "flex-end" -> Alignment.End
-                                                        else -> Alignment.Start
-                                                    }
+                                                val verticalArrangement = nativeFlexColumnVerticalArrangement(
+                                                    block.style.justifyContent,
+                                                    block.style.flexMainAxisGap
+                                                )
+                                                val horizontalAlignment = nativeFlexColumnHorizontalAlignment(block.style.alignItems)
                                                 Column(
                                                     modifier = paddingModifier.fillMaxWidth(),
                                                     verticalArrangement = verticalArrangement,
                                                     horizontalAlignment = horizontalAlignment
                                                 ) {
-                                                    block.children.forEach { childBlock ->
-                                                        RenderFlexChildBlock(
-                                                            childBlock = childBlock,
-                                                            textStyle = textStyle,
-                                                            imageSizeMultiplier = imageSizeMultiplier,
-                                                            hideImages = hideImages,
-                                                            searchQuery = searchQuery,
-                                                            searchHighlightColor = searchHighlightColor,
-                                                            ttsHighlightInfo = ttsHighlightInfo,
-                                                            ttsHighlightColor = ttsHighlightColor,
-                                                            textMeasurer = textMeasurer,
-                                                            onLinkClickCallback = onLinkClickCallback,
-                                                            onGeneralTapCallback = onGeneralTapCallback,
-                                                            userHighlights = pageUserHighlights,
-                                                            activeSelection = activeSelection,
-                                                            onSelectionChange = { sel ->
-                                                                activeSelection =
-                                                                    sel
-                                                            },
-                                                            onHighlightClick = { highlight, _ ->
-                                                                onNoteRequested(
-                                                                    highlight.cfi
-                                                                )
-                                                                activeSelection =
-                                                                    null
-                                                            },
-                                                            isDarkTheme = isDarkTheme,
-                                                            themeBackgroundColor = effectiveBg,
-                                                            themeTextColor = effectiveText,
-                                                            blockLayoutMap = blockLayoutMap,
-                                                            density = density,
-                                                            imageLoader = imageLoader,
-                                                            pageIndex = bookPageIndex
-                                                        )
+                                                    flexChildren.forEach { childBlock ->
+                                                        if (childBlock.style.hasSelfAlignment()) {
+                                                            val alignment = nativeFlexColumnChildAlignment(
+                                                                childBlock.style.alignSelf,
+                                                                block.style.alignItems
+                                                            )
+                                                            Box(modifier = Modifier.align(alignment)) {
+                                                                renderFlexChild(childBlock)
+                                                            }
+                                                        } else {
+                                                            renderFlexChild(childBlock)
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-
                                         is MathBlock -> {
                                             val svgContent = block.svgContent?.takeIf { it.isNotBlank() }
                                             Timber.d(
@@ -1703,7 +1595,7 @@ internal fun PaginatedReaderContent(
                                                 )
                                                 Text(
                                                     text = block.altText
-                                                        ?: "[Equation not available]",
+                                                        ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_no_equation),
                                                     style = textStyle,
                                                     modifier = paddingModifier
                                                 )
@@ -1712,36 +1604,10 @@ internal fun PaginatedReaderContent(
 
                                         is ImageBlock -> if (!hideImages) {
                                             val style = block.style
-                                            val colorFilter =
-                                                if (block.style.filter == "invert(100%)") {
-                                                    val matrix = floatArrayOf(
-                                                        -1f,
-                                                        0f,
-                                                        0f,
-                                                        0f,
-                                                        255f,
-                                                        0f,
-                                                        -1f,
-                                                        0f,
-                                                        0f,
-                                                        255f,
-                                                        0f,
-                                                        0f,
-                                                        -1f,
-                                                        0f,
-                                                        255f,
-                                                        0f,
-                                                        0f,
-                                                        0f,
-                                                        1f,
-                                                        0f
-                                                    )
-                                                    ColorFilter.colorMatrix(
-                                                        ColorMatrix(matrix)
-                                                    )
-                                                } else {
-                                                    null
-                                                }
+                                            val colorFilter = imageColorFilterFor(
+                                                invert = block.style.filter == "invert(100%)",
+                                                eInkFilter = LocalEInkImageColorFilter.current,
+                                            )
                                             val context = LocalContext.current
                                             val imageRequest =
                                                 Builder(context).data(File(block.path))
@@ -1803,7 +1669,7 @@ internal fun PaginatedReaderContent(
                                                 AsyncImage(
                                                     model = imageRequest,
                                                     contentDescription = block.altText
-                                                        ?: "Image from EPUB",
+                                                        ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_epub_image),
                                                     modifier = finalImageModifier,
                                                     contentScale = imageContentScale(style),
                                                     colorFilter = colorFilter
@@ -1892,12 +1758,12 @@ internal fun PaginatedReaderContent(
                                                                         cellStyle.width
                                                                     )
                                                                     else Modifier.weight(
-                                                                        cell.colspan.coerceAtLeast(1).toFloat(),
+                                                                        nativeTableCellWeight(cell.colspan),
                                                                         fill = true
                                                                     )
                                                                 } else {
                                                                     Modifier.weight(
-                                                                        cell.colspan.coerceAtLeast(1).toFloat(),
+                                                                        nativeTableCellWeight(cell.colspan),
                                                                         fill = true
                                                                     )
                                                                 }
@@ -2091,7 +1957,8 @@ internal fun PaginatedReaderContent(
                                                                                     block = blockInCell,
                                                                                     density = density,
                                                                                     imageSizeMultiplier = imageSizeMultiplier
-                                                                                )
+                                                                                ),
+                                                                                colorFilter = LocalEInkImageColorFilter.current
                                                                             )
                                                                         }
 
@@ -2362,6 +2229,30 @@ internal fun PaginatedReaderContent(
                             }
                         }
 
+                        // The highlight this selection already sits in, if any. The menu has to show
+                        // that highlight's colour and style rather than a colour nobody picked, and a
+                        // colour tap then edits it: on the WebView surface the same gesture has always
+                        // updated the existing highlight instead of adding a second one over it.
+                        val publishedSelectionHighlights = selectionPageHighlights.value
+                            ?.takeIf { it.first == sel.startPageIndex }
+                            ?.second
+                        val highlightUnderSelection = remember(
+                            sel.startBlockIndex,
+                            sel.startOffset,
+                            sel.endOffset,
+                            sel.endPageIndex,
+                            publishedSelectionHighlights
+                        ) {
+                            if (sel.startBlockIndex == sel.endBlockIndex) {
+                                publishedSelectionHighlights?.highlightCovering(
+                                    blockIndex = sel.startBlockIndex,
+                                    start = sel.startOffset,
+                                    end = sel.endOffset
+                                )
+                            } else {
+                                null
+                            }
+                        }
                         Popup(
                             popupPositionProvider = remember(
                                 menuAnchorRect,
@@ -2386,7 +2277,7 @@ internal fun PaginatedReaderContent(
                                 },
                                 onSelectAll = null,
                                 onDictionary = {
-                                    if (isProUser || countWords(sel.text) <= 1) {
+                                    if (!shouldOfferSmartDictionaryUpsell(isProUser, isOss, countWords(sel.text))) {
                                         onWordSelectedForAiDefinition(sel.text)
                                     } else {
                                         onShowDictionaryUpsellDialog()
@@ -2402,74 +2293,71 @@ internal fun PaginatedReaderContent(
                                     activeSelection = null
                                 },
                                 onHighlight = { color, style ->
-                                    val startAbsoluteOffset = sel.startBlockCharOffset + sel.startOffset
-                                    val endAbsoluteOffset = sel.endBlockCharOffset + sel.endOffset
-                                    val finalCfi =
-                                        "${sel.startBaseCfi}:${sel.startOffset}|${sel.endBaseCfi}:${sel.endOffset}"
-                                    val absoluteCandidateCfi =
-                                        "${sel.startBaseCfi}:$startAbsoluteOffset|${sel.endBaseCfi}:$endAbsoluteOffset"
-                                    val locator = sel.toSharedHighlightLocator(
-                                        chapterIndex = onGetChapterIndex(sel.startPageIndex),
-                                        cfi = finalCfi
+                                    val existing = highlightUnderSelection
+                                    if (existing != null) {
+                                        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
+                                            "recolor_request source=highlight_menu colorArgb=$color " +
+                                                "highlightId=${existing.id} style=${style.id} " +
+                                                "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                        )
+                                        onHighlightRecolored(existing.id, color, style)
+                                        activeSelection = null
+                                        return@PaginatedTextSelectionMenu
+                                    }
+                                    val chapterIndex = onGetChapterIndex(sel.startPageIndex)
+                                    val placement = sel.toHighlightPlacement(
+                                        chapterIndex = chapterIndex,
+                                        chapterTextIndex = chapterHighlightIndexes.forChapter(chapterIndex)
                                     )
+                                    val finalCfi = placement.cfi
+                                    val locator = placement.locator
                                     Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
                                         "create_request source=highlight_menu colorArgb=$color " +
-                                            "savedCfi=$finalCfi absoluteCandidateCfi=$absoluteCandidateCfi " +
+                                            "savedCfi=$finalCfi " +
                                             "startPage=${sel.startPageIndex} endPage=${sel.endPageIndex} " +
                                             "startBlockIndex=${sel.startBlockIndex} endBlockIndex=${sel.endBlockIndex} " +
                                             "startBaseCfi=${sel.startBaseCfi} endBaseCfi=${sel.endBaseCfi} " +
                                             "localOffsets=${sel.startOffset}..${sel.endOffset} " +
-                                            "blockAbsStarts=${sel.startBlockCharOffset}..${sel.endBlockCharOffset} " +
-                                            "absoluteOffsets=$startAbsoluteOffset..$endAbsoluteOffset " +
-                                            "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                                                                                                                    "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
                                     )
                                     Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
                                         "create_request surface=paginated action=highlight colorArgb=$color " +
-                                            "savedCfi=$finalCfi absoluteCandidateCfi=$absoluteCandidateCfi " +
+                                            "savedCfi=$finalCfi " +
                                             "startPage=${sel.startPageIndex} endPage=${sel.endPageIndex} " +
                                             "startBlockIndex=${sel.startBlockIndex} endBlockIndex=${sel.endBlockIndex} " +
                                             "startBaseCfi=${sel.startBaseCfi} endBaseCfi=${sel.endBaseCfi} " +
                                             "localOffsets=${sel.startOffset}..${sel.endOffset} " +
-                                            "blockAbsStarts=${sel.startBlockCharOffset}..${sel.endBlockCharOffset} " +
-                                            "absoluteOffsets=$startAbsoluteOffset..$endAbsoluteOffset " +
-                                            "locator=${locator} textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                                                                                                                    "locator=${locator} textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
                                     )
                                     onHighlightCreated(finalCfi, sel.text, color.toString(), locator, style)
                                     activeSelection = null
                                 },
                                 onNote = { style ->
                                     onNoteRequested(null)
-                                    val startAbsoluteOffset = sel.startBlockCharOffset + sel.startOffset
-                                    val endAbsoluteOffset = sel.endBlockCharOffset + sel.endOffset
-                                    val finalCfi =
-                                        "${sel.startBaseCfi}:${sel.startOffset}|${sel.endBaseCfi}:${sel.endOffset}"
-                                    val absoluteCandidateCfi =
-                                        "${sel.startBaseCfi}:$startAbsoluteOffset|${sel.endBaseCfi}:$endAbsoluteOffset"
-                                    val locator = sel.toSharedHighlightLocator(
-                                        chapterIndex = onGetChapterIndex(sel.startPageIndex),
-                                        cfi = finalCfi
+                                    val chapterIndex = onGetChapterIndex(sel.startPageIndex)
+                                    val placement = sel.toHighlightPlacement(
+                                        chapterIndex = chapterIndex,
+                                        chapterTextIndex = chapterHighlightIndexes.forChapter(chapterIndex)
                                     )
+                                    val finalCfi = placement.cfi
+                                    val locator = placement.locator
                                     Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
                                         "create_request source=note_menu color=${HighlightColor.YELLOW.id} " +
-                                            "savedCfi=$finalCfi absoluteCandidateCfi=$absoluteCandidateCfi " +
+                                            "savedCfi=$finalCfi " +
                                             "startPage=${sel.startPageIndex} endPage=${sel.endPageIndex} " +
                                             "startBlockIndex=${sel.startBlockIndex} endBlockIndex=${sel.endBlockIndex} " +
                                             "startBaseCfi=${sel.startBaseCfi} endBaseCfi=${sel.endBaseCfi} " +
                                             "localOffsets=${sel.startOffset}..${sel.endOffset} " +
-                                            "blockAbsStarts=${sel.startBlockCharOffset}..${sel.endBlockCharOffset} " +
-                                            "absoluteOffsets=$startAbsoluteOffset..$endAbsoluteOffset " +
-                                            "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                                                                                                                    "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
                                     )
                                     Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
                                         "create_request surface=paginated action=note color=${HighlightColor.YELLOW.id} " +
-                                            "savedCfi=$finalCfi absoluteCandidateCfi=$absoluteCandidateCfi " +
+                                            "savedCfi=$finalCfi " +
                                             "startPage=${sel.startPageIndex} endPage=${sel.endPageIndex} " +
                                             "startBlockIndex=${sel.startBlockIndex} endBlockIndex=${sel.endBlockIndex} " +
                                             "startBaseCfi=${sel.startBaseCfi} endBaseCfi=${sel.endBaseCfi} " +
                                             "localOffsets=${sel.startOffset}..${sel.endOffset} " +
-                                            "blockAbsStarts=${sel.startBlockCharOffset}..${sel.endBlockCharOffset} " +
-                                            "absoluteOffsets=$startAbsoluteOffset..$endAbsoluteOffset " +
-                                            "locator=${locator} textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                                                                                                                    "locator=${locator} textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
                                     )
                                     onHighlightCreated(finalCfi, sel.text, (activeHighlightPalette.firstOrNull() ?: HighlightColor.YELLOW.color.toArgb()).toString(), locator, style)
                                     activeSelection = null
@@ -2483,6 +2371,8 @@ internal fun PaginatedReaderContent(
                                 isProUser = isProUser,
                                 isOss = isOss,
                                 activeHighlightPalette = activeHighlightPalette,
+                                selectedColorArgb = highlightUnderSelection?.effectiveArgb,
+                                selectedStyle = highlightUnderSelection?.style,
                                 onOpenPaletteManager = { showPaletteManager = true })
                         }
                     }
@@ -2807,7 +2697,7 @@ internal fun PaginatedReaderContent(
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.teardrop),
-                                contentDescription = if (isStart) "Start handle" else "End handle",
+                                contentDescription = if (isStart) com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_start_handle) else com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_end_handle),
                                 modifier = Modifier.size(36.dp).graphicsLayer {
                                     rotationZ = if (isStart) 30f else -30f
                                     transformOrigin = TransformOrigin(0.5f, 0f)
@@ -2864,7 +2754,7 @@ internal fun ChapterLoadingPlaceholder(title: String?) {
             CircularProgressIndicator()
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "Preparing chapter.",
+                text = com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_preparing_chapter),
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
@@ -2881,12 +2771,20 @@ internal fun RenderFlexChildBlock(
     hideImages: Boolean = false,
     searchQuery: String,
     searchHighlightColor: Color,
-    ttsHighlightInfo: TtsHighlightInfo?,
+    ttsHighlightInfo: SharedPlaybackFragment?,
     ttsHighlightColor: Color,
     textMeasurer: TextMeasurer,
     onLinkClickCallback: (String) -> Unit,
     onGeneralTapCallback: (Offset) -> Unit,
     userHighlights: List<UserHighlight>,
+    highlightRanges: Map<String, List<IntRange>>,
+    /**
+     * Exclusive end offset, in this block's own coordinates, of each highlight that *ends* here. A
+     * highlight that merely passes through this block gets nothing, so a note mark never lands in the
+     * middle of a paragraph it is still crossing. See
+     * [com.aryan.reader.paginatedreader.PaginatedPageHighlights.noteBadgeEndsForBlock].
+     */
+    noteBadgeEndOffsets: Map<String, Int> = emptyMap(),
     activeSelection: PaginatedSelection?,
     onSelectionChange: (PaginatedSelection?) -> Unit,
     onHighlightClick: (UserHighlight, Rect) -> Unit,
@@ -2903,40 +2801,62 @@ internal fun RenderFlexChildBlock(
     fun renderTextBlock(block: TextContentBlock) {
         val searchHighlighted =
             highlightQueryInText(block.content, searchQuery, searchHighlightColor)
-        val finalContent = if (ttsHighlightInfo != null && block.cfi == ttsHighlightInfo.cfi) {
-            buildAnnotatedString {
-                append(searchHighlighted)
-                val blockStartAbs = block.startCharOffsetInSource
-                val blockEndAbs = block.startCharOffsetInSource + searchHighlighted.length
-                val highlightStartAbs = ttsHighlightInfo.offset
-                val highlightEndAbs = ttsHighlightInfo.offset + ttsHighlightInfo.text.length
+        val finalContent = searchHighlighted.withPlaybackFragmentBackground(
+            fragment = ttsHighlightInfo,
+            blockCfi = block.cfi,
+            blockStartAbs = block.startCharOffsetInSource,
+            blockLength = searchHighlighted.length,
+            color = ttsHighlightColor
+        )
 
-                val intersectionStartAbs = maxOf(blockStartAbs, highlightStartAbs)
-                val intersectionEndAbs = minOf(blockEndAbs, highlightEndAbs)
-
-                if (intersectionStartAbs < intersectionEndAbs) {
-                    val highlightStartRelative = intersectionStartAbs - blockStartAbs
-                    val highlightEndRelative = intersectionEndAbs - blockStartAbs
-                    addStyle(
-                        style = SpanStyle(background = ttsHighlightColor),
-                        start = highlightStartRelative,
-                        end = highlightEndRelative
-                    )
-                }
+        // Keyed on cheap values, never on `block` itself: a `TextContentBlock` compares its whole
+        // `AnnotatedString` graph, and this composition path is where the reader spends its frames
+        // (docs/crashlytics-triage.md#131/#138).
+        val headerLevel = (block as? HeaderBlock)?.level
+        val blockTextAlign = when (block) {
+            is HeaderBlock -> block.textAlign
+            is ParagraphBlock -> block.textAlign
+            is QuoteBlock -> block.textAlign
+            is ListItemBlock -> null
+        }
+        val finalStyle = remember(textStyle, headerLevel, blockTextAlign) {
+            when {
+                headerLevel != null -> createHeaderTextStyle(
+                    baseStyle = textStyle,
+                    level = headerLevel,
+                    textAlign = blockTextAlign
+                )
+                // `copy(textAlign = textStyle.textAlign)` when the block has no alignment would be an
+                // equal-but-new instance on every pass; returning the base style is equivalent.
+                blockTextAlign != null -> textStyle.copy(textAlign = blockTextAlign)
+                else -> textStyle
             }
-        } else {
-            searchHighlighted
         }
 
-        val finalStyle = when (block) {
-            is HeaderBlock -> createHeaderTextStyle(
-                baseStyle = textStyle,
-                level = block.level,
-                textAlign = block.textAlign
-            )
-            is ParagraphBlock -> textStyle.copy(textAlign = block.textAlign ?: textStyle.textAlign)
-            is QuoteBlock -> textStyle.copy(textAlign = block.textAlign ?: textStyle.textAlign)
-            is ListItemBlock -> textStyle
+        // `onGloballyPositioned` reads this callback during the layout pass, so it has to see the
+        // current block/page — but handing down a freshly allocated lambda made
+        // `TextWithEmphasis`'s group "changed" on every pass (the composer's `changedInstance` on
+        // this argument was where a scroll ANR was sampled) and re-created its
+        // `onGloballyPositioned` modifier node each time. The reads go through
+        // `rememberUpdatedState` instead, so the instance handed down is stable
+        // (docs/crashlytics-triage.md#138).
+        val layoutBlock by rememberUpdatedState(block)
+        val layoutPageIndex by rememberUpdatedState(pageIndex)
+        val layoutMap by rememberUpdatedState(blockLayoutMap)
+        val registerLayout = remember(registerStableLayoutKey) {
+            { layout: TextLayoutResult, coords: LayoutCoordinates ->
+                val currentBlock = layoutBlock
+                val cfi = currentBlock.cfi
+                if (cfi != null) {
+                    val currentPageIndex = layoutPageIndex
+                    val key = if (registerStableLayoutKey) {
+                        textBlockLayoutKey(cfi, currentPageIndex, currentBlock)
+                    } else {
+                        legacyTextBlockLayoutKey(cfi, currentPageIndex)
+                    }
+                    layoutMap[key] = Triple(layout, coords, currentBlock)
+                }
+            }
         }
 
         TextWithEmphasis(
@@ -2949,30 +2869,24 @@ internal fun RenderFlexChildBlock(
             onGeneralTap = onGeneralTapCallback,
             block = block,
             userHighlights = userHighlights,
+            highlightRanges = highlightRanges,
+            noteBadgeEndOffsets = noteBadgeEndOffsets,
             activeSelection = activeSelection,
             onSelectionChange = onSelectionChange,
             onHighlightClick = onHighlightClick,
             isDarkTheme = isDarkTheme,
             themeBackgroundColor = themeBackgroundColor,
             themeTextColor = themeTextColor,
-            onRegisterLayout = { layout, coords ->
-                block.cfi?.let { cfi ->
-                    val key = if (registerStableLayoutKey) {
-                        textBlockLayoutKey(cfi, pageIndex, block)
-                    } else {
-                        legacyTextBlockLayoutKey(cfi, pageIndex)
-                    }
-                    blockLayoutMap[key] = Triple(layout, coords, block)
-                }
-            })
+            onRegisterLayout = registerLayout
+        )
     }
 
     when (childBlock) {
         is ListItemBlock -> {
             Row(modifier = Modifier, verticalAlignment = Alignment.Top) {
                 val markerAreaModifier = Modifier
-                    .width(32.dp)
-                    .padding(end = 8.dp)
+                    .width(NATIVE_LIST_MARKER_AREA_WIDTH_DP.dp)
+                    .padding(end = NATIVE_LIST_MARKER_END_PADDING_DP.dp)
                 val itemMarkerImage = childBlock.itemMarkerImage
                 val itemMarker = childBlock.itemMarker
 
@@ -2980,7 +2894,7 @@ internal fun RenderFlexChildBlock(
                     val imageRequest =
                         Builder(LocalContext.current).data(nativeVerticalImageModelData(itemMarkerImage))
                             .crossfade(true).build()
-                    val imageSize = with(density) { (textStyle.fontSize.value * 0.8f).sp.toDp() }
+                    val imageSize = with(density) { nativeListMarkerImageSizeSp(textStyle.fontSize.value).sp.toDp() }
 
                     AsyncImage(
                         model = imageRequest,
@@ -3008,31 +2922,10 @@ internal fun RenderFlexChildBlock(
         is TextContentBlock -> renderTextBlock(childBlock)
         is ImageBlock -> if (!hideImages) {
             val style = childBlock.style
-            val colorFilter = if (childBlock.style.filter == "invert(100%)") {
-                val matrix = floatArrayOf(
-                    -1f,
-                    0f,
-                    0f,
-                    0f,
-                    255f,
-                    0f,
-                    -1f,
-                    0f,
-                    0f,
-                    255f,
-                    0f,
-                    0f,
-                    -1f,
-                    0f,
-                    255f,
-                    0f,
-                    0f,
-                    0f,
-                    1f,
-                    0f
-                )
-                ColorFilter.colorMatrix(ColorMatrix(matrix))
-            } else null
+            val colorFilter = imageColorFilterFor(
+                invert = childBlock.style.filter == "invert(100%)",
+                eInkFilter = LocalEInkImageColorFilter.current,
+            )
 
             BoxWithConstraints(contentAlignment = imageBlockContentAlignment(style)) {
                 val scaledSize = computeImageRenderSizeDp(
@@ -3124,7 +3017,7 @@ internal fun RenderFlexChildBlock(
                             } else if (hasFixedWidths && cellStyle.width != Dp.Unspecified) {
                                 Modifier.width(cellStyle.width)
                             } else {
-                                Modifier.weight(cell.colspan.coerceAtLeast(1).toFloat(), fill = true)
+                                Modifier.weight(nativeTableCellWeight(cell.colspan), fill = true)
                             }
                             val cellModifier = cellContainerModifier
                                 .then(
@@ -3199,7 +3092,8 @@ internal fun RenderFlexChildBlock(
                                                 block = blockInCell,
                                                 density = density,
                                                 imageSizeMultiplier = imageSizeMultiplier
-                                            )
+                                            ),
+                                            colorFilter = LocalEInkImageColorFilter.current
                                         )
                                     }
                                 }
@@ -3226,6 +3120,8 @@ internal fun RenderFlexChildBlock(
                         onLinkClickCallback = onLinkClickCallback,
                         onGeneralTapCallback = onGeneralTapCallback,
                         userHighlights = userHighlights,
+                        highlightRanges = highlightRanges,
+                        noteBadgeEndOffsets = noteBadgeEndOffsets,
                         activeSelection = activeSelection,
                         onSelectionChange = onSelectionChange,
                         onHighlightClick = onHighlightClick,
@@ -3506,163 +3402,8 @@ internal fun Modifier.realisticBookPage(
         }
 }
 
-@Suppress("KotlinConstantConditions")
 @Composable
 fun Modifier.drawCssBorders(
     blockStyle: BlockStyle,
     @Suppress("unused") density: Density
-): Modifier = this.drawBehind {
-    val borderTop = blockStyle.borderTop
-    val borderRight = blockStyle.borderRight
-    val borderBottom = blockStyle.borderBottom
-    val borderLeft = blockStyle.borderLeft
-    val topWidth = borderTop?.width?.toPx() ?: 0f
-    val rightWidth = borderRight?.width?.toPx() ?: 0f
-    val bottomWidth = borderBottom?.width?.toPx() ?: 0f
-    val leftWidth = borderLeft?.width?.toPx() ?: 0f
-
-    val tlRadius = blockStyle.borderTopLeftRadius.toPx()
-    val trRadius = blockStyle.borderTopRightRadius.toPx()
-    val brRadius = blockStyle.borderBottomRightRadius.toPx()
-    val blRadius = blockStyle.borderBottomLeftRadius.toPx()
-
-    if (blockStyle.backgroundColor.isSpecified && blockStyle.backgroundColor != Color.Transparent) {
-        val bgPath = Path().apply {
-            addRoundRect(
-                RoundRect(
-                    rect = size.toRect(),
-                    topLeft = CornerRadius(tlRadius, tlRadius),
-                    topRight = CornerRadius(trRadius, trRadius),
-                    bottomRight = CornerRadius(brRadius, brRadius),
-                    bottomLeft = CornerRadius(blRadius, blRadius)
-                )
-            )
-        }
-        drawPath(bgPath, color = blockStyle.backgroundColor, style = Fill)
-    }
-
-    // 2. Helper for PathEffects
-    fun getPathEffect(style: String?, width: Float): PathEffect? {
-        return when (style) {
-            "dashed" -> PathEffect.dashPathEffect(floatArrayOf(width * 3f, width * 2f), 0f)
-            "dotted" -> PathEffect.dashPathEffect(floatArrayOf(width, width), 0f)
-            else -> null
-        }
-    }
-
-    // TOP
-    if (topWidth > 0f && borderTop != null) {
-        val color = borderTop.color
-        val effect = getPathEffect(borderTop.style, topWidth)
-        val offset = topWidth / 2f
-
-        val startX = if (tlRadius > 0) tlRadius else 0f
-        val endX = if (trRadius > 0) size.width - trRadius else size.width
-
-        drawLine(
-            color = color,
-            start = Offset(startX, offset),
-            end = Offset(endX, offset),
-            strokeWidth = topWidth,
-            pathEffect = effect
-        )
-    }
-
-    // BOTTOM
-    if (bottomWidth > 0f && borderBottom != null) {
-        val color = borderBottom.color
-        val effect = getPathEffect(borderBottom.style, bottomWidth)
-        val offset = size.height - (bottomWidth / 2f)
-
-        val startX = if (blRadius > 0) blRadius else 0f
-        val endX = if (brRadius > 0) size.width - brRadius else size.width
-
-        drawLine(
-            color = color,
-            start = Offset(startX, offset),
-            end = Offset(endX, offset),
-            strokeWidth = bottomWidth,
-            pathEffect = effect
-        )
-    }
-
-    // LEFT
-    if (leftWidth > 0f && borderLeft != null) {
-        val color = borderLeft.color
-        val effect = getPathEffect(borderLeft.style, leftWidth)
-        val offset = leftWidth / 2f
-
-        val startY = if (tlRadius > 0) tlRadius else 0f
-        val endY = if (blRadius > 0) size.height - blRadius else size.height
-
-        drawLine(
-            color = color,
-            start = Offset(offset, startY),
-            end = Offset(offset, endY),
-            strokeWidth = leftWidth,
-            pathEffect = effect
-        )
-    }
-
-    // RIGHT
-    if (rightWidth > 0f && borderRight != null) {
-        val color = borderRight.color
-        val effect = getPathEffect(borderRight.style, rightWidth)
-        val offset = size.width - (rightWidth / 2f)
-
-        val startY = if (trRadius > 0) trRadius else 0f
-        val endY = if (brRadius > 0) size.height - brRadius else size.height
-
-        drawLine(
-            color = color,
-            start = Offset(offset, startY),
-            end = Offset(offset, endY),
-            strokeWidth = rightWidth,
-            pathEffect = effect
-        )
-    }
-
-    if (tlRadius > 0f && topWidth > 0f && leftWidth > 0f && borderTop != null) {
-        drawArc(
-            color = borderTop.color,
-            startAngle = 180f, sweepAngle = 90f,
-            useCenter = false,
-            topLeft = Offset(leftWidth/2f, topWidth/2f),
-            size = Size(tlRadius * 2 - leftWidth, tlRadius * 2 - topWidth),
-            style = Stroke(width = topWidth)
-        )
-    }
-
-    if (trRadius > 0f && topWidth > 0f && rightWidth > 0f && borderTop != null) {
-        drawArc(
-            color = borderTop.color,
-            startAngle = 270f, sweepAngle = 90f,
-            useCenter = false,
-            topLeft = Offset(size.width - (trRadius * 2) + (rightWidth/2f), topWidth/2f),
-            size = Size(trRadius * 2 - rightWidth, trRadius * 2 - topWidth),
-            style = Stroke(width = topWidth)
-        )
-    }
-
-    if (brRadius > 0f && bottomWidth > 0f && rightWidth > 0f && borderBottom != null) {
-        drawArc(
-            color = borderBottom.color,
-            startAngle = 0f, sweepAngle = 90f,
-            useCenter = false,
-            topLeft = Offset(size.width - (brRadius * 2) + (rightWidth/2f), size.height - (brRadius * 2) + (bottomWidth/2f)),
-            size = Size(brRadius * 2 - rightWidth, brRadius * 2 - bottomWidth),
-            style = Stroke(width = bottomWidth)
-        )
-    }
-
-    if (blRadius > 0f && bottomWidth > 0f && leftWidth > 0f && borderBottom != null) {
-        drawArc(
-            color = borderBottom.color,
-            startAngle = 90f, sweepAngle = 90f,
-            useCenter = false,
-            topLeft = Offset(leftWidth/2f, size.height - (blRadius * 2) + (bottomWidth/2f)),
-            size = Size(blRadius * 2 - leftWidth, blRadius * 2 - bottomWidth),
-            style = Stroke(width = bottomWidth)
-        )
-    }
-}
+): Modifier = sharedNativeCssBox(blockStyle)

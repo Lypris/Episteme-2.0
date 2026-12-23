@@ -276,7 +276,7 @@ private fun DrawScope.drawSharedRotationDegreePill(
 
 /**
  * Floating selection menu anchored near the selection: Duplicate / Delete /
- * Change style, no icons. "Change style" swaps the menu for an inline style
+ * Change style, no icons. com.aryan.reader.shared.ui.whitebear.wbText("wb_up_change_style", "Change style") swaps the menu for an inline style
  * panel (same anchor): ink-settings slider + palette with live preview and
  * slim Cancel | Done. The spectrum edits the selected palette slot, like the
  * ink settings popup — no new circles are created. Rendered outside the zoom

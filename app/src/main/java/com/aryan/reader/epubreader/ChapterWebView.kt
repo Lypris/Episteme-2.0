@@ -52,7 +52,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import android.view.ContextThemeWrapper
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -91,14 +92,26 @@ import com.aryan.reader.ReaderFontDiagnosticsTag
 import com.aryan.reader.copyPlainTextToClipboard
 import com.aryan.reader.getReaderTextureDataUri
 import com.aryan.reader.readerFontDiagnosticSummary
+import com.aryan.reader.shared.LocalEInkDisplay
+import com.aryan.reader.shared.debugMarketingHighlightFillCssOrNull
+import com.aryan.reader.shared.eInkHighlightCssColor
+import com.aryan.reader.shared.reader.readerEInkDocumentCss
+import com.aryan.reader.shared.fillCssColor
+import com.aryan.reader.shared.highlightFillCss
 import com.aryan.reader.shared.detectFontVariant
 import com.aryan.reader.shared.familyFilenameSignature
 import com.aryan.reader.shared.fontWeightCssDescriptor
 import com.aryan.reader.shared.isReaderExternalHref
 import com.aryan.reader.shared.normalizeReaderHref
+import com.aryan.reader.shared.pdf.HIGHLIGHT_NOTE_BADGE_END_OVERHANG_FRACTION
+import com.aryan.reader.shared.pdf.HIGHLIGHT_NOTE_BADGE_HEIGHT_FRACTION
+import com.aryan.reader.shared.pdf.HIGHLIGHT_NOTE_BADGE_LIFT_FRACTION
+import com.aryan.reader.shared.pdf.HIGHLIGHT_NOTE_BADGE_PROTRUSION_FRACTION
+import com.aryan.reader.shared.readerPaletteSwatchColor
 import com.aryan.reader.shared.ui.SharedSelectionMenuRect
 import com.aryan.reader.shared.ui.SharedSelectionMenuSize
 import com.aryan.reader.shared.ui.SharedSelectionMenuViewport
+import com.aryan.reader.shared.ui.SharedReaderHighlightPaletteSpectrumButton
 import com.aryan.reader.shared.ui.sharedSelectionMenuPlacement
 import com.aryan.reader.paginatedreader.resolveEpubNoteHtml
 import kotlinx.coroutines.CoroutineScope
@@ -510,6 +523,22 @@ private fun buildCustomFontCssForWebView(customFontPath: String?, phase: String)
     return css
 }
 
+/**
+ * The one JavaScript call that switches the chapter WebView's e-ink rules on or off.
+ *
+ * `css` empty means "not a mono panel": the page then sheds the class and the style block,
+ * which is what makes turning the display profile off restore the previous appearance
+ * exactly instead of leaving greyed images behind.
+ */
+internal fun readerEInkScript(css: String, textHex: String, darkPage: Boolean): String {
+    val enabled = css.isNotEmpty()
+    return "javascript:window.applyReaderEInk(" +
+        enabled + ", " +
+        org.json.JSONObject.quote(css) + ", " +
+        org.json.JSONObject.quote(textHex) + ", " +
+        org.json.JSONObject.quote(eInkHighlightCssColor(darkPage)) + ");"
+}
+
 private const val TxtFormatTraceTag = "TxtFormatTrace"
 
 private fun String.txtFormatTracePreview(maxLength: Int = 220): String {
@@ -527,7 +556,7 @@ private fun String.txtFormatTracePreview(maxLength: Int = 220): String {
 }
 
 private fun getJsToInject(context: Context): String {
-    return try {
+    val assetScript = try {
         context.assets.open("epub_reader.js").use { inputStream ->
             BufferedReader(InputStreamReader(inputStream)).use { reader ->
                 reader.readText()
@@ -537,7 +566,25 @@ private fun getJsToInject(context: Context): String {
         Timber.e(e, "Error reading epub_reader.js from assets")
         "" // Return empty string on error
     }
+    if (assetScript.isEmpty()) return assetScript
+    return noteBadgeConfigJs() + assetScript
 }
+
+/**
+ * The note mark's geometry, handed to the injected script instead of being retyped in it.
+ *
+ * The asset cannot import Kotlin, and a second hand-maintained copy of these fractions is exactly
+ * the kind of drift that makes one surface disagree with the other three. The script reads
+ * `window.__readerNoteBadgeConfig` and falls back to its own literals only if this never ran.
+ */
+private fun noteBadgeConfigJs(): String =
+    "window.__readerNoteBadgeConfig={" +
+        "sizeFraction:${HIGHLIGHT_NOTE_BADGE_HEIGHT_FRACTION}," +
+        "protrusionFraction:${HIGHLIGHT_NOTE_BADGE_PROTRUSION_FRACTION}," +
+        "overhangFraction:${HIGHLIGHT_NOTE_BADGE_END_OVERHANG_FRACTION}," +
+        "liftFraction:${HIGHLIGHT_NOTE_BADGE_LIFT_FRACTION}" +
+        "};"
+
 
 @Suppress("unused")
 class AutoScrollJsBridge(
@@ -713,6 +760,22 @@ private data class CustomMenuState(
 )
 
 internal fun highlightsJsonForWebView(userHighlights: List<UserHighlight>): String {
+    // What the document is about to be told. The fill is the whole question when a highlight paints in
+    // the wrong tone, and "did the alpha survive the trip" is not answerable from either end alone.
+    userHighlights.forEach { highlight ->
+        logHighlightTrace(
+            "payload id=${highlight.id} chapter=${highlight.chapterIndex} style=${highlight.style.id} " +
+                "colorId=${highlight.color.id} colorArgb=${highlight.colorArgb?.let { String.format("#%08X", it) }} " +
+                "fill=${highlight.fillCssColor()} quoteChars=${highlight.text.length} " +
+                "offsets=${highlight.locator.startOffset}..${highlight.locator.endOffset} " +
+                "block=${highlight.locator.blockIndex} " +
+                // locator.cfi is the field the document reads (`locator.cfi || highlight.cfi`), so it is
+                // the one that decides where the highlight lands. Logging only highlight.cfi reported a
+                // value no part of placement consumes, which made a correctly repaired highlight look
+                // like it was still carrying the position it was created with.
+                "locatorCfi=${highlight.locator.cfi} cfi=${highlight.cfi}"
+        )
+    }
     val jsonArray = org.json.JSONArray()
     userHighlights.forEach { highlight ->
         val obj = JSONObject()
@@ -722,9 +785,27 @@ internal fun highlightsJsonForWebView(userHighlights: List<UserHighlight>): Stri
         obj.put("cssClass", highlight.color.cssClass)
         obj.put("colorId", highlight.color.id)
         obj.put("style", highlight.style.id)
+        val forcedFillCss = debugMarketingHighlightFillCssOrNull()
         highlight.colorArgb?.let { argb ->
             obj.put("colorArgb", argb)
-            obj.put("colorCss", colorCssForArgb(argb))
+            // A forced marketing fill replaces the stored tone here too; otherwise the inline
+            // `colorCss` would beat the payload and keep painting the book's original yellow.
+            obj.put("colorCss", forcedFillCss ?: argb.highlightFillCss())
+        }
+        if (forcedFillCss != null && highlight.colorArgb == null) {
+            obj.put("colorCss", forcedFillCss)
+        }
+        // The tone the other surfaces fill with, alpha included. Sent for every highlight, palette or
+        // custom, so a highlight looks the same here as it does in pagination and scrolling. Without
+        // it the WebView painted stored colours fully opaque and palette colours tinted, which is how
+        // the same book showed one highlight at two different tones.
+        obj.put("fillCss", forcedFillCss ?: highlight.fillCssColor())
+        // The note mark is drawn by the document, so it has to be told which highlights carry one.
+        // Its colour is fixed (HIGHLIGHT_NOTE_MARK_CSS_COLOR) and lives in the document, not in the
+        // payload: a mark that took its colour from the highlight is invisible on a yellow one. The
+        // note text itself never leaves the app.
+        if (!highlight.note.isNullOrBlank()) {
+            obj.put("hasNote", true)
         }
         obj.put("chapterIndex", highlight.chapterIndex)
         obj.put(
@@ -745,10 +826,6 @@ internal fun highlightsJsonForWebView(userHighlights: List<UserHighlight>): Stri
         jsonArray.put(obj)
     }
     return jsonArray.toString()
-}
-
-private fun colorCssForArgb(argb: Int): String {
-    return String.format("#%06X", 0xFFFFFF and argb)
 }
 
 /**
@@ -941,7 +1018,17 @@ fun ChapterWebView(
     val density = LocalDensity.current
     var localWebViewRef by remember { mutableStateOf<WebView?>(null) }
 
+    // This WebView builds its own document shell, so the panel class and the desaturation
+    // rules are pushed into the page instead of arriving in the initial HTML.
+    val eInkProfile = LocalEInkDisplay.current
+    val eInkCss = remember(eInkProfile.monochromeContent) {
+        if (eInkProfile.monochromeContent) readerEInkDocumentCss() else ""
+    }
+
     var customMenuState by remember { mutableStateOf<CustomMenuState?>(null) }
+    // Uptime of the touch that dismissed the custom selection menu, so the WebView tap that
+    // arrived with it does not also toggle the reader bars.
+    var selectionMenuDismissedAtUptime by remember { mutableStateOf(0L) }
 
     val jsToInject = remember(context) { getJsToInject(context) }
 
@@ -1005,11 +1092,12 @@ fun ChapterWebView(
 
     Box(modifier = modifier.fillMaxSize()) {
 
-        LaunchedEffect(isDarkTheme, effectiveBg, effectiveText, textureBase64, activeTextureAlpha) {
+        LaunchedEffect(isDarkTheme, effectiveBg, effectiveText, textureBase64, activeTextureAlpha, eInkCss) {
             val bgHex = String.format("#%06X", (0xFFFFFF and effectiveBg.toArgb()))
             val textHex = String.format("#%06X", (0xFFFFFF and effectiveText.toArgb()))
             localWebViewRef?.setBackgroundColor(effectiveBg.toArgb())
             localWebViewRef?.evaluateJavascript("javascript:window.applyReaderTheme($isDarkTheme, '$bgHex', '$textHex', ${textureBase64?.let { "'$it'" } ?: "null"}, ${activeTextureAlpha.coerceIn(0f, 1f)});", null)
+            localWebViewRef?.evaluateJavascript(readerEInkScript(eInkCss, textHex, isDarkTheme), null)
         }
 
         key(
@@ -1034,8 +1122,19 @@ fun ChapterWebView(
                 Timber.d(
                     "InteractiveWebView factory for $chapterTitle (Key: $key), isDarkTheme: $isDarkTheme, initialScroll: $initialScrollTarget"
                 )
+                // Selection handles and the platform text highlight are framework drawables
+                // resolved against this context's theme; the app theme is a bare AppCompat one, so
+                // they would be the platform teal on a greyscale panel.
+                val viewContext = if (eInkProfile.monochromeContent) {
+                    ContextThemeWrapper(
+                        ctx,
+                        if (isDarkTheme) R.style.Theme_Reader_EInkInk else R.style.Theme_Reader_EInkPaper
+                    )
+                } else {
+                    ctx
+                }
                 @Suppress("unused") val webView = InteractiveWebView(
-                    context = ctx,
+                    context = viewContext,
                     onSingleTap = onTap,
                     onPotentialScroll = onPotentialScroll,
                     onOverScrollTop = onOverScrollTop,
@@ -1058,6 +1157,20 @@ fun ChapterWebView(
                     onHideCustomSelectionMenu = {
                         if (customMenuState?.isExistingHighlight != true) {
                             customMenuState = null
+                        }
+                    },
+                    shouldSuppressSingleTapForDown = { downTimeUptimeMillis ->
+                        if (customMenuState != null) {
+                            // The touch reached the WebView while the selection menu was still
+                            // up: hide the menu now (the WebView itself keeps handling the
+                            // selection/handles) and consume the tap instead of toggling bars.
+                            selectionMenuDismissedAtUptime = android.os.SystemClock.uptimeMillis()
+                            customMenuState?.finishActionModeCallback?.invoke()
+                            customMenuState = null
+                            true
+                        } else {
+                            // The popup already dismissed itself on this same outside touch.
+                            selectionMenuDismissTapMatches(downTimeUptimeMillis, selectionMenuDismissedAtUptime)
                         }
                     }).apply {
                     localWebViewRef = this
@@ -1106,6 +1219,21 @@ fun ChapterWebView(
                             consoleMessage?.let {
                                 val message = it.message()
                                 when {
+                                    // The document always console.logs its highlight diagnostics, so this
+                                    // is the delivery path on Android and needs no JS interface. Anything
+                                    // tagged HIGHLIGHT_SHIFT is a highlight decision worth reading.
+                                    message.startsWith("HIGHLIGHT_SHIFT") -> {
+                                        logHighlightTrace(
+                                            "js ${message.substringAfter("HIGHLIGHT_SHIFT").trimStart()}"
+                                        )
+                                    }
+
+                                    message.startsWith("WEB_HIGHLIGHT:") -> {
+                                        logHighlightTrace(
+                                            "js ${message.substringAfter("WEB_HIGHLIGHT:").trimStart()}"
+                                        )
+                                    }
+
                                     message.startsWith("LINK_NAV:") -> {
                                         Timber.tag(TAG_LINK_NAV)
                                             .d("JS -> ${message.substringAfter("LINK_NAV: ")}")
@@ -1347,6 +1475,7 @@ fun ChapterWebView(
                                 String.format("#%06X", (0xFFFFFF and effectiveText.toArgb()))
                             view?.evaluateJavascript("javascript:window.applyReaderTheme($isDarkTheme, '$bgHex', '$textHex', ${textureBase64?.let { "'$it'" } ?: "null"}, ${activeTextureAlpha.coerceIn(0f, 1f)});",
                                 null)
+                            view?.evaluateJavascript(readerEInkScript(eInkCss, textHex, isDarkTheme), null)
 
                             val fragmentsJson = org.json.JSONArray(tocFragments).toString()
                             Timber.tag("FRAG_NAV_DEBUG")
@@ -1744,6 +1873,7 @@ fun ChapterWebView(
             }
             Popup(
                 popupPositionProvider = popupPositionProvider, onDismissRequest = {
+                    selectionMenuDismissedAtUptime = android.os.SystemClock.uptimeMillis()
                     state.finishActionModeCallback()
                     customMenuState = null
                 }) {
@@ -1806,13 +1936,13 @@ fun ChapterWebView(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             activeHighlightPalette.forEachIndexed { index, colorArgb ->
-                                val colorCss = colorCssForArgb(colorArgb)
+                                val colorCss = colorArgb.highlightFillCss()
                                 val colorEnum = legacyHighlightColorForArgb(colorArgb)
                                 Box(
                                     modifier = Modifier
                                         .padding(horizontal = 4.dp)
                                         .size(28.dp)
-                                        .background(androidx.compose.ui.graphics.Color(colorArgb), CircleShape)
+                                        .background(readerPaletteSwatchColor(androidx.compose.ui.graphics.Color(colorArgb)), CircleShape)
                                         .pointerInput(colorArgb) {
                                             detectTapGestures(onTap = {
                                                 Timber.d("Kotlin: Color clicked. Existing? ${state.isExistingHighlight}")
@@ -1837,7 +1967,7 @@ fun ChapterWebView(
                             }
 
                             Spacer(modifier = Modifier.width(8.dp))
-                            SpectrumButton(
+                            SharedReaderHighlightPaletteSpectrumButton(
                                 onClick = { showPaletteManager = true }, size = 28.dp
                             )
                         }
@@ -1897,7 +2027,7 @@ fun ChapterWebView(
                                     } else {
                                         onNoteRequested(null)
                                         localWebViewRef?.evaluateJavascript(
-                                            "javascript:window.HighlightBridgeHelper.createUserHighlight('${HighlightColor.YELLOW.cssClass}', '${HighlightColor.YELLOW.color.toArgb()}', '${colorCssForArgb(HighlightColor.YELLOW.color.toArgb())}', '${style.id}');", null
+                                            "javascript:window.HighlightBridgeHelper.createUserHighlight('${HighlightColor.YELLOW.cssClass}', '${HighlightColor.YELLOW.color.toArgb()}', '${HighlightColor.YELLOW.color.toArgb().highlightFillCss()}', '${style.id}');", null
                                         )
                                     }
                                     state.finishActionModeCallback()

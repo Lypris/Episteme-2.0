@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
@@ -157,7 +156,6 @@ fun SharedHomeScreen(
     onOpenTab: (BookItem) -> Unit = onOpenBook,
     onCloseTab: (BookItem) -> Unit = {},
     onCloseAllTabs: () -> Unit = {},
-    onRecentLimitChange: (Int) -> Unit = {},
     onTogglePinned: (BookItem) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     platform: ReaderPlatform = ReaderPlatform.ANDROID,
@@ -197,10 +195,6 @@ fun SharedHomeScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(readerString("settings", "Settings"))
                 }
-                RecentLimitMenu(
-                    currentLimit = state.recentFilesLimit,
-                    onRecentLimitChange = onRecentLimitChange
-                )
                 OutlinedButton(onClick = onImportFolder) {
                     Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
@@ -209,7 +203,7 @@ fun SharedHomeScreen(
                 Button(onClick = onImportBooks) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(readerString("desktop_import_files", "Import files"))
+                    Text(readerString("desktop_import_files", com.aryan.reader.shared.ui.whitebear.wbText("wb_up_import_files", "Import files")))
                 }
             }
         }
@@ -243,10 +237,10 @@ fun SharedHomeScreen(
                 )
             } else {
                 SharedEmptyState(
-                    icon = { Icon(Icons.AutoMirrored.Filled.LibraryBooks, contentDescription = null, modifier = Modifier.size(56.dp)) },
+                    icon = Icons.AutoMirrored.Filled.LibraryBooks,
                     title = readerString("no_recent_files", "No recent files"),
                     body = "Open books from the library and they will appear here.",
-                    actionLabel = "Import files",
+                    actionLabel = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_import_files", "Import files"),
                     onAction = onImportBooks,
                     secondaryActionLabel = "Add folder",
                     onSecondaryAction = onImportFolder,
@@ -784,7 +778,7 @@ private fun SelectionToolbar(
                         IconButton(onClick = { exportMenuExpanded = true }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Default.MoreVert, contentDescription = readerString("desktop_more", "More"), modifier = Modifier.size(18.dp))
                         }
-                        DropdownMenu(expanded = exportMenuExpanded, onDismissRequest = { exportMenuExpanded = false }) {
+                        SharedDropdownMenu(expanded = exportMenuExpanded, onDismissRequest = { exportMenuExpanded = false }) {
                             DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Default.Save, contentDescription = null) },
                                 text = { Text(readerString("action_export_annotations", "Export annotations")) },
@@ -855,38 +849,6 @@ private fun ActiveTabStrip(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecentLimitMenu(
-    currentLimit: Int,
-    onRecentLimitChange: (Int) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val normalizedLimit = currentLimit.coerceAtLeast(0)
-    Box {
-        OutlinedButton(onClick = { expanded = true }) {
-            Icon(Icons.Default.FormatListNumbered, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(if (normalizedLimit == 0) "No limit" else "$normalizedLimit")
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            listOf(0, 10, 20, 50, 100).forEach { limit ->
-                DropdownMenuItem(
-                    text = { Text(if (limit == 0) "No limit" else "$limit files") },
-                    onClick = {
-                        expanded = false
-                        onRecentLimitChange(limit)
-                    },
-                    trailingIcon = if (normalizedLimit == limit) {
-                        { Icon(Icons.Default.Check, contentDescription = readerString("content_desc_selected", "Selected")) }
-                    } else {
-                        null
-                    }
-                )
             }
         }
     }
@@ -1076,7 +1038,7 @@ private fun DesktopLibraryCommandBar(
             Button(onClick = onImportBooks) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(readerString("desktop_import_files", "Import files"))
+                Text(readerString("desktop_import_files", com.aryan.reader.shared.ui.whitebear.wbText("wb_up_import_files", "Import files")))
             }
             OutlinedButton(onClick = onImportFolder) {
                 Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1140,7 +1102,7 @@ private fun StackedLibraryCommandBar(
             Button(onClick = onImportBooks) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(readerString("desktop_import_files", "Import files"))
+                Text(readerString("desktop_import_files", com.aryan.reader.shared.ui.whitebear.wbText("wb_up_import_files", "Import files")))
             }
             OutlinedButton(onClick = onImportFolder) {
                 Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1224,7 +1186,7 @@ private fun LibraryMoreActionsMenu(
                 modifier = Modifier.size(20.dp)
             )
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        SharedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
                 leadingIcon = {
                     Icon(
@@ -1355,10 +1317,10 @@ private fun LibraryContent(
                         )
                     } else {
                         SharedEmptyState(
-                            icon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(56.dp)) },
+                            icon = Icons.Default.Search,
                             title = if (state.rawLibraryBooks.isEmpty()) "Your library is empty" else "No books match",
                             body = if (state.rawLibraryBooks.isEmpty()) "Import files into app storage or add a folder from the toolbar." else "Adjust search, sort, or filters to see more books.",
-                            actionLabel = if (state.rawLibraryBooks.isEmpty()) "Import files" else "Clear filters",
+                            actionLabel = if (state.rawLibraryBooks.isEmpty()) com.aryan.reader.shared.ui.whitebear.wbText("wb_up_import_files", "Import files") else com.aryan.reader.shared.ui.whitebear.wbText("wb_up_clear_filters", "Clear filters"),
                             onAction = {
                                 if (state.rawLibraryBooks.isEmpty()) {
                                     onImportBooks()
@@ -1721,7 +1683,7 @@ private fun LibraryFilterPanel(
                                 leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 label = {
                                     Text(
-                                        tag.name,
+                                        com.aryan.reader.shared.ui.whitebear.wbTagName(tag.id, tag.name),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.widthIn(max = 160.dp)

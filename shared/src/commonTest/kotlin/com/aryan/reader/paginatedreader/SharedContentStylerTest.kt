@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import com.aryan.reader.shared.reader.ReaderPaintOnlyColorRange
 import com.aryan.reader.shared.reader.paintOnlyColorOverlayText
+import com.aryan.reader.shared.reader.ReaderTypographyLayer
 import com.aryan.reader.shared.reader.paintOnlyColorRanges
 import com.aryan.reader.shared.reader.withoutForegroundColorSpans
 import kotlin.test.Test
@@ -90,6 +91,55 @@ class SharedContentStylerTest {
     }
 
     @Test
+    fun `inline visibility hidden paints nothing but keeps its space`() {
+        // Publisher CSS hides decorative glyphs (here a reply arrow) with
+        // `visibility:hidden` on an inline span. Only block containers honored it,
+        // so the raw glyph leaked into the page next to the label it decorates.
+        val styler = SharedContentStyler(
+            baseTextStyle = TextStyle(fontSize = 18.sp, color = Color.Black, fontFamily = FontFamily.Default),
+            fontFamilyMap = emptyMap(),
+            density = Density(1f),
+            isDarkTheme = false,
+            themeBackgroundColor = Color.White,
+            themeTextColor = Color.Black,
+            typography = ReaderTypographyLayer(),
+            applyThemeToSvg = { it },
+            embedImagesInSvg = { it }
+        )
+        val paragraph = SemanticParagraph(
+            text = "\u2514 Reply",
+            spans = listOf(
+                SemanticSpan(
+                    start = 0,
+                    end = 1,
+                    style = CssStyle(blockStyle = BlockStyle(visibility = "hidden")),
+                    tag = "span"
+                ),
+                SemanticSpan(
+                    start = 2,
+                    end = 7,
+                    style = CssStyle(spanStyle = SpanStyle(color = Color.Blue)),
+                    tag = "span"
+                )
+            ),
+            style = CssStyle(),
+            elementId = "reply",
+            cfi = null,
+            blockIndex = 0
+        )
+
+        val block = assertIs<ParagraphBlock>(styler.style(listOf(paragraph)).single())
+
+        assertEquals("\u2514 Reply", block.content.text)
+        assertTrue(
+            block.content.spanStyles.any { it.start == 0 && it.end == 1 && it.item.color == Color.Transparent }
+        )
+        assertTrue(
+            block.content.spanStyles.none { it.start == 2 && it.end == 7 && it.item.color == Color.Transparent }
+        )
+    }
+
+    @Test
     fun assemblesSemanticTextAndMathWithInjectedPlatformAdapters() {
         val adapterCalls = mutableListOf<String>()
         val styler = SharedContentStyler(
@@ -99,8 +149,7 @@ class SharedContentStylerTest {
             isDarkTheme = false,
             themeBackgroundColor = Color.White,
             themeTextColor = Color.Black,
-            userTextAlign = null,
-            paragraphGapMultiplier = 1f,
+            typography = ReaderTypographyLayer(),
             adaptThemeColors = true,
             applyThemeToSvg = {
                 adapterCalls += "theme"

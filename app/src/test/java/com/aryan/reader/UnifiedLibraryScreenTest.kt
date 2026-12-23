@@ -1,11 +1,16 @@
 package com.aryan.reader
 
+import com.aryan.reader.shared.calculateSharedTtsAudiobookProgress
 import com.aryan.reader.data.RecentFileItem
 import com.aryan.reader.data.AudiobookImporter
 import com.aryan.reader.audiobook.audiobookResumePosition
 import com.aryan.reader.audiobook.formatSleepTimerLabel
 import com.aryan.reader.audiobook.BookTtsListeningProgressEntity
-import com.aryan.reader.audiobook.toSharedBookTtsListenState
+import com.aryan.reader.audiobook.shouldRestartListenForVoiceChange
+import com.aryan.reader.audiobook.toSharedTtsPlaybackSnapshot
+import com.aryan.reader.shared.SharedListenAudioSource
+import com.aryan.reader.shared.SharedTtsListenSavedProgress
+import com.aryan.reader.shared.toSharedBookTtsListenState
 import com.aryan.reader.tts.TtsPlaybackManager
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,6 +39,58 @@ class UnifiedLibraryScreenTest {
         assertEquals(listOf("Reading Kotlin"), filterUnifiedLibraryBooks(books, UnifiedLibraryFilter.READING, "").map { it.displayName })
         assertEquals(listOf("Finished"), filterUnifiedLibraryBooks(books, UnifiedLibraryFilter.FINISHED, "finish").map { it.displayName })
         assertEquals(listOf("Unread"), filterUnifiedLibraryBooks(books, UnifiedLibraryFilter.UNREAD, "").map { it.displayName })
+    }
+
+    @Test
+    fun libraryListPassMapsEachBookOnce() {
+        val books = listOf(
+            book("Alpha", 10f, timestamp = 30L),
+            book("Beta", 50f, timestamp = 20L),
+            book("Gamma", 100f, timestamp = 10L)
+        )
+        val cache = SharedProjectionBookItemCache()
+
+        val filtered = applyLibraryFilters(books, LibraryFilters(), cache)
+        val visible = filterUnifiedLibraryBooks(
+            books = filtered,
+            filter = UnifiedLibraryFilter.ALL,
+            query = "",
+            mapper = cache,
+        )
+
+        // Filtering, the section filter and the sort map the same instances, so a shared cache
+        // builds one SharedBookItem per book; separate caches would rebuild the whole list per step.
+        assertEquals(books.size, cache.missCount)
+        assertEquals(listOf("Alpha", "Beta", "Gamma"), visible.map { it.displayName })
+        assertEquals(
+            filterUnifiedLibraryBooks(applyLibraryFilters(books, LibraryFilters()), UnifiedLibraryFilter.ALL, "")
+                .map { it.bookId },
+            visible.map { it.bookId },
+        )
+    }
+
+    @Test
+    fun pinnedBooksLeadTheLibraryListWithoutRewritingTheSort() {
+        val books = listOf(
+            book("Alpha", 10f, timestamp = 30L),
+            book("Beta", 10f, timestamp = 20L),
+            book("Gamma", 10f, timestamp = 10L)
+        )
+
+        assertEquals(
+            listOf("Gamma", "Alpha", "Beta"),
+            filterUnifiedLibraryBooks(
+                books = books,
+                filter = UnifiedLibraryFilter.ALL,
+                query = "",
+                pinnedBookIds = setOf("Gamma"),
+            ).map { it.displayName },
+        )
+        assertEquals(
+            "an empty pin set must keep the raw sort",
+            listOf("Alpha", "Beta", "Gamma"),
+            filterUnifiedLibraryBooks(books, UnifiedLibraryFilter.ALL, "").map { it.displayName },
+        )
     }
 
     @Test
@@ -87,7 +144,7 @@ class UnifiedLibraryScreenTest {
 
     @Test
     fun generatedAudiobookProgressIncludesCompletedChapters() {
-        assertEquals(.375f, calculateTtsAudiobookProgress(chapterIndex = 1, chapterCount = 4, chunkIndex = 4, chunkCount = 10))
+        assertEquals(.375f, calculateSharedTtsAudiobookProgress(chapterIndex = 1, chapterCount = 4, chunkIndex = 4, chunkCount = 10))
     }
 
     @Test
@@ -104,6 +161,38 @@ class UnifiedLibraryScreenTest {
     }
 
     @Test
+    fun voiceChangeRestartsOnlyPausedLiveTtsSessions() {
+        fun restart(
+            source: SharedListenAudioSource = SharedListenAudioSource.TTS,
+            playbackSource: String? = "AUDIOBOOK_TTS",
+            activeBookId: String? = "book-1",
+            finished: Boolean = false,
+            playing: Boolean = false,
+            loading: Boolean = false,
+        ) = shouldRestartListenForVoiceChange(
+            listenSource = source,
+            playbackSource = playbackSource,
+            activeBookId = activeBookId,
+            requestedBookId = "book-1",
+            sessionFinished = finished,
+            isPlaying = playing,
+            isLoading = loading,
+        )
+
+        // Paused live session: the pick needs a restart to be heard.
+        assertTrue(restart())
+        // Speaking, loading, finished, idle, other book, other surface,
+        // and narration mode never restart.
+        assertFalse(restart(playing = true))
+        assertFalse(restart(loading = true))
+        assertFalse(restart(finished = true))
+        assertFalse(restart(playbackSource = null))
+        assertFalse(restart(activeBookId = "book-2"))
+        assertFalse(restart(playbackSource = "READER"))
+        assertFalse(restart(source = SharedListenAudioSource.MEDIA_OVERLAY))
+    }
+
+    @Test
     fun generatedAudiobookControllerProjectsServiceStateIntoSharedSessionState() {
         val projected = TtsPlaybackManager.TtsState(
             bookId = "book-1",
@@ -116,8 +205,8 @@ class UnifiedLibraryScreenTest {
             chapterTitle = "Chapter 2",
             transcriptStartIndex = 2,
             transcriptChunks = listOf("A", "B"),
-        ).toSharedBookTtsListenState(
-            progress = BookTtsListeningProgressEntity("book-1", speechRate = 1.2f, pitch = .9f),
+        ).toSharedTtsPlaybackSnapshot().toSharedBookTtsListenState(
+            progress = SharedTtsListenSavedProgress(speechRate = 1.2f, pitch = .9f),
             preparedChapterCount = 0,
             sleepTimerRemainingMs = 90_000L,
         )

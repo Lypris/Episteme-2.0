@@ -89,12 +89,16 @@ data class ReaderSessionState(
 }
 
 class ReaderEngine(
-    private val paginator: SimplePaginator = SimplePaginator()
+    density: Float = 1f,
+    fontScale: Float = 1f,
+    private val paginator: SimplePaginator = SimplePaginator(density, fontScale)
 ) {
     private data class PaginationCacheKey(
         val bookId: String,
         val chapterSignature: Int,
-        val layoutSignature: ReaderLayoutSignature
+        val layoutSignature: ReaderLayoutSignature,
+        val viewportWidthPx: Int,
+        val viewportHeightPx: Int
     )
 
     private val paginationCache = mutableMapOf<PaginationCacheKey, List<ReaderPage>>()
@@ -107,9 +111,10 @@ class ReaderEngine(
         initialLocator: ReaderLocator? = null,
         bookmarks: List<ReaderBookmark> = emptyList(),
         highlights: List<UserHighlight> = emptyList(),
-        paginationMode: ReaderPaginationMode = ReaderPaginationMode.FULL
+        paginationMode: ReaderPaginationMode = ReaderPaginationMode.FULL,
+        viewport: ReaderViewportSpec? = null
     ): ReaderSessionState {
-        val pages = pagesFor(book, settings, initialLocator, initialPageIndex, paginationMode)
+        val pages = pagesFor(book, settings, initialLocator, initialPageIndex, paginationMode, viewport)
         val locatorResolvedIndex = initialLocator
             ?.let { pages.findPageIndexForLocator(it) }
             ?.takeIf { it >= 0 }
@@ -536,29 +541,47 @@ class ReaderEngine(
         settings: ReaderSettings,
         initialLocator: ReaderLocator? = null,
         initialPageIndex: Int = 0,
-        paginationMode: ReaderPaginationMode = ReaderPaginationMode.FULL
+        paginationMode: ReaderPaginationMode = ReaderPaginationMode.FULL,
+        viewport: ReaderViewportSpec? = null
     ): List<ReaderPage> {
         if (paginationMode == ReaderPaginationMode.ANCHOR_CHAPTER_ONLY && settings.readingMode == ReaderReadingMode.PAGINATED) {
-            return paginator.paginateAnchorChapter(
-                book = book,
-                settings = settings,
-                anchorChapterIndex = initialLocator?.chapterIndex,
-                fallbackPageIndex = initialLocator?.pageIndex ?: initialPageIndex
-            )
+            return if (viewport != null) {
+                paginator.paginateAnchorChapter(
+                    book = book,
+                    settings = settings,
+                    anchorChapterIndex = initialLocator?.chapterIndex,
+                    fallbackPageIndex = initialLocator?.pageIndex ?: initialPageIndex,
+                    viewportWidth = viewport.widthPx,
+                    viewportHeight = viewport.heightPx
+                )
+            } else {
+                paginator.paginateAnchorChapter(
+                    book = book,
+                    settings = settings,
+                    anchorChapterIndex = initialLocator?.chapterIndex,
+                    fallbackPageIndex = initialLocator?.pageIndex ?: initialPageIndex
+                )
+            }
         }
         val key = PaginationCacheKey(
             bookId = book.id,
             chapterSignature = book.chapters.fold(1) { acc, chapter ->
                 31 * acc + chapter.id.hashCode() + chapter.plainText.length + chapter.plainText.hashCode()
             },
-            layoutSignature = settings.layoutSignature()
+            layoutSignature = settings.layoutSignature(),
+            viewportWidthPx = viewport?.widthPx ?: 0,
+            viewportHeightPx = viewport?.heightPx ?: 0
         )
         paginationCache[key]?.let { pages ->
             paginationCacheAccessOrder.remove(key)
             paginationCacheAccessOrder += key
             return pages
         }
-        val pages = paginator.paginate(book, settings)
+        val pages = if (viewport != null) {
+            paginator.paginate(book, settings, viewport.widthPx, viewport.heightPx)
+        } else {
+            paginator.paginate(book, settings)
+        }
         paginationCache[key] = pages
         paginationCacheAccessOrder += key
         while (paginationCacheAccessOrder.size > 8) {
@@ -694,15 +717,21 @@ class ReaderEngine(
         state: ReaderSessionState,
         highlightId: String,
         color: HighlightColor? = null,
+        colorArgb: Int? = null,
         note: String? = null,
         style: HighlightStyle? = null
     ): ReaderSessionState {
         return state.copy(
             highlights = state.highlights.map { highlight ->
                 if (highlight.id == highlightId) {
-                    highlight.copy(
-                        color = color ?: highlight.color,
-                        colorArgb = if (color != null) null else highlight.colorArgb,
+                    // An ARGB write refreshes the named entry too, so legacy consumers that only read
+                    // `color` keep agreeing with what is painted. See UserHighlight.recoloredTo.
+                    val recolored = when {
+                        colorArgb != null -> highlight.recoloredTo(colorArgb)
+                        color != null -> highlight.copy(color = color)
+                        else -> highlight
+                    }
+                    recolored.copy(
                         note = if (note != null) note.takeIf { it.isNotBlank() } else highlight.note,
                         style = style ?: highlight.style
                     )
@@ -1220,6 +1249,70 @@ internal fun findChapterContainingElement(
     if (preferredIndex != null && preferredIndex in containing) return preferredIndex
     return containing.first()
 }
+
+/**
+ * The text a `path#fragment` anchor covers, as an absolute range in the chapter.
+ *
+ * This is [findElementOffset]'s sibling, and it exists because an overlay has to *highlight* a
+ * fragment, not merely locate it: knowing where `p009.xhtml#f000002` starts is not enough to paint
+ * the line it names. The traversal is deliberately identical to [findElementOffset]'s — same
+ * container recursion, same span preference — so the two cannot disagree about which node an id
+ * belongs to. Only the payload differs: a whole block for a block-level id, the span's own extent
+ * for an inline one.
+ *
+ * @return null when the id is not present, or names a non-text block. There is no text range to
+ * highlight in the latter case, and inventing one would paint an arbitrary slice of the chapter.
+ */
+internal fun Iterable<SemanticBlock>.findElementTextRange(elementId: String): SharedElementTextRange? {
+    for (block in this) {
+        block.findElementTextRange(elementId)?.let { return it }
+    }
+    return null
+}
+
+internal fun SemanticBlock.findElementTextRange(elementId: String): SharedElementTextRange? {
+    if (this is SemanticTextBlock) {
+        val start = startCharOffsetInSource
+        if (this.elementId == elementId) {
+            // A block-level id covers the whole block, which is what a publisher means by marking a
+            // paragraph: the `par` narrates the paragraph, not its first character.
+            return SharedElementTextRange(
+                blockCfi = cfi,
+                startAbs = start,
+                endAbs = start + text.length
+            )
+        }
+        spans.firstOrNull { it.elementId == elementId }?.let { span ->
+            val spanStart = span.start.coerceAtLeast(0)
+            val spanEnd = span.end.coerceAtLeast(spanStart)
+            return SharedElementTextRange(
+                blockCfi = cfi,
+                startAbs = start + spanStart,
+                endAbs = start + spanEnd
+            )
+        }
+    }
+    return when (this) {
+        is SemanticList -> items.findElementTextRange(elementId)
+        is SemanticTable -> rows.asSequence()
+            .flatMap { it.asSequence() }
+            .mapNotNull { it.content.findElementTextRange(elementId) }
+            .firstOrNull()
+        is SemanticFlexContainer -> children.findElementTextRange(elementId)
+        is SemanticWrappingBlock -> paragraphsToWrap.findElementTextRange(elementId)
+        else -> null
+    }
+}
+
+/**
+ * An element's text extent, in absolute chapter offsets, together with the cfi of the block that
+ * contains it — the identity [SharedPlaybackFragment] anchors on.
+ */
+internal data class SharedElementTextRange(
+    val blockCfi: String?,
+    val startAbs: Int,
+    val endAbs: Int
+)
 
 internal fun SemanticBlock.findElementOffset(elementId: String): Int? {
     if (this is SemanticTextBlock) {

@@ -45,6 +45,32 @@ class SharedReducersTest {
     }
 
     @Test
+    fun `sort order changes re-order shelf contents for hosts without reprojection`() {
+        val alpha = BookItem("alpha", "/books/alpha.epub", FileType.EPUB, "alpha.epub", timestamp = 1L)
+        val zeta = BookItem("zeta", "/books/zeta.epub", FileType.EPUB, "zeta.epub", timestamp = 3L)
+        val state = SharedReaderScreenState(
+            shelves = listOf(
+                Shelf(
+                    id = "manual",
+                    name = "Manual",
+                    type = ShelfType.MANUAL,
+                    books = listOf(alpha, zeta),
+                    directBooks = listOf(alpha, zeta),
+                )
+            )
+        )
+
+        val recent = state.reduce(LibraryAction.SortChanged(SortOrder.RECENT))
+        val byTitle = recent.reduce(LibraryAction.SortChanged(SortOrder.TITLE_ASC))
+
+        val recentShelf = recent.shelves.single()
+        assertEquals(SortOrder.RECENT, recent.sortOrder)
+        assertEquals(listOf("zeta", "alpha"), recentShelf.books.map { it.id })
+        assertEquals(listOf("zeta", "alpha"), recentShelf.directBooks.map { it.id })
+        assertEquals(listOf("alpha", "zeta"), byTitle.shelves.single().directBooks.map { it.id })
+    }
+
+    @Test
     fun `custom font imports enter shared application state`() {
         val font = CustomFontItem(
             id = "font-1",
@@ -61,7 +87,7 @@ class SharedReducersTest {
     }
 
     @Test
-    fun `disabling or closing all tabs clears ids active tab and materialized tabs together`() {
+    fun `disabling tabs parks each set on its active tab while closing all clears it`() {
         val tab = BookItem(
             id = "pdf",
             path = "/books/pdf.pdf",
@@ -70,18 +96,21 @@ class SharedReducersTest {
             timestamp = 1L,
         )
         val state = SharedReaderScreenState(
+            rawLibraryBooks = listOf(tab),
             openTabIds = listOf(tab.id),
             activeTabBookId = tab.id,
             openTabs = listOf(tab),
         )
 
         val disabled = state.reduce(AppAction.TabsEnabledChanged(false))
-        val closedAll = state.reduce(AppAction.AllTabsClosed)
+        val closedAll = state.reduce(AppAction.BookTabsClosed(ReaderTabKind.FIXED_LAYOUT))
 
         assertEquals(false, disabled.isTabsEnabled)
-        assertEquals(emptyList(), disabled.openTabIds)
-        assertEquals(null, disabled.activeTabBookId)
-        assertEquals(emptyList(), disabled.openTabs)
+        // Disabling tabs parks the set on its active tab so re-enabling restores that reader
+        // (Android's long-standing behaviour, now the shared rule for both platforms).
+        assertEquals(listOf(tab.id), disabled.openTabIds)
+        assertEquals(tab.id, disabled.activeTabBookId)
+        assertEquals(listOf(tab), disabled.openTabs)
         assertEquals(emptyList(), closedAll.openTabIds)
         assertEquals(null, closedAll.activeTabBookId)
         assertEquals(emptyList(), closedAll.openTabs)
@@ -89,7 +118,7 @@ class SharedReducersTest {
 
     @Test
     fun `tab reconciliation removes unavailable duplicates and invalid active identity`() {
-        val state = AppTabState(
+        val state = AppTabState.ofFixedLayout(
             isEnabled = true,
             openBookIds = listOf("one", "missing", "one", "two"),
             activeBookId = "missing",

@@ -1,5 +1,7 @@
 package com.aryan.reader.shared
 
+import com.aryan.reader.shared.search.SharedGlobalSearchBookResult
+
 data class ShelfRecord(
     val id: String,
     val name: String,
@@ -21,11 +23,12 @@ data class BookShelfRef(
 data class LibraryFeatureState(
     val sortOrder: SortOrder = SortOrder.RECENT,
     val searchQuery: String = "",
+    /** Library "search inside files" toggle. False preserves metadata-only search. */
+    val searchInsideFiles: Boolean = false,
     val filters: LibraryFilters = LibraryFilters(),
     val syncedFolders: List<SyncedFolder> = emptyList(),
     val pinnedHomeBookIds: Set<String> = emptySet(),
     val pinnedLibraryBookIds: Set<String> = emptySet(),
-    val recentLimit: Int = 0,
     val tabs: AppTabState = AppTabState(),
     val viewingShelfId: String? = null,
     val isAddingBooksToShelf: Boolean = false,
@@ -38,6 +41,8 @@ data class LibraryFeatureState(
     val rawBooks: List<BookItem> = emptyList(),
     val shelves: List<Shelf> = emptyList(),
     val openTabs: List<BookItem> = emptyList(),
+    /** Text-reader tabs, projected alongside the fixed-layout set so neither is dropped. */
+    val textOpenTabs: List<BookItem> = emptyList(),
     val booksAvailableForAdding: List<BookItem> = emptyList(),
     val tags: List<Tag> = emptyList(),
 )
@@ -55,7 +60,13 @@ data class SharedLibraryProjectionInput(
     val booksFromStore: List<BookItem>,
     val shelfRecords: List<ShelfRecord>,
     val shelfRefs: List<BookShelfRef>,
-    val tags: List<Tag>
+    val tags: List<Tag>,
+    /**
+     * Inside-file content matches for the current query, best-first. Honored
+     * only when [LibraryFeatureState.searchInsideFiles] is true; otherwise
+     * ignored so metadata-only behavior is byte-identical.
+     */
+    val contentSearchResults: List<SharedGlobalSearchBookResult> = emptyList(),
 )
 
 class SharedLibraryStateProjector(
@@ -65,19 +76,34 @@ class SharedLibraryStateProjector(
         val current = input.state
         val allLibraryBooks = input.booksFromStore.distinctBy { it.sharedLibraryIdentity() }
         val syncedFolders = current.syncedFolders.withSourceFolderFallbacks(allLibraryBooks)
-        val queried = filterBySearch(allLibraryBooks, current.searchQuery)
+        val metadataQueried = filterBySearch(allLibraryBooks, current.searchQuery)
+        // Toggle-on expansion: content-only books join metadata hits. Flag off
+        // keeps the metadata path byte-identical (no union, no reorder).
+        val contentBookIds = input.contentSearchResults.mapTo(mutableSetOf()) { it.bookId }
+        val queried = if (
+            current.searchInsideFiles &&
+            current.searchQuery.isNotBlank() &&
+            contentBookIds.isNotEmpty()
+        ) {
+            val metadataIds = metadataQueried.mapTo(mutableSetOf()) { it.id }
+            metadataQueried + allLibraryBooks.filter {
+                it.id in contentBookIds && it.id !in metadataIds
+            }
+        } else {
+            metadataQueried
+        }
         val filtered = applyLibraryFilters(queried, current.filters)
         val sortedLibraryBooks = sortBooks(filtered, current.sortOrder)
-            .withPinnedFirst(current.pinnedLibraryBookIds)
+            .withPinnedFirst(current.pinnedLibraryBookIds) { it.id }
         val visibleRecentBooks = sortBooks(
             allLibraryBooks.filter { it.isRecent },
             SortOrder.RECENT
         )
-            .withPinnedFirst(current.pinnedHomeBookIds)
-            .take(if (current.recentLimit > 0) current.recentLimit else Int.MAX_VALUE)
+            .withPinnedFirst(current.pinnedHomeBookIds) { it.id }
         val booksById = allLibraryBooks.associateBy { it.id }
         val tabState = current.tabs.reconcileAvailableBooks(booksById.keys)
-        val openTabs = tabState.openBookIds.mapNotNull(booksById::get)
+        val openTabs = tabState.fixedLayout.openBookIds.mapNotNull(booksById::get)
+        val textOpenTabs = tabState.text.openBookIds.mapNotNull(booksById::get)
         val shelfProjection = buildShelves(
             allLibraryBooks = allLibraryBooks,
             shelfRecords = input.shelfRecords,
@@ -107,14 +133,28 @@ class SharedLibraryStateProjector(
             viewingShelfId = viewingShelfId,
             isAddingBooksToShelf = current.isAddingBooksToShelf && viewingShelfId != null,
             selectedShelfIds = selectedShelfIds,
-            selectedBookIds = current.selectedBookIds.filterTo(mutableSetOf()) { selectedId ->
-                allLibraryBooks.any { it.id == selectedId }
+            // Membership test against the id index that is already built above. This used to be
+            // `allLibraryBooks.any { it.id == selectedId }`, i.e. O(selected x books): a "select
+            // all" on a large library cost tens of millions of string comparisons on every
+            // projection, and the result set's backing array was the allocation that OOMed under
+            // fragmentation (docs/crashlytics-triage.md#133). Pre-sized so a large selection
+            // allocates its table once instead of through the whole resize chain.
+            selectedBookIds = if (current.selectedBookIds.isEmpty()) {
+                emptySet()
+            } else {
+                current.selectedBookIds.filterTo(LinkedHashSet(current.selectedBookIds.size)) {
+                    it in booksById
+                }
             },
             shelves = shelfProjection.shelves,
             openTabs = openTabs,
+            textOpenTabs = textOpenTabs,
             tabs = tabState,
             booksAvailableForAdding = booksAvailableForAdding,
-            tags = input.tags,
+            // Tag order is user-visible in the Tags section, filter sheet and pickers.
+            // Natural (case-insensitive) order is the Android benchmark now that both
+            // platforms share one policy.
+            tags = LibraryTagPolicy.sortTags(input.tags),
             syncedFolders = syncedFolders
         )
     }
@@ -158,13 +198,17 @@ class SharedLibraryStateProjector(
                     .sortedBy { it.addedAt }
                     .map { it.bookId }
                 val books = bookIds.mapNotNull { booksById[it] }
+                // Manual shelves are not nested, so `books` and `directBooks` hold the same
+                // membership. Both must honour `sortOrder`: shelf screens render `directBooks`
+                // directly, and folder shelves below already sort theirs the same way.
+                val sortedBooks = sortBooks(books, sortOrder)
                 shelves.add(
                     Shelf(
                         id = shelf.id,
                         name = shelf.name,
                         type = ShelfType.MANUAL,
-                        books = sortBooks(books, sortOrder),
-                        directBooks = books,
+                        books = sortedBooks,
+                        directBooks = sortedBooks,
                         modifiedAt = shelf.modifiedAt,
                         directBookAddedAt = shelfRefs
                             .filter { it.shelfId == shelf.id && it.bookId in booksById }
@@ -180,7 +224,7 @@ class SharedLibraryStateProjector(
             if (taggedBooks.isEmpty()) {
                 null
             } else {
-                Shelf("tag_${tag.id}", tag.name, ShelfType.TAG, sortBooks(taggedBooks, sortOrder))
+                Shelf("tag_${tag.id}", com.aryan.reader.shared.ui.whitebear.wbTagName(tag.id, tag.name), ShelfType.TAG, sortBooks(taggedBooks, sortOrder))
             }
         }
         shelves.addAll(tagShelves)
@@ -203,7 +247,12 @@ class SharedLibraryStateProjector(
         val unshelvedBooks = allLibraryBooks.filter { it.id !in shelvedBookIds }
         shelves.add(Shelf("unshelved", "Unshelved", ShelfType.MANUAL, sortBooks(unshelvedBooks, sortOrder)))
 
-        shelves.sortWith(compareBy({ it.type.ordinal }, { it.sortKey }))
+        shelves.sortWith(
+            Comparator { a, b ->
+                val typeCmp = a.type.ordinal.compareTo(b.type.ordinal)
+                if (typeCmp != 0) typeCmp else compareNatural(a.sortKey, b.sortKey)
+            }
+        )
         return ShelfProjection(shelves = shelves, unshelvedBooks = unshelvedBooks)
     }
 
@@ -217,7 +266,7 @@ class SharedLibraryStateProjector(
             .filter { it.sourceFolder != null }
             .groupBy { it.sourceFolder.orEmpty() }
             .flatMap { (folderUri, books) ->
-                val rootName = folderNamesByUri[folderUri] ?: folderUri.folderDisplayName()
+                val rootName = folderNamesByUri[folderUri] ?: folderDisplayName(folderUri)
                 val rootShelfId = "folder_$folderUri"
                 val rootAccumulator = FolderShelfAccumulator(
                     id = rootShelfId,
@@ -263,12 +312,16 @@ class SharedLibraryStateProjector(
                     type = ShelfType.FOLDER,
                     books = sortBooks(books, sortOrder),
                     directBooks = sortBooks(rootAccumulator.directBooks, sortOrder),
-                    childShelfIds = rootAccumulator.childShelfIds.sortedBy { it.substringAfterLast("::").lowercase() },
+                    childShelfIds = rootAccumulator.childShelfIds.sortedWith(
+                        Comparator { a, b ->
+                            compareNatural(a.substringAfterLast("::"), b.substringAfterLast("::"))
+                        }
+                    ),
                     depth = 0,
                     sortKey = "folder:${rootName.lowercase()}:"
                 )
 
-                val childShelves = nestedShelves.values.sortedBy { it.sortPath }.map { shelf ->
+                val childShelves = nestedShelves.values.sortedWith(compareByNatural { it.sortPath }).map { shelf ->
                     Shelf(
                         id = shelf.id,
                         name = shelf.name,
@@ -276,7 +329,11 @@ class SharedLibraryStateProjector(
                         books = sortBooks(shelf.books, sortOrder),
                         directBooks = sortBooks(shelf.directBooks, sortOrder),
                         parentShelfId = shelf.parentShelfId,
-                        childShelfIds = shelf.childShelfIds.sortedBy { it.substringAfterLast("::").lowercase() },
+                        childShelfIds = shelf.childShelfIds.sortedWith(
+                            Comparator { a, b ->
+                                compareNatural(a.substringAfterLast("::"), b.substringAfterLast("::"))
+                            }
+                        ),
                         depth = shelf.depth,
                         sortKey = "folder:${rootName.lowercase()}:${shelf.sortPath}"
                     )
@@ -323,6 +380,17 @@ fun booksAvailableForShelfAddition(
         .distinctBy { it.sharedLibraryIdentity() }
 }
 
+/**
+ * Display name for a folder identified by a path, URI, or bare name.
+ *
+ * The identifier is whatever the authoring platform recorded: Android stores a tree URI, iOS
+ * stores the folder name. Both reduce to the last path segment here, and a value with no usable
+ * segment keeps the placeholder the UI has always shown.
+ */
+fun folderDisplayName(sourceFolder: String): String {
+    return sourceFolder.replace('\\', '/').trimEnd('/').substringAfterLast('/').ifBlank { "Local Folder" }
+}
+
 private fun List<SyncedFolder>.withSourceFolderFallbacks(books: List<BookItem>): List<SyncedFolder> {
     val knownFolders = flatMapTo(linkedSetOf()) { folder -> listOf(folder.uriString, folder.name) }
     val missingFolders = books
@@ -331,15 +399,11 @@ private fun List<SyncedFolder>.withSourceFolderFallbacks(books: List<BookItem>):
         .map { sourceFolder ->
             SyncedFolder(
                 uriString = sourceFolder,
-                name = sourceFolder.folderDisplayName(),
+                name = folderDisplayName(sourceFolder),
                 lastScanTime = 0L
             )
         }
     return if (missingFolders.isEmpty()) this else this + missingFolders
-}
-
-private fun String.folderDisplayName(): String {
-    return replace('\\', '/').trimEnd('/').substringAfterLast('/').ifBlank { "Local Folder" }
 }
 
 fun filterBySearch(books: List<BookItem>, searchQuery: String): List<BookItem> {
@@ -351,7 +415,7 @@ fun filterBySearch(books: List<BookItem>, searchQuery: String): List<BookItem> {
             book.displayName.contains(query, ignoreCase = true) ||
                 book.title?.contains(query, ignoreCase = true) == true ||
                 book.author?.contains(query, ignoreCase = true) == true ||
-                book.tags.any { tag -> tag.name.contains(query, ignoreCase = true) }
+                book.tags.any { tag -> com.aryan.reader.shared.ui.whitebear.wbTagMatches(tag.id, tag.name, query) }
         }
     }
 }
@@ -363,10 +427,14 @@ internal fun BookItem.sharedLibraryIdentity(): String =
         ?.let { "path:$it" }
         ?: "id:$id"
 
-fun applyLibraryFilters(books: List<BookItem>, filters: LibraryFilters): List<BookItem> {
+fun applyLibraryFilters(
+    books: List<BookItem>,
+    filters: LibraryFilters,
+    folderAliases: Map<String, String> = emptyMap(),
+): List<BookItem> {
     return books.filter { book ->
         val matchType = filters.fileTypes.isEmpty() || book.type in filters.fileTypes
-        val matchFolder = book.matchesSourceFolders(filters.sourceFolders)
+        val matchFolder = book.matchesSourceFolders(filters.sourceFolders, folderAliases)
         val progress = readingStatusProgress(book.type, book.progressPercentage)
         val matchStatus = when (filters.readStatus) {
             ReadStatusFilter.ALL -> true
@@ -384,10 +452,15 @@ fun sortBooks(books: List<BookItem>, sortOrder: SortOrder): List<BookItem> {
         SortOrder.RECENT -> books.sortedByDescending { it.timestamp }
         SortOrder.DATE_ADDED_NEWEST -> books.sortedByDescending { it.libraryFileDateTimestamp() }
         SortOrder.DATE_ADDED_OLDEST -> books.sortedBy { it.libraryFileDateTimestamp() }
-        SortOrder.TITLE_ASC -> books.sortedBy {
-            it.titleSortKey?.lowercase() ?: it.title?.lowercase() ?: it.displayName.lowercase()
-        }
-        SortOrder.AUTHOR_ASC -> books.sortedWith(compareBy(nullsLast()) { it.author?.lowercase() })
+        SortOrder.TITLE_ASC -> books.sortedWith(
+            Comparator { a, b ->
+                compareNatural(
+                    a.titleSortKey ?: a.title ?: a.displayName,
+                    b.titleSortKey ?: b.title ?: b.displayName,
+                )
+            }
+        )
+        SortOrder.AUTHOR_ASC -> books.sortedWith(compareBy(nullsLast(::compareNatural)) { it.author })
         SortOrder.SERIES_ASC -> books.sortedWith(
             compareBy<BookItem, String?>(
                 nullsLast(String.CASE_INSENSITIVE_ORDER)
@@ -442,11 +515,18 @@ fun SharedReaderScreenState.withImportedFiles(
     )
 }
 
-private fun List<BookItem>.withPinnedFirst(pinnedBookIds: Set<String>): List<BookItem> {
+/**
+ * Pinned entries lead the list; both groups keep the caller's existing order.
+ *
+ * Shared by every mobile surface that re-derives a list from raw books
+ * (Android's unified library, iOS's library projection, and the shared
+ * unified model) so a pin looks the same wherever it is toggled.
+ */
+fun <T> List<T>.withPinnedFirst(pinnedBookIds: Set<String>, idOf: (T) -> String): List<T> {
     if (pinnedBookIds.isEmpty()) return this
     return withIndex()
         .sortedWith(
-            compareByDescending<IndexedValue<BookItem>> { it.value.id in pinnedBookIds }
+            compareByDescending<IndexedValue<T>> { idOf(it.value) in pinnedBookIds }
                 .thenBy { it.index }
         )
         .map { it.value }

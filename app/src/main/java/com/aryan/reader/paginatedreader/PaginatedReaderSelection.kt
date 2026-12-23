@@ -78,12 +78,18 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest.Builder
 import com.aryan.reader.epub.EpubBook
 import com.aryan.reader.epub.plainTextCharacterCount
-import com.aryan.reader.epubreader.TtsHighlightInfo
 import com.aryan.reader.epubreader.UserHighlight
+import com.aryan.reader.shared.AndroidEpubFormatBenchmark
 import com.aryan.reader.shared.ReaderLocator as SharedReaderLocator
+import com.aryan.reader.shared.SharedNativePaginationNormalLineHeightMultiplier
+import com.aryan.reader.shared.sharedPaginationLineHeightMultiplier
 import com.aryan.reader.shared.isReaderExternalHref as sharedIsReaderExternalHref
 import com.aryan.reader.shared.normalizeReaderHref
+import com.aryan.reader.shared.reader.SharedPlaybackFragment
 import com.aryan.reader.shared.reader.paintOnlyColorOverlayText
+import com.aryan.reader.shared.reader.sharedHeadingFontScale
+import com.aryan.reader.shared.reader.sharedNativeImageBaseWidthPx
+import com.aryan.reader.shared.reader.withPlaybackFragmentBackground
 import com.aryan.reader.shared.reader.withoutForegroundColorSpans
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -112,28 +118,81 @@ data class PaginatedSelection(
     val textPerBlock: Map<String, String> = emptyMap()
 )
 
+/** The CFI and locator a highlight created from a [PaginatedSelection] is stored with. */
+internal data class HighlightPlacement(
+    val cfi: String,
+    val locator: SharedReaderLocator
+)
+
+/**
+ * The CFI and locator this selection should be stored with.
+ *
+ * Both are positions in the chapter, and only [chapterTextIndex] can produce them, because a page
+ * reports offsets inside what it is holding. For a paragraph the paginator split across pages that is
+ * the page's slice of the paragraph; the block's own coordinates start earlier by however much of the
+ * paragraph came before it on previous pages. Writing the page's offsets as though they were the
+ * block's put every highlight made on a continued paragraph its slice's width away from the words, in
+ * whichever surface resolved that CFI next.
+ *
+ * The CFI is block-local and the locator's range is chapter-absolute, which is what each of them means:
+ * a CFI names `/<element path>:<offset in that element>`, exactly what the WebView resolves against the
+ * DOM, and the locator's `startOffset`/`endOffset` are laid out across the whole chapter for the
+ * paginator and the vertical flow. When the chapter has not been indexed yet there is no way to convert,
+ * so the page's own offsets are stored unchanged — they are still a usable position, and the resolver can
+ * also place the highlight from its words.
+ */
+internal fun PaginatedSelection.toHighlightPlacement(
+    chapterIndex: Int?,
+    chapterTextIndex: EpubChapterTextIndex?
+): HighlightPlacement {
+    val anchor = chapterTextIndex?.anchorForSelection(
+        startBlockIndex = startBlockIndex,
+        startBlockCfi = startBaseCfi,
+        startFragmentSourceStart = startBlockCharOffset,
+        startLocal = startOffset,
+        endBlockIndex = endBlockIndex,
+        endBlockCfi = endBaseCfi,
+        endFragmentSourceStart = endBlockCharOffset,
+        endLocal = endOffset
+    )
+    val cfi = anchor?.let { chapterTextIndex.cfiFor(it) }
+        ?: "${startBaseCfi}:${startOffset}|${endBaseCfi}:${endOffset}"
+    return HighlightPlacement(cfi, toSharedHighlightLocator(chapterIndex, cfi, anchor))
+}
+
+/**
+ * The locator to store for a highlight created from this selection.
+ *
+ * [anchor] is the selection already converted into chapter coordinates by
+ * [EpubChapterTextIndex.anchorForSelection]; its absolute range and block index are stored as they are.
+ * Without it the locator records only what the page itself knows — the chapter, the block, the words,
+ * and the DOM position — and no chapter range, because a page offset is not a chapter offset.
+ *
+ * The sum `startBlockCharOffset + startOffset` is not a chapter offset either. [PaginatedSelection.startBlockCharOffset]
+ * carries `startCharOffsetInSource`, which the parser computes per HTML element, so it restarts at every
+ * paragraph and describes nothing outside its own element. Storing that sum as a chapter range is what
+ * let a 118-character selection be painted across most of a page.
+ */
 internal fun PaginatedSelection.toSharedHighlightLocator(
     chapterIndex: Int?,
-    cfi: String
+    cfi: String,
+    anchor: HighlightAnchor? = null
 ): SharedReaderLocator {
-    val startAbsoluteOffset = startBlockCharOffset + startOffset
-    val endAbsoluteOffset = endBlockCharOffset + endOffset
-    val rangeStart = minOf(startAbsoluteOffset, endAbsoluteOffset)
-    val rangeEnd = maxOf(startAbsoluteOffset, endAbsoluteOffset)
     // Note: pageIndex is a volatile pagination hint (shifts with font/margin settings).
-    // Render scoping intentionally ignores it and uses the absolute offsets + structural
-    // scope below, so stored page numbers can never hide a highlight after repagination.
+    // Render scoping intentionally ignores it and uses the structural scope below, so stored page
+    // numbers can never hide a highlight after repagination.
     Timber.tag(TAG_HIGHLIGHT_DIAG).d(
-        "create chapter=$chapterIndex absoluteRange=$rangeStart..$rangeEnd " +
-            "blockIndex=$startBlockIndex pageHint=$startPageIndex..$endPageIndex cfi=$cfi"
+        "create chapter=$chapterIndex textChars=${text.length} " +
+            "blockIndex=$startBlockIndex pageHint=$startPageIndex..$endPageIndex cfi=$cfi " +
+            "range=unresolved_until_chapter_index"
     )
     return SharedReaderLocator(
         chapterIndex = chapterIndex,
         pageIndex = startPageIndex,
-        startOffset = rangeStart,
-        endOffset = rangeEnd,
-        blockIndex = startBlockIndex.takeIf { it >= 0 },
-        charOffset = rangeStart,
+        startOffset = anchor?.absoluteStart,
+        endOffset = anchor?.absoluteEnd,
+        blockIndex = anchor?.segments?.firstOrNull()?.blockIndex ?: startBlockIndex.takeIf { it >= 0 },
+        charOffset = anchor?.absoluteStart,
         textQuote = text,
         cfi = cfi
     )
@@ -273,16 +332,8 @@ internal fun textBlockLayoutKey(
 
 internal fun legacyTextBlockLayoutKey(cfi: String, pageIndex: Int): String = "${cfi}_$pageIndex"
 
-internal fun headerFontScale(level: Int): Float = when (level) {
-    1 -> 1.5f
-    2 -> 1.4f
-    3 -> 1.3f
-    4 -> 1.2f
-    5 -> 1.1f
-    else -> 1.0f
-}
-
-internal const val WEB_VIEW_NORMAL_LINE_HEIGHT_MULTIPLIER = 1.2f
+internal const val WEB_VIEW_NORMAL_LINE_HEIGHT_MULTIPLIER =
+    SharedNativePaginationNormalLineHeightMultiplier
 internal const val ReaderUiCutoffLogTag = "EpistemeEpubCutoff"
 internal const val ReaderUiPageGapDiagLogTag = "EpistemePageGapDiag"
 internal const val AndroidEpubEdgeDiagLogTag = "ReaderEdgeDiag"
@@ -332,8 +383,19 @@ internal fun UserHighlight.androidHighlightRenderLabel(): String {
         "locatorCfi=${highlightDiagSnippet(highlightLocator.cfi.orEmpty(), 120)}"
 }
 
+/**
+ * The line-height multiplier native pagination renders for the reader's line-height setting.
+ *
+ * The setting itself is a WebView/CSS multiplier, where 1.0 is the app's normal CSS line height;
+ * native Compose pagination renders that untouched position at
+ * [WEB_VIEW_NORMAL_LINE_HEIGHT_MULTIPLIER] and every other position as its own value. The rule
+ * lives in the shared reader ([sharedPaginationLineHeightMultiplier]) because the iOS and desktop
+ * pagination surfaces are Compose too and have to apply exactly the same conversion.
+ */
 internal fun paginationLineHeightMultiplierForWebViewSetting(multiplier: Float): Float {
-    return if (abs(multiplier - 1.0f) < 0.001f) WEB_VIEW_NORMAL_LINE_HEIGHT_MULTIPLIER else multiplier
+    return sharedPaginationLineHeightMultiplier(
+        AndroidEpubFormatBenchmark.baseLineSpacing * multiplier
+    )
 }
 
 /**
@@ -378,7 +440,7 @@ internal fun createHeaderTextStyle(
     level: Int,
     textAlign: TextAlign?
 ): TextStyle {
-    val scale = headerFontScale(level)
+    val scale = sharedHeadingFontScale(level)
     val scaledFontSize = baseStyle.fontSize * scale
     val scaledLineHeight = if (baseStyle.lineHeight != TextUnit.Unspecified) {
         baseStyle.lineHeight * scale
@@ -803,82 +865,33 @@ internal fun updatedSelectionForHandleDrag(
     return selectionWithText.copy(rect = newRect) to activeDragHandle
 }
 
-/**
- * Page-level highlight scoping for paginated rendering.
- *
- * Chapter matching is mandatory. When the page's absolute char range is known, highlights
- * whose absolute text range cannot touch the page are dropped here, before per-block
- * mapping runs — otherwise repeated sentences paint on every page of the chapter via
- * text-quote fallbacks. Highlights without an absolute range (legacy, quote-anchored)
- * keep the previous chapter-wide behavior; per-block CFI/quote mapping still decides them.
- *
- * A highlight whose range misses the page is still kept when its structural anchor
- * (block index or source CFI) touches a block on this page, so CFI-anchored recovery
- * keeps working when absolute offsets went stale after a reparse. The stored
- * [ReaderLocator.pageIndex][com.aryan.reader.shared.ReaderLocator.pageIndex] is
- * intentionally NOT used for filtering: global page numbers shift with font/margin
- * settings, so a stored page hint would hide highlights after repagination.
- */
-internal fun highlightsForPaginatedPage(
-    pageChapterIndex: Int?,
-    userHighlights: List<UserHighlight>,
-    pageStartOffset: Int? = null,
-    pageEndOffset: Int? = null,
-    pageBlocks: List<TextContentBlock>? = null
-): List<UserHighlight> {
-    if (pageChapterIndex == null) {
-        if (userHighlights.isNotEmpty()) {
-            Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                "page_scope_skip reason=null_page_chapter inputHighlightCount=${userHighlights.size}"
-            )
-        }
-        return emptyList()
-    }
-    val scoped = userHighlights.filter { it.chapterIndex == pageChapterIndex }
-    if (pageStartOffset == null || pageEndOffset == null) {
-        Timber.tag(TAG_HIGHLIGHT_DIAG).d(
-            "scope pageChapter=$pageChapterIndex mode=chapter_only " +
-                "inputHighlightCount=${userHighlights.size} scopedHighlightCount=${scoped.size}"
-        )
-        return scoped
-    }
-    val visible = scoped.filter { highlight ->
-        val locator = highlight.locator
-        if (highlightTextRangeOverlapsPage(locator.startOffset, locator.endOffset, pageStartOffset, pageEndOffset)) {
-            true
-        } else {
-            // Range misses the page: keep only for structural recovery via a block on this page.
-            val touches = pageBlocks?.any { block ->
-                (locator.blockIndex != null && locator.blockIndex == block.blockIndex) ||
-                    androidHighlightCfiTouchesBlock(highlight, block.cfi)
-            } == true
-            Timber.tag(TAG_HIGHLIGHT_DIAG).d(
-                "scope_drop pageChapter=$pageChapterIndex pageRange=$pageStartOffset..$pageEndOffset " +
-                    "highlightId=${highlight.id} highlightRange=${locator.startOffset}..${locator.endOffset} " +
-                    "structuralTouch=$touches locatorBlock=${locator.blockIndex}"
-            )
-            touches
-        }
-    }
-    Timber.tag(TAG_HIGHLIGHT_DIAG).d(
-        "scope pageChapter=$pageChapterIndex pageRange=$pageStartOffset..$pageEndOffset " +
-            "inputHighlightCount=${userHighlights.size} scopedHighlightCount=${scoped.size} " +
-            "visibleHighlightCount=${visible.size}"
-    )
-    Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-        "page_scope pageChapter=$pageChapterIndex inputHighlightCount=${userHighlights.size} " +
-            "scopedHighlightCount=${scoped.size} scopedIds=${scoped.map { it.id }}"
-    )
-    return visible
-}
-
 class ReactiveBlockMap(
     private val delegate: MutableMap<String, Triple<TextLayoutResult, LayoutCoordinates, TextContentBlock>> = mutableStateMapOf()
 ) : MutableMap<String, Triple<TextLayoutResult, LayoutCoordinates, TextContentBlock>> by delegate {
     var tick by mutableIntStateOf(0)
 
     override fun put(key: String, value: Triple<TextLayoutResult, LayoutCoordinates, TextContentBlock>): Triple<TextLayoutResult, LayoutCoordinates, TextContentBlock>? {
+        // `onGloballyPositioned` fires on every layout pass, with the same `TextLayoutResult` /
+        // `LayoutCoordinates` / `TextContentBlock` instances when nothing actually changed, and the
+        // block is re-registered on every pass. Writing the map in that case is pure cost: the
+        // snapshot write invalidates every reader, and the map's put path compares the incoming
+        // value with the stored one, which reaches the deep `equals` of `TextLayoutResult` /
+        // `ParagraphBlock` (AnnotatedString spans etc.) - measured as an ANR inside
+        // SnapshotStateMap.put (docs/crashlytics-triage.md#131).
+        //
+        // Skipping the write is safe: `tick` still advances, so layer-phase consumers re-read the
+        // live (mutable) `LayoutCoordinates` exactly as before, and the stored triple still holds
+        // those same instances. Only a genuinely different layout/coordinates/block is written.
         tick++
+        val previous = delegate[key]
+        if (
+            previous != null &&
+            previous.first === value.first &&
+            previous.second === value.second &&
+            previous.third === value.third
+        ) {
+            return previous
+        }
         return delegate.put(key, value)
     }
 
@@ -1299,55 +1312,19 @@ internal class SmartPopupPositionProvider(
     }
 }
 
+/**
+ * Android-side alias for the shared CFI path/offset arithmetic (parity item B1). The bodies live
+ * in `com.aryan.reader.paginatedreader.ReaderCfiPaths.kt` so the iOS reader cannot drift from these.
+ */
 internal object CfiUtils {
-    fun compare(cfi1: String, cfi2: String): Int {
-        val path1 = cfi1.split(':').first()
-        val path2 = cfi2.split(':').first()
+    fun compare(cfi1: String, cfi2: String): Int = readerCompareCfi(cfi1, cfi2)
 
-        val parts1 = path1.split('/').filter { it.isNotEmpty() }.mapNotNull { it.toIntOrNull() }
-        val parts2 = path2.split('/').filter { it.isNotEmpty() }.mapNotNull { it.toIntOrNull() }
+    fun getPath(cfi: String): String = readerCfiPath(cfi)
+    fun getOffset(cfi: String): Int = readerCfiOffset(cfi)
+    fun getOffsetOrNull(cfi: String): Int? = readerCfiOffsetOrNull(cfi)
 
-        val length = minOf(parts1.size, parts2.size)
-        for (i in 0 until length) {
-            val cmp = parts1[i].compareTo(parts2[i])
-            if (cmp != 0) return cmp
-        }
-
-        if (parts1.size != parts2.size) {
-            return parts1.size.compareTo(parts2.size)
-        }
-
-        val offset1 = cfi1.substringAfter(':', "0").toIntOrNull() ?: 0
-        val offset2 = cfi2.substringAfter(':', "0").toIntOrNull() ?: 0
-        return offset1.compareTo(offset2)
-    }
-
-    fun getPath(cfi: String): String = cfi.split(':').first()
-    fun getOffset(cfi: String): Int = cfi.substringAfter(':', "0").toIntOrNull() ?: 0
-    fun getOffsetOrNull(cfi: String): Int? = cfi.substringAfter(':', "").toIntOrNull()
-
-    fun isPathStrictlyBetween(candidate: String, start: String, end: String): Boolean {
-        val candidateParts = pathParts(candidate) ?: return false
-        val startParts = pathParts(start) ?: return false
-        val endParts = pathParts(end) ?: return false
-        return comparePathParts(candidateParts, startParts) > 0 &&
-            comparePathParts(candidateParts, endParts) < 0
-    }
-
-    private fun pathParts(cfi: String): List<Int>? {
-        val segments = getPath(cfi).split('/').filter { it.isNotEmpty() }
-        if (segments.isEmpty()) return null
-        return segments.map { it.toIntOrNull() ?: return null }
-    }
-
-    private fun comparePathParts(first: List<Int>, second: List<Int>): Int {
-        val length = minOf(first.size, second.size)
-        for (index in 0 until length) {
-            val cmp = first[index].compareTo(second[index])
-            if (cmp != 0) return cmp
-        }
-        return first.size.compareTo(second.size)
-    }
+    fun isPathStrictlyBetween(candidate: String, start: String, end: String): Boolean =
+        readerCfiPathStrictlyBetween(candidate, start, end)
 }
 
 internal fun highlightQueryInText(
@@ -1861,13 +1838,11 @@ internal fun computeImageRenderSizePx(
     }
 
     val aspectRatio = intrinsicHeight / intrinsicWidth
-    val baseWidth = with(density) {
-        if (block.style.width.isSpecified && block.style.width > 0.dp) {
-            block.style.width.toPx()
-        } else {
-            intrinsicImageWidthPx(intrinsicWidth, density, maxWidthPx)
-        }
-    }
+    // Same base width the paginator measures with (`sharedNativeImageBaseWidthPx`):
+    // a width the book declared for this image is its size, otherwise the image's
+    // own size capped at the measure. Keep the two in lockstep or an image is
+    // measured into one box and drawn into another.
+    val baseWidth = sharedNativeImageBaseWidthPx(intrinsicWidth, block.style, density, maxWidthPx)
 
     var scaledWidth = baseWidth * imageSizeMultiplier
     if (block.style.maxWidth.isSpecified && block.style.maxWidth > 0.dp) {
@@ -1929,22 +1904,11 @@ internal fun computeImageRenderSizeDp(
     return with(density) { widthPx.toDp() to heightPx.toDp() }
 }
 
-internal fun imageBlockContentAlignment(style: BlockStyle): Alignment {
-    return when {
-        style.float == "right" || style.horizontalAlign == "right" || style.horizontalAlign == "end" -> Alignment.CenterEnd
-        style.float == "left" || style.horizontalAlign == "left" || style.horizontalAlign == "start" -> Alignment.CenterStart
-        else -> Alignment.Center
-    }
-}
+internal fun imageBlockContentAlignment(style: BlockStyle): Alignment =
+    nativeImageContentAlignment(style)
 
-internal fun imageContentScale(style: BlockStyle): ContentScale {
-    return when (style.objectFit) {
-        "cover" -> ContentScale.Crop
-        "fill" -> ContentScale.FillBounds
-        "contain", "scale-down" -> ContentScale.Fit
-        else -> ContentScale.Fit
-    }
-}
+internal fun imageContentScale(style: BlockStyle): ContentScale =
+    nativeImageContentScale(style)
 
 internal fun nativeVerticalSvgContentFromDataUri(source: String): String? {
     return decodeNativeVerticalSvgDataUri(source)
@@ -2018,7 +1982,7 @@ internal fun WrappingContentLayout(
     hideImages: Boolean = false,
     modifier: Modifier = Modifier,
     searchQuery: String,
-    ttsHighlightInfo: TtsHighlightInfo?,
+    ttsHighlightInfo: SharedPlaybackFragment?,
     searchHighlightColor: Color,
     ttsHighlightColor: Color,
     isDarkTheme: Boolean,
@@ -2033,29 +1997,13 @@ internal fun WrappingContentLayout(
             block.paragraphsToWrap.forEachIndexed { index, p ->
                 val searchHighlighted =
                     highlightQueryInText(p.content, searchQuery, searchHighlightColor)
-                val finalContent = if (ttsHighlightInfo != null && p.cfi == ttsHighlightInfo.cfi) {
-                    buildAnnotatedString {
-                        append(searchHighlighted)
-                        val blockStartAbs = p.startCharOffsetInSource
-                        val blockEndAbs = p.startCharOffsetInSource + searchHighlighted.length
-                        val highlightStartAbs = ttsHighlightInfo.offset
-                        val highlightEndAbs = ttsHighlightInfo.offset + ttsHighlightInfo.text.length
-                        val intersectionStartAbs = maxOf(blockStartAbs, highlightStartAbs)
-                        val intersectionEndAbs = minOf(blockEndAbs, highlightEndAbs)
-
-                        if (intersectionStartAbs < intersectionEndAbs) {
-                            val highlightStartRelative = intersectionStartAbs - blockStartAbs
-                            val highlightEndRelative = intersectionEndAbs - blockStartAbs
-                            addStyle(
-                                style = SpanStyle(
-                                    background = ttsHighlightColor
-                                ), start = highlightStartRelative, end = highlightEndRelative
-                            )
-                        }
-                    }
-                } else {
-                    searchHighlighted
-                }
+                val finalContent = searchHighlighted.withPlaybackFragmentBackground(
+                    fragment = ttsHighlightInfo,
+                    blockCfi = p.cfi,
+                    blockStartAbs = p.startCharOffsetInSource,
+                    blockLength = searchHighlighted.length,
+                    color = ttsHighlightColor
+                )
                 append(finalContent)
                 if (index < block.paragraphsToWrap.lastIndex) append("\n\n")
             }

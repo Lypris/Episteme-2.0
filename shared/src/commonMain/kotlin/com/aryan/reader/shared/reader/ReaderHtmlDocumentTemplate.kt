@@ -17,12 +17,23 @@ internal fun document(
     cloudTtsEnabled: Boolean,
     externalLookupEnabled: Boolean,
     textureDataUri: String?,
-    documentLanguage: String = "en"
+    documentLanguage: String = "en",
+    eInk: Boolean = false
 ): String {
-    val appearance = settings.toDocumentAppearanceCss(textureDataUri)
+    val appearance = settings.toDocumentAppearanceCss(textureDataUri, eInk)
     val align = settings.readerTextAlignCss()
-    val customFontCss = settings.readerCustomFontFaceCss()
-    val family = settings.readerFontFamilyCss()
+    val webFontCss = settings.readerWebFontCss()
+    val family = webFontCss.familyCss
+    // The dynamic appearance script owns this exact element: it updates the
+    // face and force rule in place, or removes the element when the reader
+    // returns to Original. Keeping the same markup in the initial document
+    // means the first paint is correct and a later Original choice can
+    // actually clear the override (a rule baked into the main <style> could
+    // never be removed by the script).
+    val fontStyleTag = webFontCss.documentCss
+        .takeIf { it.isNotBlank() }
+        ?.let { "<style id=\"reader-custom-font-style\">$it</style>" }
+        .orEmpty()
     val highlightButtons = if (highlightActionsEnabled) highlightPalette.toSelectionPaletteButtons() else ""
     val highlightStyleButtons = if (highlightActionsEnabled) readerSelectionStyleButtons() else ""
     val noteButton = if (highlightActionsEnabled) {
@@ -55,21 +66,22 @@ internal fun document(
     val styles = readerDocumentStyles(
         settings = settings,
         bookCss = bookCss,
-        customFontCss = customFontCss,
         appearance = appearance,
         align = align,
         family = family,
-        verticalMarginY = verticalMarginY
+        verticalMarginY = verticalMarginY,
+        eInk = eInk
     ).replace("\n", "\n          ")
     val script = readerDocumentScript(pageAnchorJson).replace("\n", "\n          ")
     return """
         <!doctype html>
-        <html lang="${documentLanguage.escapeHtml()}" class="${if (settings.readingMode == ReaderReadingMode.PAGINATED) "reader-paginated-root" else "reader-vertical-root"}">
+        <html lang="${documentLanguage.escapeHtml()}" class="${if (settings.readingMode == ReaderReadingMode.PAGINATED) "reader-paginated-root" else "reader-vertical-root"}${if (eInk) " reader-eink" else ""}">
         <head>
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
           <title>${title.escapeHtml()}</title>
           $styles
+          $fontStyleTag
         </head>
         <body class="${if (settings.readingMode == ReaderReadingMode.PAGINATED) "reader-paginated" else "reader-vertical"}" data-search="${searchQuery.escapeHtml()}"$navigationAttributes>
           $body

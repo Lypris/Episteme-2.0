@@ -1,6 +1,6 @@
 package com.aryan.reader.shared
 
-const val MAX_OPEN_PDF_TABS = 20
+const val MAX_OPEN_TABS_PER_KIND = 20
 
 enum class MobileExternalOpenAction {
     OPEN_LIBRARY_COPY,
@@ -42,11 +42,61 @@ fun shouldRequestCloudSyncAfterFolderSyncChange(
     cloudSyncEnabled: Boolean,
 ): Boolean = folderSyncEnabled && cloudSyncEnabled
 
+/**
+ * Common diagnostics tag for the iOS imported-folder scan pipeline (bookmark
+ * resolution, security-scoped copy, managed-copy swap, scan consumption).
+ * Swift logs with a `Logger(category:)` of the same value and forwards lines
+ * through `ReaderIosBridge.logFolderScanDiagnostic`, so filtering the exported
+ * diagnostics for this single tag shows the whole pipeline.
+ */
+const val LOCAL_FOLDER_SCAN_LOG_TAG = "LocalFolderScan"
+
+/**
+ * Common diagnostics tag for the cover pipeline, end to end: pending-extraction
+ * queue -> extraction result -> cover file write -> path resolution -> library
+ * render lookup. A cover that is missing on screen is indistinguishable from one
+ * that was never generated unless every hand-off is logged, and the stages live
+ * in different files, so they share this one tag.
+ *
+ * Ungated, like [LOCAL_FOLDER_SCAN_LOG_TAG]: an active cover bug should not also
+ * require flipping a hidden diagnostics preference. Volume is per book and per
+ * render lookup, which is bounded by what the library can show.
+ */
+const val LIBRARY_COVER_LOG_TAG = "LibraryCover"
+
 data class SharedMobileFolderScanResult(
     val folderName: String,
     val files: List<SharedFolderScannedFile>,
     val succeeded: Boolean = true,
+    val scanStatus: LocalFolderScanStatus = LocalFolderScanStatus.COMPLETE,
+    /**
+     * Native failure detail (`access_denied`, `bookmark_failed`, …). Used only
+     * to pick the user-facing message; the scan itself never acts on it.
+     */
+    val scanDetail: String = "",
 )
+
+/**
+ * Parses the scan-status raw value handed over by native code. Unknown or
+ * blank values map to [LocalFolderScanStatus.PARTIAL]: a scan whose
+ * completeness cannot be proven must never infer deletions.
+ */
+fun parseLocalFolderScanStatus(raw: String?): LocalFolderScanStatus {
+    return when (raw?.trim()?.uppercase()) {
+        "COMPLETE" -> LocalFolderScanStatus.COMPLETE
+        "PARTIAL" -> LocalFolderScanStatus.PARTIAL
+        "UNAVAILABLE" -> LocalFolderScanStatus.UNAVAILABLE
+        "NOT_SCANNED" -> LocalFolderScanStatus.NOT_SCANNED
+        else -> LocalFolderScanStatus.PARTIAL
+    }
+}
+
+/**
+ * The status the sync engine must honor. A failed scan never reconciles
+ * deletions, regardless of the reported status.
+ */
+val SharedMobileFolderScanResult.effectiveScanStatus: LocalFolderScanStatus
+    get() = if (!succeeded) LocalFolderScanStatus.UNAVAILABLE else scanStatus
 
 /**
  * Keeps folders with the same provider display name independently addressable.
@@ -85,6 +135,42 @@ fun enqueueMobileFolderScan(
 fun shouldApplyMobileFolderScan(configuredFolder: SyncedFolder?): Boolean =
     configuredFolder?.localSyncEnabled != false
 
+/**
+ * Banner text for a folder scan that could not be applied.
+ *
+ * A folder whose access grant is gone (link lost, permission refused — iOS
+ * reports both through the security-scope pipeline) needs the user to re-link
+ * it; telling them to try again would be a dead end. Everything else keeps the
+ * existing "try again later" wording.
+ */
+fun mobileFolderScanFailureMessage(folderName: String, scanDetail: String): String {
+    val detail = scanDetail.lowercase()
+    val linkLost = LINK_FAILURE_MARKERS.any { it in detail }
+    return if (linkLost) {
+        "$folderName is no longer accessible. Remove the folder and add it again to restore access."
+    } else {
+        "Could not refresh $folderName; keeping the previous scan"
+    }
+}
+
+private val LINK_FAILURE_MARKERS = listOf("access_denied", "bookmark_failed", "no_bookmark", "bookmark.reissue_failed")
+
+/**
+ * Whether a linked folder whose access grant is gone should be reported to the
+ * user as needing a re-link.
+ *
+ * Only when the folder still holds books and none of them is readable: a
+ * legacy folder still served by its app-managed copy (or one whose books were
+ * all deleted) has nothing to warn about. The grant is what makes in-place
+ * reading possible, so an unlinked folder with unreadable books is a dead end
+ * until the user picks it again.
+ */
+fun mobileFolderNeedsRelink(
+    isLinked: Boolean,
+    bookPaths: List<String?>,
+    isReadable: (String?) -> Boolean,
+): Boolean = !isLinked && bookPaths.isNotEmpty() && bookPaths.none(isReadable)
+
 data class SharedMobileFolderFileTypesUpdate(
     val state: SharedReaderScreenState,
     val removedBookIds: Set<String>,
@@ -120,6 +206,9 @@ fun SharedReaderScreenState.withMobileFolderFileTypes(
         openTabs = openTabs.withoutRemoved(),
         openTabIds = openTabIds.filterNot { it in removedBookIds },
         activeTabBookId = activeTabBookId?.takeUnless { it in removedBookIds },
+        textOpenTabs = textOpenTabs.withoutRemoved(),
+        textOpenTabIds = textOpenTabIds.filterNot { it in removedBookIds },
+        activeTextTabBookId = activeTextTabBookId?.takeUnless { it in removedBookIds },
         selectedBookId = selectedBookId?.takeUnless { it in removedBookIds },
         selectedBookIds = selectedBookIds - removedBookIds,
         booksSelectedForAdding = booksSelectedForAdding - removedBookIds,
@@ -138,7 +227,7 @@ fun SharedReaderScreenState.withMobileFolderFileTypes(
     )
 }
 
-fun canOpenMobilePdfTab(openTabIds: Collection<String>, bookId: String): Boolean {
+fun canOpenMobileTab(openTabIds: Collection<String>, bookId: String): Boolean {
     val normalizedBookId = bookId.trim()
     if (normalizedBookId.isBlank()) return false
     val currentTabIds = openTabIds.asSequence()
@@ -146,7 +235,7 @@ fun canOpenMobilePdfTab(openTabIds: Collection<String>, bookId: String): Boolean
         .filter(String::isNotBlank)
         .distinct()
         .toList()
-    return normalizedBookId in currentTabIds || currentTabIds.size < MAX_OPEN_PDF_TABS
+    return tabSetAccepts(currentTabIds, normalizedBookId, MAX_OPEN_TABS_PER_KIND)
 }
 
 /**
@@ -202,6 +291,12 @@ enum class MobileBookOpenPreflightAction {
  * Mirrors Android's recent-item click ordering. Folder-backed entries are
  * checked before availability so a file removed outside the app is cleaned
  * from the library instead of being mistaken for a cloud-only download.
+ *
+ * [localFileExists] must be a positive confirmation that the file is gone, not
+ * a failure to prove it is present. A caller that cannot resolve a path (a
+ * security-scoped provider ref whose scope is not currently held, for example)
+ * must pass `true`: reporting `false` here removes the book from the library,
+ * which is unrecoverable for a file the user still has on disk.
  */
 fun mobileBookOpenPreflightAction(
     book: BookItem,
@@ -254,6 +349,17 @@ fun SharedReaderScreenState.withMobileLibrarySearchQuery(
     }
 }
 
+/**
+ * Library "search inside files" toggle. False preserves metadata-only
+ * search; hosts bulk-index on enable and clear content state on disable.
+ */
+fun SharedReaderScreenState.withMobileLibrarySearchInsideFiles(
+    enabled: Boolean,
+): SharedReaderScreenState {
+    if (searchInsideFiles == enabled) return this
+    return reduce(LibraryAction.SearchInsideFilesChanged(enabled))
+}
+
 fun planMobileImportBatch(
     files: List<ImportedBookFile>,
     existingBookIds: Set<String>,
@@ -284,9 +390,14 @@ fun SharedReaderScreenState.withAudiobookImported(
 }
 
 /**
- * Adds a decoded audiobook to both Listen and the normal mobile library.
- * Android's importer persists these two projections in one Room transaction;
- * this shared mutation gives iOS the same all-or-nothing state transition.
+ * Adds a decoded audiobook to Listen only.
+ *
+ * Audiobooks are a first-class Listen aggregate. They must never be projected
+ * into [rawLibraryBooks], otherwise Home, counts, shelves, tags and generic
+ * search all treat one audiobook as a normal book again.
+ *
+ * The historical name is retained because it is called from the iOS bridge;
+ * the "to library" part is deliberately gone.
  */
 fun SharedReaderScreenState.withAudiobookImportedToLibrary(
     request: SharedAudiobookImportRequest,
@@ -307,54 +418,182 @@ fun SharedReaderScreenState.withAudiobookImportedToLibrary(
         displayName = normalizedName,
         format = request.format.trim().ifBlank { "AUDIOBOOK" },
     ).toAudiobook()
-    val normalizedIdentity = normalizedPath.normalizedAudiobookPathIdentity()
-    val duplicateAudiobook = audiobooks.firstOrNull { existing ->
+    return withAudiobookImportedToLibrary(audiobook)
+}
+
+/** Aggregate-aware variant used by importers that already planned every part. */
+fun SharedReaderScreenState.withAudiobookImportedToLibrary(
+    audiobook: SharedAudiobook,
+): SharedAudiobookImportResult {
+    val identities = audiobook.effectiveParts
+        .map { it.filePath.normalizedAudiobookPathIdentity() }
+        .filter(String::isNotBlank)
+        .toSet()
+    val incomingSeriesKey = sequenceOf(audiobook.title)
+        .plus(audiobook.effectiveParts.map { it.fileName })
+        .plus(audiobook.effectiveParts.map { it.title })
+        .firstNotNullOfOrNull(::sharedAudiobookSeriesKey)
+    val duplicate = audiobooks.firstOrNull { existing ->
         existing.bookId == audiobook.bookId ||
-            existing.filePath.normalizedAudiobookPathIdentity() == normalizedIdentity
+            (audiobook.importKey?.isNotBlank() == true && existing.importKey == audiobook.importKey) ||
+            existing.effectiveParts.any { it.filePath.normalizedAudiobookPathIdentity() in identities }
+    } ?: audiobook.album?.takeIf(String::isNotBlank)?.let { album ->
+        // Same album but different tags is still one book; Android's Room
+        // importer has always resolved this before falling back to filenames.
+        audiobooks.firstOrNull { it.album.equals(album, ignoreCase = true) }
+    } ?: incomingSeriesKey?.let { key ->
+        // Untagged files ("Book - Part 02.mp3") produce a different import
+        // key per file. Match their shared base title so later chapters merge
+        // into the book the user already added.
+        audiobooks.firstOrNull { sharedAudiobookBaseTitleKey(it.title) == key }
+    } ?: rawLibraryBooks.firstOrNull { book ->
+        book.type == FileType.AUDIOBOOK &&
+            (book.id == audiobook.bookId || book.path?.normalizedAudiobookPathIdentity() in identities)
+    }?.let { legacy ->
+        SharedAudiobook(
+            bookId = legacy.id,
+            filePath = legacy.path.orEmpty(),
+            format = audiobook.format,
+            title = legacy.displayName,
+            author = legacy.author,
+            durationMs = audiobook.durationMs,
+            positionMs = audiobook.positionMs,
+            playbackSpeed = audiobook.playbackSpeed,
+            addedAt = legacy.timestamp,
+            parts = audiobook.parts,
+            chapters = audiobook.chapters,
+        )
     }
-    val duplicateLibraryBook = rawLibraryBooks.firstOrNull { existing ->
-        existing.id == audiobook.bookId ||
-            existing.path?.normalizedAudiobookPathIdentity() == normalizedIdentity
-    }
-    if (duplicateAudiobook != null || duplicateLibraryBook != null) {
+    val staleIds = (audiobooks.map { it.bookId } + rawLibraryBooks
+        .filter { it.type == FileType.AUDIOBOOK }
+        .map { it.id } + audiobook.bookId).toSet()
+    val cleaned = withAudiobookProjectionCleaned(staleIds)
+
+    if (duplicate != null) {
+        // Aggregate import requests without an explicit part list describe one
+        // file. Re-adding that file is a duplicate, not a new chapter.
+        if (audiobook.parts.isEmpty()) {
+            return SharedAudiobookImportResult(
+                state = this,
+                status = SharedAudiobookImportStatus.DUPLICATE,
+                audiobook = duplicate,
+                message = "This audiobook is already in Listen",
+            )
+        }
+        val merge = mergeSharedAudiobook(duplicate, audiobook)
+        if (!merge.didAddParts) {
+            return SharedAudiobookImportResult(
+                state = this,
+                status = SharedAudiobookImportStatus.DUPLICATE,
+                audiobook = duplicate,
+                message = "This audiobook is already in Listen",
+            )
+        }
+        val merged = merge.audiobook
+        val nextAudiobooks = if (cleaned.audiobooks.any { it.bookId == merged.bookId }) {
+            cleaned.audiobooks.map { if (it.bookId == merged.bookId) merged else it }
+        } else {
+            listOf(merged) + cleaned.audiobooks
+        }
         return SharedAudiobookImportResult(
-            state = this,
-            status = SharedAudiobookImportStatus.DUPLICATE,
-            audiobook = duplicateAudiobook,
-            libraryBook = duplicateLibraryBook
-                ?: duplicateAudiobook?.let { existing ->
-                    rawLibraryBooks.firstOrNull { it.id == existing.bookId }
-                },
-            message = "This audiobook is already in the library",
+            state = cleaned.copy(audiobooks = nextAudiobooks),
+            status = SharedAudiobookImportStatus.ADDED,
+            audiobook = merged,
+            message = if (merge.addedPartCount == 1) {
+                "Added 1 new audiobook part"
+            } else {
+                "Added ${merge.addedPartCount} new audiobook parts"
+            },
         )
     }
 
-    val libraryBook = audiobook.toSharedLibraryBook(
-        displayName = normalizedName,
-        fileSize = request.fileSize,
-        isAvailable = request.isAvailable,
-    )
-    val importedState = withAudiobookImported(audiobook)
-    val libraryResult = importedState.withMobileImportedBooks(listOf(libraryBook))
-    if (libraryResult.addedBooks.isEmpty()) {
-        return SharedAudiobookImportResult(
-            state = this,
-            status = SharedAudiobookImportStatus.DUPLICATE,
-            audiobook = audiobook,
-            libraryBook = rawLibraryBooks.firstOrNull { it.id == audiobook.bookId },
-            message = "This audiobook is already in the library",
-        )
-    }
     return SharedAudiobookImportResult(
-        state = libraryResult.state,
+        state = cleaned.withAudiobookImported(audiobook),
         status = SharedAudiobookImportStatus.ADDED,
         audiobook = audiobook,
-        libraryBook = libraryResult.addedBooks.single(),
+    )
+}
+
+private fun SharedReaderScreenState.withAudiobookProjectionCleaned(
+    staleIds: Set<String>,
+): SharedReaderScreenState {
+    fun List<BookItem>.withoutAudiobooks(): List<BookItem> =
+        filterNot { it.type == FileType.AUDIOBOOK || it.id in staleIds }
+
+    return copy(
+        rawLibraryBooks = rawLibraryBooks.withoutAudiobooks(),
+        libraryBooks = libraryBooks.withoutAudiobooks(),
+        recentBooks = recentBooks.withoutAudiobooks(),
+        shelves = shelves.map { shelf ->
+            shelf.copy(
+                books = shelf.books.withoutAudiobooks(),
+                directBooks = shelf.directBooks.withoutAudiobooks(),
+            )
+        },
+        openTabIds = openTabIds.filterNot { it in staleIds },
+        textOpenTabIds = textOpenTabIds.filterNot { it in staleIds },
+        openTabs = openTabs.withoutAudiobooks(),
+        textOpenTabs = textOpenTabs.withoutAudiobooks(),
+        activeTabBookId = activeTabBookId?.takeUnless { it in staleIds },
+        activeTextTabBookId = activeTextTabBookId?.takeUnless { it in staleIds },
+        pinnedHomeBookIds = pinnedHomeBookIds - staleIds,
+        pinnedLibraryBookIds = pinnedLibraryBookIds - staleIds,
+        selectedBookIds = selectedBookIds - staleIds,
+        booksSelectedForAdding = booksSelectedForAdding - staleIds,
+        downloadingBookIds = downloadingBookIds - staleIds,
+        uploadingBookIds = uploadingBookIds - staleIds,
+        showExternalFileSavePromptFor = showExternalFileSavePromptFor?.takeUnless { it in staleIds },
+        libraryFilters = libraryFilters.copy(
+            fileTypes = libraryFilters.fileTypes - FileType.AUDIOBOOK,
+        ),
     )
 }
 
 private fun String.normalizedAudiobookPathIdentity(): String =
     trim().removePrefix("file://").removePrefix("/private")
+
+/**
+ * Removes every stale audiobook projection from the generic library surfaces.
+ * Called after snapshot hydration because older builds wrote audiobook rows
+ * into books, shelves, pins and tabs before Listen owned them.
+ */
+fun SharedReaderScreenState.withoutAudiobookLibraryProjection(): SharedReaderScreenState {
+    val staleIds = (audiobooks.map { it.bookId } + rawLibraryBooks
+        .filter { it.type == FileType.AUDIOBOOK }
+        .map { it.id }).toSet()
+    if (staleIds.isEmpty() && rawLibraryBooks.none { it.type == FileType.AUDIOBOOK }) return this
+
+    fun List<BookItem>.withoutAudiobooks(): List<BookItem> =
+        filterNot { it.type == FileType.AUDIOBOOK || it.id in staleIds }
+
+    return copy(
+        rawLibraryBooks = rawLibraryBooks.withoutAudiobooks(),
+        libraryBooks = libraryBooks.withoutAudiobooks(),
+        recentBooks = recentBooks.withoutAudiobooks(),
+        shelves = shelves.map { shelf ->
+            shelf.copy(
+                books = shelf.books.withoutAudiobooks(),
+                directBooks = shelf.directBooks.withoutAudiobooks(),
+            )
+        },
+        openTabIds = openTabIds.filterNot { it in staleIds },
+        textOpenTabIds = textOpenTabIds.filterNot { it in staleIds },
+        openTabs = openTabs.withoutAudiobooks(),
+        textOpenTabs = textOpenTabs.withoutAudiobooks(),
+        activeTabBookId = activeTabBookId?.takeUnless { it in staleIds },
+        activeTextTabBookId = activeTextTabBookId?.takeUnless { it in staleIds },
+        pinnedHomeBookIds = pinnedHomeBookIds - staleIds,
+        pinnedLibraryBookIds = pinnedLibraryBookIds - staleIds,
+        selectedBookIds = selectedBookIds - staleIds,
+        booksSelectedForAdding = booksSelectedForAdding - staleIds,
+        downloadingBookIds = downloadingBookIds - staleIds,
+        uploadingBookIds = uploadingBookIds - staleIds,
+        showExternalFileSavePromptFor = showExternalFileSavePromptFor?.takeUnless { it in staleIds },
+        libraryFilters = libraryFilters.copy(
+            fileTypes = libraryFilters.fileTypes - FileType.AUDIOBOOK,
+        ),
+    )
+}
 
 fun SharedReaderScreenState.withAudiobookPosition(
     bookId: String,
@@ -463,10 +702,11 @@ fun SharedReaderScreenState.withMobileBookOpened(
             )
         },
     )
-    // Match Android: active tabs are a PDF-only affordance and opening a book must
-    // not turn the feature back on after the user disabled it.
-    val tabState = if (openedBook.type == FileType.PDF && openedState.isTabsEnabled) {
-        openedState.withMobileBookTabOpened(openedBook.id)
+    // Active tabs belong to the reader that will show them, and opening a book must not turn the
+    // feature back on after the user disabled it.
+    val tabKind = openedBook.readerTabKind()
+    val tabState = if (tabKind != null && openedState.isTabsEnabled) {
+        openedState.withMobileBookTabOpened(tabKind, openedBook.id)
     } else {
         openedState
     }
@@ -546,39 +786,106 @@ fun SharedReaderScreenState.withMobileTemporaryBookClosed(bookId: String): Share
         openTabs = openTabs.filterNot { it.id == bookId },
         openTabIds = openTabIds.filterNot { it == bookId },
         activeTabBookId = activeTabBookId?.takeUnless { it == bookId },
+        textOpenTabs = textOpenTabs.filterNot { it.id == bookId },
+        textOpenTabIds = textOpenTabIds.filterNot { it == bookId },
+        activeTextTabBookId = activeTextTabBookId?.takeUnless { it == bookId },
         selectedBookId = selectedBookId?.takeUnless { it == bookId },
         selectedUriString = selectedUriString?.takeUnless { selectedBookId == bookId },
         selectedFileType = selectedFileType.takeUnless { selectedBookId == bookId },
     )
 }
 
-fun SharedReaderScreenState.withMobileBookTabOpened(bookId: String): SharedReaderScreenState {
-    val updated = reduce(AppAction.BookTabOpened(bookId))
-    return updated.copy(
-        openTabs = updated.openTabIds.mapNotNull { id ->
-            updated.rawLibraryBooks.firstOrNull { it.id == id }
-        },
-    )
-}
+fun SharedReaderScreenState.withMobileBookTabOpened(
+    kind: ReaderTabKind,
+    bookId: String,
+): SharedReaderScreenState = reduce(AppAction.BookTabOpened(kind, bookId)).withRecomputedTabBooks()
 
-fun SharedReaderScreenState.withMobileBookClosed(bookId: String): SharedReaderScreenState {
-    val tabState = withMobileBookTabClosed(bookId)
-    return if (selectedBookId == bookId) {
-        tabState.copy(
-            selectedBookId = tabState.activeTabBookId,
-            selectedUriString = tabState.rawLibraryBooks.find { it.id == tabState.activeTabBookId }?.path,
-            selectedFileType = tabState.rawLibraryBooks.find { it.id == tabState.activeTabBookId }?.type
-        )
-    } else {
-        tabState
+/**
+ * Closes one tab in [kind] and, when that tab was the reader's active one, moves the reader to the
+ * next tab of the **same** kind. Closing a tab of the other kind never touches what is on screen.
+ */
+fun SharedReaderScreenState.withMobileBookClosed(
+    kind: ReaderTabKind,
+    bookId: String,
+): SharedReaderScreenState {
+    val tabState = withMobileBookTabClosed(kind, bookId)
+    if (selectedBookId != bookId) return tabState
+    val nextBook = tabState.activeTabFor(kind)?.let { nextId ->
+        tabState.rawLibraryBooks.firstOrNull { it.id == nextId }
     }
+    return tabState.copy(
+        selectedBookId = nextBook?.id,
+        selectedUriString = nextBook?.path,
+        selectedFileType = nextBook?.type,
+    )
 }
 
-fun SharedReaderScreenState.withMobileBookTabClosed(bookId: String): SharedReaderScreenState {
-    val updated = reduce(AppAction.BookTabClosed(bookId))
-    return updated.copy(
-        openTabs = updated.openTabIds.mapNotNull { id ->
-            updated.rawLibraryBooks.firstOrNull { it.id == id }
-        },
-    )
+fun SharedReaderScreenState.withMobileBookTabClosed(
+    kind: ReaderTabKind,
+    bookId: String,
+): SharedReaderScreenState = reduce(AppAction.BookTabClosed(kind, bookId)).withRecomputedTabBooks()
+
+fun SharedReaderScreenState.withMobileBookTabsClosed(kind: ReaderTabKind): SharedReaderScreenState =
+    reduce(AppAction.BookTabsClosed(kind)).withRecomputedTabBooks()
+
+/**
+ * Applies the tab order a finished drag produced for [kind], which is also the order the reader's
+ * tab strip shows. Reordering keeps the readers' active tabs untouched.
+ */
+fun SharedReaderScreenState.withMobileTabsReordered(
+    kind: ReaderTabKind,
+    orderedBookIds: List<String>,
+): SharedReaderScreenState =
+    reduce(AppAction.BookTabsReordered(kind, orderedBookIds)).withRecomputedTabBooks()
+
+/**
+ * Disabling tabs parks each set on its active tab instead of forgetting it, so re-enabling
+ * restores both readers. The shared reducer owns the rule; this wrapper only keeps the derived
+ * book lists in step.
+ */
+fun SharedReaderScreenState.withMobileTabsEnabled(enabled: Boolean): SharedReaderScreenState =
+    reduce(AppAction.TabsEnabledChanged(enabled)).withRecomputedTabBooks()
+
+/**
+ * Drops tab ids that no longer exist in the library and enforces [MAX_OPEN_TABS_PER_KIND] per set,
+ * mirroring Android's `reconcileTabState` before every tab open/switch/close. Passive pruning only:
+ * the reader selection is left to the explicit close/remove paths.
+ */
+fun SharedReaderScreenState.withReconciledMobileTabs(
+    maxOpenTabs: Int = MAX_OPEN_TABS_PER_KIND,
+): SharedReaderScreenState {
+    val availableIds = rawLibraryBooks.mapTo(mutableSetOf()) { it.id }
+    val fixedLayout = AppTabGroup(openTabIds, activeTabBookId).reconciled(availableIds, maxOpenTabs)
+    val text = AppTabGroup(textOpenTabIds, activeTextTabBookId).reconciled(availableIds, maxOpenTabs)
+    if (
+        fixedLayout.openBookIds == openTabIds &&
+        fixedLayout.activeBookId == activeTabBookId &&
+        text.openBookIds == textOpenTabIds &&
+        text.activeBookId == activeTextTabBookId
+    ) {
+        return this
+    }
+    return copy(
+        openTabIds = fixedLayout.openBookIds,
+        activeTabBookId = fixedLayout.activeBookId,
+        textOpenTabIds = text.openBookIds,
+        activeTextTabBookId = text.activeBookId,
+    ).withRecomputedTabBooks()
+}
+
+/** Rebuilds both derived tab book lists from their ids after a tab-state change. */
+private fun SharedReaderScreenState.withRecomputedTabBooks(): SharedReaderScreenState = copy(
+    openTabs = openTabIds.mapNotNull { id -> rawLibraryBooks.firstOrNull { it.id == id } },
+    textOpenTabs = textOpenTabIds.mapNotNull { id -> rawLibraryBooks.firstOrNull { it.id == id } },
+)
+
+/** The tab [kind]'s reader is showing, which is not always the book the app is showing. */
+fun SharedReaderScreenState.activeTabFor(kind: ReaderTabKind): String? = when (kind) {
+    ReaderTabKind.FIXED_LAYOUT -> activeTabBookId
+    ReaderTabKind.TEXT -> activeTextTabBookId
+}
+
+fun SharedReaderScreenState.openTabIdsFor(kind: ReaderTabKind): List<String> = when (kind) {
+    ReaderTabKind.FIXED_LAYOUT -> openTabIds
+    ReaderTabKind.TEXT -> textOpenTabIds
 }

@@ -2,12 +2,14 @@ package com.aryan.reader.tts
 
 import android.content.Context
 import android.os.Bundle
+import com.aryan.reader.shared.tts.createTextToSpeechOrNull
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.util.UnstableApi
+import com.aryan.reader.BuildConfig
 import com.aryan.reader.PREF_NATIVE_TTS_VOICE
 import com.aryan.reader.epubreader.loadTtsPitch
 import com.aryan.reader.epubreader.loadTtsSpeechRate
@@ -43,8 +45,16 @@ internal class SharedMobileEpubTtsAdapter(context: Context) : SharedMobileEpubLo
     private var sessionId = 0L
     private var chunks: List<ReaderTtsChunk> = emptyList()
     private var pendingPauseOnStart = false
-    private var lastFinished = false
+    // Service-side completion event counter (monotonic). The boolean edge it replaces could be
+    // missed by a coalesced emission, which silently ended chapter chaining.
+    private var lastServiceCompletionCount = 0L
+    // Session identity, so a surface sharing this engine can tell its own session
+    // apart from another surface's. Android benchmark: `TtsState.playbackSource`.
+    private var activePlaybackSource: String? = null
+    private var activeBookId: String? = null
+    private var activeTotalChapters: Int = 0
     private var previewEngine: TextToSpeech? = null
+    private var enumerationEngine: TextToSpeech? = null
 
     override var state by mutableStateOf(SharedMobileEpubLocalTtsState.IDLE)
         private set
@@ -73,8 +83,9 @@ internal class SharedMobileEpubTtsAdapter(context: Context) : SharedMobileEpubLo
         scope.launch {
             controller.ttsState.collectLatest { serviceState ->
                 errorMessage = serviceState.errorMessage
-                if (serviceState.sessionFinished && !lastFinished) completionCount += 1
-                lastFinished = serviceState.sessionFinished
+                val completionDelta = serviceState.completionCount - lastServiceCompletionCount
+                if (completionDelta > 0) completionCount += completionDelta
+                lastServiceCompletionCount = serviceState.completionCount
                 val hasSession = sharedMobileTtsHasActiveSession(
                     isPlaying = serviceState.isPlaying,
                     isLoading = serviceState.isLoading,
@@ -101,16 +112,30 @@ internal class SharedMobileEpubTtsAdapter(context: Context) : SharedMobileEpubLo
     // Android parity: merely opening a reader must not bind or warm the TTS service.
     override fun prepare() = Unit
 
+    override val playbackSource: String? get() = activePlaybackSource
+    override val sessionBookId: String? get() = activeBookId
+    override val sessionTotalChapters: Int get() = activeTotalChapters
+    // TtsPlaybackManager reports the spoken word position on its state stream; the reader does
+    // not need it, so it is not mirrored here.
+    override val currentSpokenOffset: Int get() = 0
+
     override fun start(
         chunks: List<ReaderTtsChunk>,
         bookTitle: String,
         bookId: String?,
         startChunkIndex: Int,
         playWhenReady: Boolean,
+        playbackSource: String?,
+        totalChapters: Int,
+        continueSession: Boolean,
+        authToken: String?,
     ) {
         val readable = chunks.filter { it.spokenText.isNotBlank() }
         if (readable.isEmpty()) return
         this.chunks = readable
+        activePlaybackSource = playbackSource
+        activeBookId = bookId
+        activeTotalChapters = totalChapters
         sessionId += 1
         isSessionActive = true
         pendingPauseOnStart = !playWhenReady
@@ -172,23 +197,41 @@ internal class SharedMobileEpubTtsAdapter(context: Context) : SharedMobileEpubLo
         }.apply()
     }
 
+    /**
+     * Fills [availableVoices] without speaking.
+     *
+     * The shared settings sheet enumerates the device voices when it opens, but the engine itself
+     * must not: a reader or an AI dialog holding one would otherwise warm TextToSpeech for a sheet
+     * nobody opened, which is the contract this adapter's construction keeps. OFFLINE builds cannot
+     * use a network-backed voice, so those are hidden here and a saved pick that needs the network
+     * is cleared for the host to persist through its own seam — Reader and Listen store the device
+     * voice separately, so the adapter must not write the pref itself.
+     */
+    fun loadAvailableVoices(onSavedVoiceUnavailable: (String?) -> Unit = {}) {
+        if (enumerationEngine != null) return
+        enumerationEngine = createTextToSpeechOrNull(appContext) { status ->
+            val engine = enumerationEngine ?: return@createTextToSpeechOrNull
+            if (status != TextToSpeech.SUCCESS) return@createTextToSpeechOrNull
+            availableVoices = engine.selectableVoices()
+            val saved = selectedVoiceIdentifier
+            if (BuildConfig.IS_OFFLINE && saved != null &&
+                engine.voices.orEmpty().any { it.name == saved && it.isNetworkConnectionRequired }
+            ) {
+                // An OFFLINE build must not keep offering a voice it cannot speak with. This clears
+                // the reader's key (the one this adapter owns) and reports the surviving selection
+                // so the host can persist it through the prefs its surface owns instead.
+                setVoice(null)
+                onSavedVoiceUnavailable(selectedVoiceIdentifier)
+            }
+        }
+    }
+
     override fun previewVoice(identifier: String?) {
         previewEngine?.shutdown()
-        previewEngine = TextToSpeech(appContext) { status ->
-            val engine = previewEngine ?: return@TextToSpeech
-            if (status != TextToSpeech.SUCCESS) return@TextToSpeech
-            availableVoices = engine.voices.orEmpty().map { voice ->
-                val locale = voice.locale
-                SharedMobileEpubVoice(
-                    identifier = voice.name,
-                    name = voice.name,
-                    language = locale?.displayName?.takeIf { it.isNotBlank() }
-                        ?: runCatching { locale?.toLanguageTag() }.getOrNull()?.takeIf { it.isNotBlank() }
-                        ?: voice.name,
-                    languageTag = runCatching { locale?.toLanguageTag().orEmpty() }.getOrDefault(""),
-                    quality = sharedMobileEpubVoiceQualityForAndroidQuality(voice.quality),
-                )
-            }.sortedForTtsDisplay()
+        previewEngine = createTextToSpeechOrNull(appContext) { status ->
+            val engine = previewEngine ?: return@createTextToSpeechOrNull
+            if (status != TextToSpeech.SUCCESS) return@createTextToSpeechOrNull
+            availableVoices = engine.selectableVoices()
             identifier?.let { id -> engine.voices?.firstOrNull { it.name == id } }?.let { engine.voice = it }
             engine.setSpeechRate(speechRate)
             engine.setPitch(speechPitch)
@@ -208,11 +251,16 @@ internal class SharedMobileEpubTtsAdapter(context: Context) : SharedMobileEpubLo
         chunks = emptyList()
         progress = ReaderTtsProgress()
         isSessionActive = false
+        // Clearing the session tag is what lets another surface claim the engine next.
+        activePlaybackSource = null
+        activeBookId = null
+        activeTotalChapters = 0
         state = SharedMobileEpubLocalTtsState.IDLE
     }
 
     override fun release() {
         releasePreviewEngine()
+        releaseEnumerationEngine()
         controller.release()
         scope.cancel()
     }
@@ -223,10 +271,39 @@ internal class SharedMobileEpubTtsAdapter(context: Context) : SharedMobileEpubLo
         engine?.shutdown()
     }
 
+    private fun releaseEnumerationEngine() {
+        val engine = enumerationEngine
+        enumerationEngine = null
+        engine?.shutdown()
+    }
+
     private companion object {
         const val PreviewId = "shared-reader-preview"
     }
 }
+
+/** Device voices this build can offer, in display order. OFFLINE hides network-backed ones. */
+private fun TextToSpeech.selectableVoices(): List<SharedMobileEpubVoice> =
+    voices.orEmpty()
+        .filter { !BuildConfig.IS_OFFLINE || !it.isNetworkConnectionRequired }
+        .map { voice ->
+            // Android benchmark (DeviceVoicesTab): the row headline is the locale's display name,
+            // not the engine's `voice.name` ("en-us-x-sfg#female_1-local"), and the language filter
+            // groups by display *language* ("English"). The shared row renders these as
+            // "headline / subtitle" exactly like iOS does for its human-readable voice names.
+            val locale = voice.locale
+            val displayName = locale?.displayName?.takeIf { it.isNotBlank() }
+                ?: runCatching { locale?.toLanguageTag() }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: voice.name
+            SharedMobileEpubVoice(
+                identifier = voice.name,
+                name = displayName,
+                language = locale?.displayLanguage?.takeIf { it.isNotBlank() } ?: displayName,
+                languageTag = runCatching { locale?.toLanguageTag().orEmpty() }.getOrDefault(""),
+                quality = sharedMobileEpubVoiceQualityForAndroidQuality(voice.quality),
+            )
+        }
+        .sortedForTtsDisplay()
 
 internal fun sharedMobileTtsHasActiveSession(
     isPlaying: Boolean,

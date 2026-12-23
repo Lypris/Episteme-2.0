@@ -20,6 +20,7 @@
 package com.aryan.reader.paginatedreader
 
 import android.content.Context
+import com.aryan.reader.shared.reader.ReaderTypographyLayer
 import android.os.Build
 import timber.log.Timber
 import androidx.annotation.RequiresApi
@@ -37,9 +38,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.isSpecified
+import com.aryan.reader.shared.AndroidEpubFormatBenchmark
 import com.aryan.reader.shared.SearchResult
 import com.aryan.reader.applyBookReplacementsToHtmlDocument
 import com.aryan.reader.epub.EpubChapter
+import com.aryan.reader.epub.EpubFragmentLookup
 import com.aryan.reader.epub.contentFilePath
 import com.aryan.reader.epub.plainTextCharacterCount
 import com.aryan.reader.paginatedreader.data.BookCacheDao
@@ -56,7 +59,7 @@ import com.aryan.reader.paginatedreader.data.SerializableEpubChapter
 import com.aryan.reader.shared.ReaderBookReplacementPreferences
 import com.aryan.reader.shared.ReaderBookReplacementPreferencesJson
 import com.aryan.reader.tts.PageCharacterRange
-import com.aryan.reader.tts.splitTextIntoChunks
+import com.aryan.reader.tts.splitTextIntoChunksWithSourceOffsets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -186,9 +189,8 @@ class BookPaginator(
     private val allFontFaces: List<FontFaceInfo>,
     private val context: Context,
     private val mathMLRenderer: MathMLRenderer,
-    private val userTextAlign: TextAlign?,
-    private val paragraphGapMultiplier: Float,
-    private val userLineHeightMultiplier: Float,
+    /** The reader's own typography, applied over the publication's rules. */
+    private val typography: ReaderTypographyLayer,
     private val imageSizeMultiplier: Float,
     private val hideImages: Boolean = false,
     private val verticalMarginMultiplier: Float,
@@ -389,8 +391,8 @@ class BookPaginator(
                 "letterSpacing" to textStyle.letterSpacing.value,
                 "density" to density.density,
                 "fontScale" to density.fontScale,
-                "textAlign" to userTextAlign,
-                "paragraphGap" to paragraphGapMultiplier,
+                "textAlign" to typography.textAlign,
+                "paragraphGap" to typography.paragraphGapMultiplier,
                 "imageScale" to imageSizeMultiplier,
                 "hideImages" to hideImages,
                 "verticalMargin" to verticalMarginMultiplier,
@@ -526,50 +528,60 @@ class BookPaginator(
         }.getOrDefault(0L)
     }
 
-    private suspend fun loadCachedPagesForChapter(chapter: EpubChapter, chapterIndex: Int): List<Page>? {
-        val cachedPages = bookCacheDao.getPageCache(bookId, currentConfigHash, chapterIndex) ?: run {
-            Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
-                "page_cache_lookup result=miss chapter=$chapterIndex configHash=$currentConfigHash"
-            )
-            return null
-        }
-        val expectedContentVersion = chapterContentVersion(chapter)
-        val isCompatible = cachedPages.processingVersion == LATEST_PROCESSING_VERSION &&
-            cachedPages.pageCacheVersion == LATEST_PAGE_CACHE_VERSION &&
-            cachedPages.contentVersion == expectedContentVersion
-
-        if (!isCompatible) {
-            Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
-                "page_cache_lookup result=stale chapter=$chapterIndex " +
-                    "cachedProcessing=${cachedPages.processingVersion} expectedProcessing=$LATEST_PROCESSING_VERSION " +
-                    "cachedPageCache=${cachedPages.pageCacheVersion} expectedPageCache=$LATEST_PAGE_CACHE_VERSION " +
-                    "cachedContent=${cachedPages.contentVersion} expectedContent=$expectedContentVersion"
-            )
-            Timber.d("Page cache stale for chapter $chapterIndex. Ignoring cached pages.")
-            return null
-        }
-
-        return try {
-            val pages = proto.decodeFromByteArray<List<Page>>(cachedPages.pagesProto)
-            if (pages.size != cachedPages.pageCount) {
-                Timber.w("Page cache count mismatch for chapter $chapterIndex. Ignoring cached pages.")
-                null
-            } else {
-                applyPageRuntimeIndexes(chapterIndex, pages)
-                updatePageCountsOnMain(chapterIndex, pages.size)
-                pageCache.put(chapterIndex, pages)
+    /**
+     * Loads a chapter's measured pages from the persistent cache, pinned off the caller's dispatcher.
+     *
+     * Decoding the cached [Page] list is whole-chapter work (protobuf + [applyPageRuntimeIndexes]),
+     * and [chapterContentVersion] CRCs the chapter's backing file first, so this must never run on the
+     * caller's dispatcher: `BookPaginator`'s init coroutine inherits the reader's
+     * `rememberCoroutineScope()` and therefore resumes on `AndroidUiDispatcher.Main`
+     * (docs/crashlytics-triage.md#139). Same reasoning as [ensureChapterPaginated] in #97.
+     */
+    private suspend fun loadCachedPagesForChapter(chapter: EpubChapter, chapterIndex: Int): List<Page>? =
+        withContext(Dispatchers.IO) {
+            val cachedPages = bookCacheDao.getPageCache(bookId, currentConfigHash, chapterIndex) ?: run {
                 Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
-                    "page_cache_lookup result=hit chapter=$chapterIndex configHash=$currentConfigHash " +
-                        pages.readerPagesLinkDiagSummary()
+                    "page_cache_lookup result=miss chapter=$chapterIndex configHash=$currentConfigHash"
                 )
-                Timber.i("Page cache HIT for chapter $chapterIndex. Loaded ${pages.size} measured pages.")
-                pages
+                return@withContext null
             }
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to deserialize page cache for chapter $chapterIndex")
-            null
+            val expectedContentVersion = chapterContentVersion(chapter)
+            val isCompatible = cachedPages.processingVersion == LATEST_PROCESSING_VERSION &&
+                cachedPages.pageCacheVersion == LATEST_PAGE_CACHE_VERSION &&
+                cachedPages.contentVersion == expectedContentVersion
+
+            if (!isCompatible) {
+                Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
+                    "page_cache_lookup result=stale chapter=$chapterIndex " +
+                        "cachedProcessing=${cachedPages.processingVersion} expectedProcessing=$LATEST_PROCESSING_VERSION " +
+                        "cachedPageCache=${cachedPages.pageCacheVersion} expectedPageCache=$LATEST_PAGE_CACHE_VERSION " +
+                        "cachedContent=${cachedPages.contentVersion} expectedContent=$expectedContentVersion"
+                )
+                Timber.d("Page cache stale for chapter $chapterIndex. Ignoring cached pages.")
+                return@withContext null
+            }
+
+            try {
+                val pages = proto.decodeFromByteArray<List<Page>>(cachedPages.pagesProto)
+                if (pages.size != cachedPages.pageCount) {
+                    Timber.w("Page cache count mismatch for chapter $chapterIndex. Ignoring cached pages.")
+                    null
+                } else {
+                    applyPageRuntimeIndexes(chapterIndex, pages)
+                    updatePageCountsOnMain(chapterIndex, pages.size)
+                    pageCache.put(chapterIndex, pages)
+                    Timber.tag(TAG_PAGINATED_LINK_DIAG).d(
+                        "page_cache_lookup result=hit chapter=$chapterIndex configHash=$currentConfigHash " +
+                            pages.readerPagesLinkDiagSummary()
+                    )
+                    Timber.i("Page cache HIT for chapter $chapterIndex. Loaded ${pages.size} measured pages.")
+                    pages
+                }
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to deserialize page cache for chapter $chapterIndex")
+                null
+            }
         }
-    }
 
     private suspend fun savePageCache(chapter: EpubChapter, chapterIndex: Int, pages: List<Page>) {
         // Once accurate pages exist, finish their atomic persistence even if the reader closes.
@@ -710,32 +722,43 @@ class BookPaginator(
         }
     }
 
-    private suspend fun ensureChapterPaginated(chapterIndex: Int): List<Page>? {
-        coroutineContext.ensureActive()
-        if (isDisposed()) return null
-        if (chapterIndex !in chapters.indices) {
-            Timber.w("ensureChapterPaginated: Ignoring invalid chapter index $chapterIndex.")
-            return null
-        }
+    /**
+     * Paginates [chapterIndex] unless it is already cached, pinned off the caller's dispatcher.
+     *
+     * Pagination is the heaviest work the reader does: every block is laid out, and a table whose
+     * row overruns its page runs a split search that re-lays out cell text. Callers include
+     * main-thread coroutines (the TTS/media-overlay entry points are launched from
+     * `rememberCoroutineScope()`), so the pin lives here rather than in each of them: a caller's
+     * dispatcher must not be able to put a whole chapter's layout on the main thread. Same contract
+     * as the parse pipeline in [getBlocksForChapter] (see BookPaginatorThreadingTest).
+     */
+    private suspend fun ensureChapterPaginated(chapterIndex: Int): List<Page>? =
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            if (isDisposed()) return@withContext null
+            if (chapterIndex !in chapters.indices) {
+                Timber.w("ensureChapterPaginated: Ignoring invalid chapter index $chapterIndex.")
+                return@withContext null
+            }
 
-        pageCache[chapterIndex]?.let {
-            Timber.tag(TAG_STABLE_PAGE_NAV)
-                .d("ensure_chapter hit_memory chapter=$chapterIndex pages=${it.size}")
-            return it
-        }
+            pageCache[chapterIndex]?.let {
+                Timber.tag(TAG_STABLE_PAGE_NAV)
+                    .d("ensure_chapter hit_memory chapter=$chapterIndex pages=${it.size}")
+                return@withContext it
+            }
 
-        val lock = chapterPaginationLocks.computeIfAbsent(chapterIndex) { Mutex() }
-        return lock.withLock {
-            pageCache[chapterIndex]?.also {
-                Timber.tag(TAG_STABLE_PAGE_NAV)
-                    .d("ensure_chapter hit_after_wait chapter=$chapterIndex pages=${it.size}")
-            } ?: run {
-                Timber.tag(TAG_STABLE_PAGE_NAV)
-                    .d("ensure_chapter paginate chapter=$chapterIndex finalized=${chapterIndex in finalizedChapterCounts}")
-                paginateChapter(chapterIndex)
+            val lock = chapterPaginationLocks.computeIfAbsent(chapterIndex) { Mutex() }
+            lock.withLock {
+                pageCache[chapterIndex]?.also {
+                    Timber.tag(TAG_STABLE_PAGE_NAV)
+                        .d("ensure_chapter hit_after_wait chapter=$chapterIndex pages=${it.size}")
+                } ?: run {
+                    Timber.tag(TAG_STABLE_PAGE_NAV)
+                        .d("ensure_chapter paginate chapter=$chapterIndex finalized=${chapterIndex in finalizedChapterCounts}")
+                    paginateChapter(chapterIndex)
+                }
             }
         }
-    }
 
     private suspend fun getCachedBlocksForChapter(chapter: EpubChapter, chapterIndex: Int): List<ContentBlock> {
         blockCache[chapterIndex]?.let {
@@ -847,58 +870,60 @@ class BookPaginator(
         targetPage to locator
     }
 
-    suspend fun getTtsChunksForChapter(chapterIndex: Int, startingFromPageInChapter: Int = 0): List<TtsChunk>? {
-        val pages = ensureChapterPaginated(chapterIndex)
-        if (pages.isNullOrEmpty()) {
-            Timber.w("PAGINATOR: Chapter $chapterIndex has no pages or could not be paginated.")
-            return null
-        }
+    /**
+     * Every TTS chunk of [chapterIndex], built off the caller's dispatcher.
+     *
+     * Both halves are heavy - pagination, then splitting every text block into chunks - and the
+     * callers are UI coroutines (`rememberCoroutineScope()` in EpubReaderScreen, viewModelScope
+     * elsewhere), so the whole body is pinned rather than just the pagination it happens to start
+     * with. A chunk list is only ever consumed after this returns, so nothing needs main.
+     */
+    suspend fun getTtsChunksForChapter(chapterIndex: Int, startingFromPageInChapter: Int = 0): List<TtsChunk>? =
+        withContext(Dispatchers.IO) {
+            val pages = ensureChapterPaginated(chapterIndex)
+            if (pages.isNullOrEmpty()) {
+                Timber.w("PAGINATOR: Chapter $chapterIndex has no pages or could not be paginated.")
+                return@withContext null
+            }
 
-        val blocks = pages.drop(startingFromPageInChapter).flatMap { it.content }
+            val blocks = pages.drop(startingFromPageInChapter).flatMap { it.content }
 
-        if (blocks.isEmpty()) {
-            Timber.w("PAGINATOR: Chapter $chapterIndex from page $startingFromPageInChapter has no blocks.")
-            return null
-        }
+            if (blocks.isEmpty()) {
+                Timber.w("PAGINATOR: Chapter $chapterIndex from page $startingFromPageInChapter has no blocks.")
+                return@withContext null
+            }
 
-        val allTtsChunks = mutableListOf<TtsChunk>()
+            val allTtsChunks = mutableListOf<TtsChunk>()
 
-        val textBlocks = getAllTextBlocks(blocks)
+            val textBlocks = getAllTextBlocks(blocks)
 
-        textBlocks.forEach { block ->
-            if (block.cfi != null) {
-                val blockText = block.content.text
-                if (blockText.isNotBlank()) {
-                    val textChunksInBlock = splitTextIntoChunks(blockText)
+            textBlocks.forEach { block ->
+                if (block.cfi != null) {
+                    val blockText = block.content.text
+                    if (blockText.isNotBlank()) {
+                        // Offsets come from the splitter rather than a search for each chunk's first
+                        // word: a search drifts by the whitespace the split removed, and every stored
+                        // offset then points earlier than the text it names.
+                        val chunkSpans = splitTextIntoChunksWithSourceOffsets(blockText)
 
-                    var currentSearchIndex = 0
-                    textChunksInBlock.forEach { chunkText ->
-                        val firstWord = chunkText.trim().substringBefore(' ')
-                        val relativeOffset = if (firstWord.isNotEmpty()) {
-                            val idx = blockText.indexOf(firstWord, currentSearchIndex)
-                            if (idx != -1) idx else currentSearchIndex
-                        } else {
-                            currentSearchIndex
+                        chunkSpans.forEach { span ->
+                            val chunk = TtsChunk(
+                                text = span.text,
+                                sourceCfi = block.cfi!!,
+                                startOffsetInSource = block.startCharOffsetInSource + span.startOffsetInSource
+                            )
+                            allTtsChunks.add(chunk)
                         }
-
-                        val chunk = TtsChunk(
-                            text = chunkText,
-                            sourceCfi = block.cfi!!,
-                            startOffsetInSource = block.startCharOffsetInSource + relativeOffset
-                        )
-                        allTtsChunks.add(chunk)
-                        currentSearchIndex = relativeOffset + chunkText.length
+                    } else {
+                        Timber.d("PAGINATOR: Skipping blank text block. CFI: ${block.cfi}, startOffset: ${block.startCharOffsetInSource}")
                     }
                 } else {
-                    Timber.d("PAGINATOR: Skipping blank text block. CFI: ${block.cfi}, startOffset: ${block.startCharOffsetInSource}")
+                    Timber.w("PAGINATOR: Skipping text block with null CFI. Text: '${block.content.text.take(70).replace("\n", " ")}...'")
                 }
-            } else {
-                Timber.w("PAGINATOR: Skipping text block with null CFI. Text: '${block.content.text.take(70).replace("\n", " ")}...'")
             }
+            Timber.i("PAGINATOR: Generated ${allTtsChunks.size} TTS chunks for chapter $chapterIndex starting from page $startingFromPageInChapter.")
+            allTtsChunks
         }
-        Timber.i("PAGINATOR: Generated ${allTtsChunks.size} TTS chunks for chapter $chapterIndex starting from page $startingFromPageInChapter.")
-        return allTtsChunks
-    }
 
     private fun enqueueBookProcessingWork() {
         if (isDisposed()) return
@@ -949,9 +974,7 @@ class BookPaginator(
             themeTextColor = themeTextColor,
             chapterAbsPath = chapter.absPath,
             extractionBasePath = extractionBasePath,
-            userTextAlign = userTextAlign,
-            paragraphGapMultiplier = paragraphGapMultiplier,
-            userLineHeightMultiplier = userLineHeightMultiplier,
+            typography = typography,
             adaptThemeColors = false
         )
 
@@ -1330,6 +1353,17 @@ class BookPaginator(
         }
     }
 
+    override suspend fun getChapterTextBlocks(chapterIndex: Int): List<TextContentBlock>? {
+        if (isDisposed()) return null
+        val chapter = chapters.getOrNull(chapterIndex) ?: return null
+        // A chapter's text is not necessarily top level: a publication that wraps its body in a
+        // flex column (Exhalation does) holds every paragraph as a container child. Filtering the
+        // top-level blocks found no text at all, so the highlight index was never built for those
+        // chapters and nothing painted — while the sidebar still listed the highlights. Descend
+        // the way the page scope does, so both sides index the same blocks.
+        return getBlocksForChapter(chapter, chapterIndex).extractTextBlocks()
+    }
+
     override fun findChapterIndexForPage(pageIndex: Int): Int? {
         if (pageIndex !in 0..<totalPageCount) {
             Timber.w("findChapterIndexForPage: pageIndex $pageIndex is out of bounds (Total: $totalPageCount)."
@@ -1622,12 +1656,16 @@ class BookPaginator(
             return@withContext findStableChapterStartPage(chapterIndex)
         }
 
-        // 1. QUICK LOOKUP: Check the Anchor Index first
+        // 1. QUICK LOOKUP: Check the Anchor Index first. The index is keyed by book + anchor id
+        // only, so a repeated id elsewhere in the book (or a row cached before this chapter was
+        // split) must never redirect the jump away from the chapter the caller asked for: the
+        // caller's chapter is authoritative and the index supplies a block hint only.
         val indexEntry = bookCacheDao.getAnchorIndex(bookId, anchor)
+            ?.takeIf { it.chapterIndex == chapterIndex && it.chapterIndex in chapters.indices }
 
         val (targetChapter, targetBlock) = if (indexEntry != null) {
             Timber.tag("TOC_NAV_DEBUG").i("Index HIT: Anchor '$anchor' is in Chapter ${indexEntry.chapterIndex}, Block ${indexEntry.blockIndex}")
-            indexEntry.chapterIndex to indexEntry.blockIndex
+            chapterIndex to indexEntry.blockIndex
         } else {
             Timber.tag("TOC_NAV_DEBUG").w("Index MISS: Falling back to linear scan for '$anchor' in Chapter $chapterIndex")
             chapterIndex to null
@@ -1688,12 +1726,12 @@ class BookPaginator(
             return@withContext locator
         }
 
+        // Same rule as findStablePageForAnchor: only an index row that agrees with the requested
+        // chapter is a usable hint, otherwise the row is stale or belongs to a repeated id.
         val indexEntry = bookCacheDao.getAnchorIndex(bookId, anchor)
-        val targetChapter = indexEntry?.chapterIndex ?: chapterIndex
-        val chapter = chapters.getOrNull(targetChapter) ?: return@withContext null
-        val blocks = getCachedBlocksForChapter(chapter, targetChapter)
+            ?.takeIf { it.chapterIndex == chapterIndex }
 
-        findLocatorForAnchorInBlocks(targetChapter, anchor, blocks)
+        findLocatorForAnchorInBlocks(chapterIndex, anchor, requestedBlocks)
             ?: indexEntry?.let { Locator(it.chapterIndex, it.blockIndex, 0) }
     }
 
@@ -1768,15 +1806,8 @@ class BookPaginator(
     suspend fun findStablePageForHref(currentChapterAbsPath: String, href: String): Int? = withContext(Dispatchers.IO) {
         Timber.i("Navigating to href: '$href' from chapter: '$currentChapterAbsPath'")
 
-        val (targetChapterPath, anchor) = resolveHref(currentChapterAbsPath, href)
-        if (targetChapterPath == null) {
+        val (targetChapterIndex, anchor) = resolveChapterAndAnchorForHref(currentChapterAbsPath, href) ?: run {
             Timber.w("Could not resolve href '$href' to a valid chapter path.")
-            return@withContext null
-        }
-
-        val targetChapterIndex = chapters.indexOfFirst { it.absPath == targetChapterPath }
-        if (targetChapterIndex == -1) {
-            Timber.w("Could not find chapter for path: $targetChapterPath")
             return@withContext null
         }
 
@@ -1784,21 +1815,51 @@ class BookPaginator(
     }
 
     suspend fun findStableLocatorForHref(currentChapterAbsPath: String, href: String): Locator? = withContext(Dispatchers.IO) {
-        val (targetChapterPath, anchor) = resolveHref(currentChapterAbsPath, href)
-        if (targetChapterPath == null) {
+        val (targetChapterIndex, anchor) = resolveChapterAndAnchorForHref(currentChapterAbsPath, href) ?: run {
             Timber.w("Could not resolve href '$href' to a valid chapter path.")
-            return@withContext null
-        }
-
-        val targetChapterIndex = chapters.indexOfFirst { it.absPath == targetChapterPath }
-        if (targetChapterIndex == -1) {
-            Timber.w("Could not find chapter for path: $targetChapterPath")
             return@withContext null
         }
 
         findStableLocatorForAnchor(targetChapterIndex, anchor)
     }
 
+    /**
+     * The chapter an href lands in, plus its anchor.
+     *
+     * The path is a hint, not the destination: a Word TOC page and the headings it points
+     * at become separate chapters, and office imports give no page a `baseHref` at all. When
+     * the path's chapter does not define the anchor (or the path matches no chapter), the
+     * anchor identifies the right chapter by itself.
+     */
+    private fun resolveChapterAndAnchorForHref(
+        currentChapterAbsPath: String,
+        href: String,
+    ): Pair<Int, String?>? {
+        val (targetChapterPath, anchor) = resolveHref(currentChapterAbsPath, href)
+        val pathChapterIndex = targetChapterPath
+            ?.let { path -> chapters.indexOfFirst { it.absPath == path } }
+            ?.takeIf { it >= 0 }
+        val anchorChapterIndex = anchor?.let { value ->
+            EpubFragmentLookup.findChapterIndexContainingAnchor(
+                chapters = chapters,
+                extractionBasePath = extractionBasePath,
+                anchor = value,
+                preferredIndex = pathChapterIndex,
+            )
+        }
+        val chapterIndex = anchorChapterIndex ?: pathChapterIndex ?: return null
+        return chapterIndex to anchor
+    }
+
+    /**
+     * Page for a search hit.
+     *
+     * The locator path already resolves the hit in the paginator's own text
+     * (word-start ordinal, then the hit's quote when the texts drifted), so the
+     * old block-by-block re-count is gone: it used raw substring matching, only
+     * looked at four block types, and silently fell back to the chapter's first
+     * page — which is what made footnote/endnote hits page backwards.
+     */
     suspend fun findStablePageForSearchResult(result: SearchResult): Int? = withContext(Dispatchers.IO) {
         val targetChapterIndex = result.locationInSource
         Timber.i("Finding page for search result: '${result.query}' in chapter $targetChapterIndex")
@@ -1810,46 +1871,10 @@ class BookPaginator(
             }
         }
 
-        val chapterPages = ensureChapterPaginated(targetChapterIndex)
+        // Last resort: land inside the hit's chapter instead of claiming a page.
         val chapterStartPage = ensureStableStartPageForChapter(targetChapterIndex)
-
-        if (chapterPages == null || chapterStartPage == null) {
-            Timber.e("Search result navigation failed: Could not stabilize target chapter $targetChapterIndex.")
-            return@withContext null
-        }
-
-        var targetPageInChapter = 0
-        var occurrenceCount = 0
-
-        pageLoop@ for ((pageIndex, page) in chapterPages.withIndex()) {
-            for (block in page.content) {
-                val textToSearch = when (block) {
-                    is ParagraphBlock -> block.content.text
-                    is HeaderBlock -> block.content.text
-                    is QuoteBlock -> block.content.text
-                    is ListItemBlock -> block.content.text
-                    else -> null
-                }
-
-                if (textToSearch != null) {
-                    var lastIndex = -1
-                    while (true) {
-                        lastIndex = textToSearch.indexOf(result.query, startIndex = lastIndex + 1, ignoreCase = true)
-                        if (lastIndex == -1) break
-
-                        if (occurrenceCount == result.occurrenceIndexInLocation) {
-                            targetPageInChapter = pageIndex
-                            Timber.i("Found search result '${result.query}' at occurrence ${result.occurrenceIndexInLocation} on page $pageIndex of chapter $targetChapterIndex")
-                            break@pageLoop
-                        }
-                        occurrenceCount++
-                    }
-                }
-            }
-        }
-        val finalPageIndex = chapterStartPage + targetPageInChapter
-        Timber.i("Search result found. Final page index: $finalPageIndex")
-        finalPageIndex
+        Timber.w("Search result '${result.query}' unresolved in chapter $targetChapterIndex; landing at chapter start $chapterStartPage")
+        chapterStartPage
     }
 
     suspend fun findStableLocatorForSearchResult(result: SearchResult): Locator? = withContext(Dispatchers.IO) {

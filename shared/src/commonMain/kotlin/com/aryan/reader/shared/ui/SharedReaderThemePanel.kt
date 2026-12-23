@@ -13,9 +13,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import com.aryan.reader.shared.ui.whitebear.Switch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,8 +28,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aryan.reader.shared.LocalEInkDisplay
 import com.aryan.reader.shared.ReaderTheme
 import com.aryan.reader.shared.pdf.PdfReverseColorMode
+import com.aryan.reader.shared.toEInkGrey
 import kotlin.math.roundToInt
 
 data class SharedReaderThemePanelLabels(
@@ -43,12 +48,20 @@ data class SharedReaderThemePanelLabels(
     val edit: String,
     val delete: String,
     val preview: String,
-    val reverseColors: String = "Reverse colors",
+    val reverseColors: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_reverse", "Reverse colors"),
     val reverseColorsDescription: String = "Choose how PDF colors are inverted",
-    val reverseRgb: String = "Invert colors",
-    val reverseLightness: String = "Invert lightness",
-    val reverseLumaSrgb: String = "Invert luma (sRGB linear)",
-    val reverseLumaSymmetric: String = "Invert luma (symmetric)",
+    val reverseRgb: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_invert_rgb", "Invert colors"),
+    val reverseLightness: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_invert_light", "Invert lightness"),
+    val reverseLumaSrgb: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_invert_luma", "Invert luma (sRGB linear)"),
+    val reverseLumaSymmetric: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_invert_luma_sym", "Invert luma (symmetric)"),
+)
+
+data class SharedReaderThemeModeLabels(
+    val global: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_global", "Global Theme"),
+    val local: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_local", "Local Theme"),
+    val globalDescription: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_global_desc", "Applies to all files"),
+    val localDescription: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_local_desc", "Saved for this file"),
+    val selectMode: String = com.aryan.reader.shared.ui.whitebear.wbText("wb_up_th_select_mode", "Select theme mode"),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,16 +91,25 @@ fun SharedReaderThemePanel(
         onSave: (ReaderTheme) -> Unit,
         onCancel: () -> Unit,
     ) -> Unit,
+    isLocalMode: Boolean = false,
+    onLocalModeChange: (Boolean) -> Unit = {},
+    modeLabels: SharedReaderThemeModeLabels = SharedReaderThemeModeLabels(),
 ) {
     if (!isVisible) return
+    // A texture is dithering on a mono panel, so the whole textured half of this panel is
+    // withheld rather than offered and then ignored. Nothing is written: the saved theme
+    // keeps its texture for when the display profile is switched off again.
+    val eInk = LocalEInkDisplay.current.enabled
     var showBuilder by remember { mutableStateOf(false) }
     var builderIsTextured by remember { mutableStateOf(false) }
     var editingTheme by remember { mutableStateOf<ReaderTheme?>(null) }
-    var selectedTabIndex by remember(currentThemeId, builtInThemes, customThemes) {
+    var selectedTabIndex by remember(currentThemeId, builtInThemes, customThemes, eInk) {
         mutableIntStateOf(
             if (
-                builtInThemes.find { it.id == currentThemeId }?.textureId != null ||
-                customThemes.find { it.id == currentThemeId }?.textureId != null
+                !eInk && (
+                    builtInThemes.find { it.id == currentThemeId }?.textureId != null ||
+                        customThemes.find { it.id == currentThemeId }?.textureId != null
+                    )
             ) 1 else 0,
         )
     }
@@ -132,18 +154,79 @@ fun SharedReaderThemePanel(
                         .fillMaxHeight(0.85f)
                         .padding(horizontal = 16.dp),
                 ) {
-                    Text(
-                        labels.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(bottom = 16.dp, top = 8.dp),
-                    )
-                    TabRow(selectedTabIndex = selectedTabIndex, containerColor = Color.Transparent, divider = {}) {
-                        Tab(selectedTabIndex == 0, { selectedTabIndex = 0 }) {
-                            Text(labels.solidColors, modifier = Modifier.padding(12.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            labels.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 16.dp, top = 8.dp),
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            var showModeMenu by remember { mutableStateOf(false) }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { showModeMenu = true }.padding(4.dp)
+                            ) {
+                                Text(
+                                    if (isLocalMode) modeLabels.local else modeLabels.global,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Icon(
+                                    Icons.Default.ArrowDropDown,
+                                    contentDescription = modeLabels.selectMode,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            SharedDropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(modeLabels.global, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                modeLabels.globalDescription,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = { onLocalModeChange(false); showModeMenu = false },
+                                    trailingIcon = { if (!isLocalMode) Icon(Icons.Default.Check, contentDescription = null) }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(modeLabels.local, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                modeLabels.localDescription,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = { onLocalModeChange(true); showModeMenu = false },
+                                    trailingIcon = { if (isLocalMode) Icon(Icons.Default.Check, contentDescription = null) }
+                                )
+                            }
                         }
-                        Tab(selectedTabIndex == 1, { selectedTabIndex = 1 }) {
-                            Text(labels.textured, modifier = Modifier.padding(12.dp))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (!eInk) {
+                        TabRow(selectedTabIndex = selectedTabIndex, containerColor = Color.Transparent, divider = {}) {
+                            Tab(selectedTabIndex == 0, { selectedTabIndex = 0 }) {
+                                Text(labels.solidColors, modifier = Modifier.padding(12.dp))
+                            }
+                            Tab(selectedTabIndex == 1, { selectedTabIndex = 1 }) {
+                                Text(labels.textured, modifier = Modifier.padding(12.dp))
+                            }
                         }
                     }
                     Spacer(Modifier.height(16.dp))
@@ -285,8 +368,11 @@ private fun SharedReaderThemeGridItem(
     texturePreview: @Composable (String, Float, Modifier) -> Unit,
 ) {
     val selected = currentThemeId == theme.id
-    val background = if (theme.id == "system") MaterialTheme.colorScheme.surfaceVariant else theme.backgroundColor
-    val foreground = if (theme.id == "system") MaterialTheme.colorScheme.onSurfaceVariant else theme.textColor
+    // The swatch promises what the page will look like. On a mono panel that is the grey
+    // the theme maps to, so showing the saved hue would be a lie the panel cannot deliver.
+    val eInk = LocalEInkDisplay.current.monochromeContent
+    val background = if (theme.id == "system") MaterialTheme.colorScheme.surfaceVariant else theme.backgroundColor.let { if (eInk) it.toEInkGrey() else it }
+    val foreground = if (theme.id == "system") MaterialTheme.colorScheme.onSurfaceVariant else theme.textColor.let { if (eInk) it.toEInkGrey() else it }
     val border = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -298,12 +384,12 @@ private fun SharedReaderThemeGridItem(
                 .clickable { onThemeSelected(theme.id) },
             contentAlignment = Alignment.Center,
         ) {
-            theme.textureId?.let { texturePreview(it, textureAlpha, Modifier.matchParentSize()) }
+            if (!eInk) theme.textureId?.let { texturePreview(it, textureAlpha, Modifier.matchParentSize()) }
             Text(labels.preview, color = foreground, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            theme.name,
+            com.aryan.reader.shared.ui.whitebear.wbLabel(theme.name),
             style = MaterialTheme.typography.labelSmall,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,

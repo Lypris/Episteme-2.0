@@ -29,7 +29,25 @@ class RecompositionPolicyTest {
     @Test
     fun `settings model build is remembered`() {
         val source = readMain("SettingsScreen.kt")
-        assertTrue(source.contains("val settingsModel = remember(uiState, hideReaderAi)"))
+        // Every value the model reads must be a remembered key: dropping one silently
+        // freezes that section, e.g. a debug toggle would stop updating its check state.
+        val modelKeys = source
+            .substringAfter("val settingsModel = remember(")
+            .substringBefore(") {")
+        for (key in listOf(
+            "uiState",
+            "hideReaderAi",
+            "fpsOverlayEnabled",
+            "debugMarketingThemeEnabled",
+            "settingsItemValues",
+        )) {
+            assertTrue("settings model remember keys are missing $key", modelKeys.contains(key))
+        }
+        // The value previews are their own remembered keys: rebuilding them inline would rebuild
+        // the whole model on every recomposition. The shared helper remembers the host-owned
+        // previews, and the host adds its own entries on top without re-running that helper.
+        assertTrue(source.contains("val baseItemValues = rememberSharedSettingsItemValues("))
+        assertTrue(source.contains("val settingsItemValues = remember(baseItemValues, "))
     }
 
     @Test
@@ -61,24 +79,39 @@ class RecompositionPolicyTest {
 
     @Test
     fun `theme rows have keys and reachable targets`() {
-        val source = readMain("HomeScreen.kt")
-        assertTrue(source.contains("items(presets.size, key = { it })"))
-        assertTrue(source.contains("items(uiState.customAppThemes, key = { it.id })"))
+        // The app-theme sheet renders in shared (`SharedAppThemeBottomSheet`),
+        // so the keyed-lazy-row and hit-target guarantees are asserted there.
+        val source = listOf(
+            File("shared/src/commonMain/kotlin/com/aryan/reader/shared/ui/SharedAppThemeSettings.kt"),
+            File("../shared/src/commonMain/kotlin/com/aryan/reader/shared/ui/SharedAppThemeSettings.kt")
+        ).first { it.isFile }.readText()
+        assertTrue(source.contains("items(AppThemePresets.size, key = { it })"))
+        assertTrue(source.contains("items(customAppThemes.size, key = { customAppThemes[it].id })"))
         assertTrue(source.contains("IconButton(onClick = onDelete, modifier = Modifier.size(48.dp))"))
     }
 
     @Test
     fun `tag membership is precomputed outside item composition`() {
-        val source = readMain("SharedComposables.kt")
-        assertTrue(source.contains("val tagMembership = remember(selectedBookIds, booksWithTags)"))
+        // The sheet now lives in shared so Android and iOS cannot drift again.
+        val source = readShared("src/mobileMain/kotlin/com/aryan/reader/shared/ui/SharedMobileTagSheet.kt")
+        assertTrue(source.contains("val tagCounts = remember(books, selectedBookIds)"))
         val itemsBody = source.substringAfter("items(filteredTags, key = { it.id })")
-        assertFalse(itemsBody.substringBefore("TriStateCheckbox").contains("booksWithTags.find"))
+        val rowBeforeCheckbox = itemsBody.substringBefore("TriStateCheckbox")
+        assertFalse(rowBeforeCheckbox.contains("books.find"))
+        assertFalse(rowBeforeCheckbox.contains(".count {"))
     }
 
     private fun readMain(relativePath: String): String {
         return listOf(
             File("src/main/java/com/aryan/reader/$relativePath"),
             File("app/src/main/java/com/aryan/reader/$relativePath")
+        ).first { it.isFile }.readText()
+    }
+
+    private fun readShared(relativePath: String): String {
+        return listOf(
+            File("../shared/$relativePath"),
+            File("shared/$relativePath")
         ).first { it.isFile }.readText()
     }
 }

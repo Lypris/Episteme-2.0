@@ -63,7 +63,7 @@ final class CloudFolderStore {
     private let queue = DispatchQueue(label: "com.aryan.reader.cloudfolder.store")
 
     init?(accountId: String) {
-        let digest = CloudFolderDriveProtocol.segment(accountId)
+        let digest = CloudFolderObjectNaming.segment(accountId)
         guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
         }
@@ -77,19 +77,40 @@ final class CloudFolderStore {
     // MARK: - low level
 
     private func readDictionary(_ name: String) -> [String: String] {
-        queue.sync {
-            let url = directory.appendingPathComponent(name)
-            guard let data = try? Data(contentsOf: url),
-                  let dict = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
-            return dict
-        }
+        queue.sync { readDictionaryUnlocked(name) }
+    }
+
+    /// Caller must already hold `queue`.
+    private func readDictionaryUnlocked(_ name: String) -> [String: String] {
+        let url = directory.appendingPathComponent(name)
+        guard let data = try? Data(contentsOf: url),
+              let dict = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return dict
+    }
+
+    /// Caller must already hold `queue`.
+    private func writeDictionaryUnlocked(_ name: String, _ dict: [String: String]) {
+        let url = directory.appendingPathComponent(name)
+        guard let data = try? JSONEncoder().encode(dict) else { return }
+        writeAtomically(data, to: url)
     }
 
     private func writeDictionary(_ name: String, _ dict: [String: String]) {
+        queue.sync { writeDictionaryUnlocked(name, dict) }
+    }
+
+    /// Atomic read-modify-write of one dictionary file.
+    ///
+    /// Callers reach the store from two lanes: the serial executor queue and
+    /// the main actor (UI handlers persisting a binding or selection while a
+    /// pass is running). A read outside the lock followed by a locked write
+    /// can drop the other lane's entry, so every dictionary mutation goes
+    /// through here and the read/modify/write happens under one acquisition.
+    private func mutateDictionary(_ name: String, _ mutate: (inout [String: String]) -> Void) {
         queue.sync {
-            let url = directory.appendingPathComponent(name)
-            guard let data = try? JSONEncoder().encode(dict) else { return }
-            writeAtomically(data, to: url)
+            var dict = readDictionaryUnlocked(name)
+            mutate(&dict)
+            writeDictionaryUnlocked(name, dict)
         }
     }
 
@@ -110,7 +131,7 @@ final class CloudFolderStore {
 
     private func manifestURL(_ rootId: String) -> URL {
         directory.appendingPathComponent("manifests", isDirectory: true)
-            .appendingPathComponent("\(CloudFolderDriveProtocol.segment(rootId)).json")
+            .appendingPathComponent("\(CloudFolderObjectNaming.segment(rootId)).json")
     }
 
     // MARK: - manifests (roots + nodes + tombstones)
@@ -160,15 +181,12 @@ final class CloudFolderStore {
     }
 
     func saveBinding(_ binding: CloudFolderDeviceBinding) {
-        var dict = readDictionary("bindings.json")
-        dict[binding.rootId] = CloudFolderSyncCodecKt.encodeCloudFolderDeviceBinding(binding: binding)
-        writeDictionary("bindings.json", dict)
+        let encoded = CloudFolderSyncCodecKt.encodeCloudFolderDeviceBinding(binding: binding)
+        mutateDictionary("bindings.json") { $0[binding.rootId] = encoded }
     }
 
     func removeBinding(rootId: String) {
-        var dict = readDictionary("bindings.json")
-        dict.removeValue(forKey: rootId)
-        writeDictionary("bindings.json", dict)
+        mutateDictionary("bindings.json") { $0.removeValue(forKey: rootId) }
     }
 
     func markBindingError(rootId: String, message: String) {
@@ -187,15 +205,12 @@ final class CloudFolderStore {
     }
 
     func savePendingMaterialization(_ manifest: CloudFolderManifest) {
-        var dict = readDictionary("pending.json")
-        dict[manifest.rootId] = CloudFolderSyncCodecKt.encodeCloudFolderManifest(manifest: manifest)
-        writeDictionary("pending.json", dict)
+        let encoded = CloudFolderSyncCodecKt.encodeCloudFolderManifest(manifest: manifest)
+        mutateDictionary("pending.json") { $0[manifest.rootId] = encoded }
     }
 
     func clearPendingMaterialization(rootId: String) {
-        var dict = readDictionary("pending.json")
-        dict.removeValue(forKey: rootId)
-        writeDictionary("pending.json", dict)
+        mutateDictionary("pending.json") { $0.removeValue(forKey: rootId) }
     }
 
     // MARK: - content outbox
@@ -207,10 +222,23 @@ final class CloudFolderStore {
         return rows
     }
 
-    private func writeOutbox(_ rows: [String: OutboxRow]) {
+    /// Caller must already hold `queue`.
+    private func writeOutboxUnlocked(_ rows: [String: OutboxRow]) {
         let url = directory.appendingPathComponent("outbox.json")
         guard let data = try? JSONEncoder().encode(rows) else { return }
-        queue.sync { writeAtomically(data, to: url) }
+        writeAtomically(data, to: url)
+    }
+
+    /// Atomic read-modify-write of the outbox file. Every outbox mutation goes through here so the
+    /// read and the write happen under one lock acquisition. A read outside the lock followed by a
+    /// locked write can drop another lane's row, and the old per-call pattern re-read and re-wrote
+    /// the full file for each row a pass completed.
+    private func mutateOutbox(_ mutate: (inout [String: OutboxRow]) -> Void) {
+        queue.sync {
+            var rows = readOutbox()
+            mutate(&rows)
+            writeOutboxUnlocked(rows)
+        }
     }
 
     func enqueueOperation(
@@ -220,89 +248,85 @@ final class CloudFolderStore {
         sourcePath: String?,
         now: Date = Date()
     ) {
-        var rows = readOutbox()
         let id = CloudFolderSyncSwiftBridgeKt.cloudFolderOutboxOperationId(
             operation: operation,
             accountId: accountId,
             rootId: rootId
         )
-        rows[id] = OutboxRow(
-            operationId: id,
-            rootId: rootId,
-            nodeId: operation.nodeId,
-            kind: CloudFolderSyncSwiftBridgeKt.cloudFolderOperationKindName(operation: operation),
-            direction: CloudFolderSyncSwiftBridgeKt.cloudFolderOperationDirectionName(operation: operation),
-            relativePath: operation.relativePath,
-            previousRelativePath: operation.previousRelativePath,
-            contentHash: operation.contentHash,
-            sizeBytes: operation.sizeBytes,
-            revision: operation.revision,
-            sourceNodeId: operation.sourceNodeId,
-            sourcePath: sourcePath,
-            state: "PENDING",
-            attempts: rows[id]?.attempts ?? 0,
-            nextAttemptAt: now.timeIntervalSince1970,
-            lastError: nil
-        )
-        writeOutbox(rows)
+        mutateOutbox { rows in
+            rows[id] = OutboxRow(
+                operationId: id,
+                rootId: rootId,
+                nodeId: operation.nodeId,
+                kind: CloudFolderSyncSwiftBridgeKt.cloudFolderOperationKindName(operation: operation),
+                direction: CloudFolderSyncSwiftBridgeKt.cloudFolderOperationDirectionName(operation: operation),
+                relativePath: operation.relativePath,
+                previousRelativePath: operation.previousRelativePath,
+                contentHash: operation.contentHash,
+                sizeBytes: operation.sizeBytes,
+                revision: operation.revision,
+                sourceNodeId: operation.sourceNodeId,
+                sourcePath: sourcePath,
+                state: "PENDING",
+                attempts: rows[id]?.attempts ?? 0,
+                nextAttemptAt: now.timeIntervalSince1970,
+                lastError: nil
+            )
+        }
     }
 
     /// Claim due rows (PENDING + nextAttemptAt elapsed), marking RUNNING.
     func claimDueOutbox(rootId: String, now: Date = Date(), limit: Int = 500) -> [OutboxRow] {
-        var rows = readOutbox()
-        let nowSeconds = now.timeIntervalSince1970
         var claimed: [OutboxRow] = []
-        for (id, row) in rows.sorted(by: { $0.key < $1.key }) {
-            if claimed.count >= limit { break }
-            guard row.rootId == rootId, row.state == "PENDING", row.nextAttemptAt <= nowSeconds else { continue }
-            var updated = row
-            updated.state = "RUNNING"
-            updated.attempts += 1
-            rows[id] = updated
-            claimed.append(updated)
+        mutateOutbox { rows in
+            let nowSeconds = now.timeIntervalSince1970
+            for (id, row) in rows.sorted(by: { $0.key < $1.key }) {
+                if claimed.count >= limit { break }
+                guard row.rootId == rootId, row.state == "PENDING", row.nextAttemptAt <= nowSeconds else { continue }
+                var updated = row
+                updated.state = "RUNNING"
+                updated.attempts += 1
+                rows[id] = updated
+                claimed.append(updated)
+            }
         }
-        if !claimed.isEmpty { writeOutbox(rows) }
         return claimed
     }
 
     func completeOutbox(operationId: String) {
-        var rows = readOutbox()
-        rows.removeValue(forKey: operationId)
-        writeOutbox(rows)
+        mutateOutbox { $0.removeValue(forKey: operationId) }
     }
 
     func failOutbox(operationId: String, error: String, retryAt: Date) {
-        var rows = readOutbox()
-        guard var row = rows[operationId] else { return }
-        row.state = "PENDING"
-        row.nextAttemptAt = retryAt.timeIntervalSince1970
-        row.lastError = String(error.prefix(500))
-        rows[operationId] = row
-        writeOutbox(rows)
+        mutateOutbox { rows in
+            guard var row = rows[operationId] else { return }
+            row.state = "PENDING"
+            row.nextAttemptAt = retryAt.timeIntervalSince1970
+            row.lastError = String(error.prefix(500))
+            rows[operationId] = row
+        }
     }
 
     func quarantineOutbox(operationId: String, error: String) {
-        var rows = readOutbox()
-        guard var row = rows[operationId] else { return }
-        row.state = "QUARANTINED"
-        row.nextAttemptAt = .greatestFiniteMagnitude
-        row.lastError = String(error.prefix(500))
-        rows[operationId] = row
-        writeOutbox(rows)
+        mutateOutbox { rows in
+            guard var row = rows[operationId] else { return }
+            row.state = "QUARANTINED"
+            row.nextAttemptAt = .greatestFiniteMagnitude
+            row.lastError = String(error.prefix(500))
+            rows[operationId] = row
+        }
     }
 
     /// Every executor run starts by re-queueing interrupted rows, mirroring
     /// Android's `resetRunningOutbox` per run.
     func resetRunningOutbox() {
-        var rows = readOutbox()
-        var changed = false
-        for (id, row) in rows where row.state == "RUNNING" {
-            var updated = row
-            updated.state = "PENDING"
-            rows[id] = updated
-            changed = true
+        mutateOutbox { rows in
+            for (id, row) in rows where row.state == "RUNNING" {
+                var updated = row
+                updated.state = "PENDING"
+                rows[id] = updated
+            }
         }
-        if changed { writeOutbox(rows) }
     }
 
     // MARK: - conflicts
@@ -321,18 +345,23 @@ final class CloudFolderStore {
     }
 
     func saveConflictRecords(rootId: String, records: [CloudFolderConflictRecord]) {
-        var dict = readDictionary("conflicts.json")
-        dict = dict.filter { !$0.key.hasPrefix("\(rootId)/") }
-        for record in records {
-            dict["\(rootId)/\(record.conflictId)"] = CloudFolderSyncCodecKt.encodeCloudFolderConflictRecord(record: record)
+        let prefix = "\(rootId)/"
+        let encoded = records.map {
+            ($0.conflictId, CloudFolderSyncCodecKt.encodeCloudFolderConflictRecord(record: $0))
         }
-        writeDictionary("conflicts.json", dict)
+        mutateDictionary("conflicts.json") { dict in
+            dict = dict.filter { !$0.key.hasPrefix(prefix) }
+            for (conflictId, json) in encoded {
+                dict[prefix + conflictId] = json
+            }
+        }
     }
 
     func clearConflicts(rootId: String) {
-        var dict = readDictionary("conflicts.json")
-        dict = dict.filter { !$0.key.hasPrefix("\(rootId)/") }
-        writeDictionary("conflicts.json", dict)
+        let prefix = "\(rootId)/"
+        mutateDictionary("conflicts.json") { dict in
+            dict = dict.filter { !$0.key.hasPrefix(prefix) }
+        }
     }
 
     // MARK: - progress
@@ -361,7 +390,6 @@ final class CloudFolderStore {
     }
 
     func saveProgress(_ progress: CloudFolderSyncProgress) {
-        var dict = readDictionary("progress.json")
         let row = ProgressRow(
             rootId: progress.rootId,
             phase: CloudFolderSyncSwiftBridgeKt.cloudFolderPhaseName(phase: progress.phase),
@@ -372,16 +400,13 @@ final class CloudFolderStore {
             updatedAt: Double(progress.updatedAt) / 1000,
             errorStatus: progress.errorStatus
         )
-        if let data = try? JSONEncoder().encode(row), let json = String(data: data, encoding: .utf8) {
-            dict[progress.rootId] = json
-            writeDictionary("progress.json", dict)
-        }
+        guard let data = try? JSONEncoder().encode(row),
+              let json = String(data: data, encoding: .utf8) else { return }
+        mutateDictionary("progress.json") { $0[progress.rootId] = json }
     }
 
     func clearProgress(rootId: String) {
-        var dict = readDictionary("progress.json")
-        dict.removeValue(forKey: rootId)
-        writeDictionary("progress.json", dict)
+        mutateDictionary("progress.json") { $0.removeValue(forKey: rootId) }
     }
 
     // MARK: - inventory
@@ -393,24 +418,18 @@ final class CloudFolderStore {
     }
 
     func saveInventory(_ row: InventoryRow) {
-        var dict = readDictionary("inventory.json")
-        if let data = try? JSONEncoder().encode(row), let json = String(data: data, encoding: .utf8) {
-            dict[row.rootId] = json
-            writeDictionary("inventory.json", dict)
-        }
+        guard let data = try? JSONEncoder().encode(row),
+              let json = String(data: data, encoding: .utf8) else { return }
+        mutateDictionary("inventory.json") { $0[row.rootId] = json }
     }
 
     // MARK: - transfer state
 
     func clearTransferState(rootId: String) {
-        var outbox = readOutbox()
-        outbox = outbox.filter { $0.value.rootId != rootId }
-        writeOutbox(outbox)
+        mutateOutbox { $0 = $0.filter { $0.value.rootId != rootId } }
         clearConflicts(rootId: rootId)
         clearPendingMaterialization(rootId: rootId)
         clearProgress(rootId: rootId)
-        var inventory = readDictionary("inventory.json")
-        inventory.removeValue(forKey: rootId)
-        writeDictionary("inventory.json", inventory)
+        mutateDictionary("inventory.json") { $0.removeValue(forKey: rootId) }
     }
 }

@@ -17,34 +17,34 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Ai
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Fonts
 import androidx.compose.material.icons.filled.Menu
@@ -55,9 +55,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tag as TagIcon
 import com.aryan.reader.shared.ui.whitebear.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -65,7 +66,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.aryan.reader.shared.ui.whitebear.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -74,7 +74,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import com.aryan.reader.shared.ui.whitebear.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
@@ -86,9 +86,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.rememberDrawerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -111,7 +109,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.state.ToggleableState
 import com.aryan.reader.shared.BookItem
 import com.aryan.reader.shared.AddBooksSource
 import com.aryan.reader.shared.FileType
@@ -124,7 +121,10 @@ import com.aryan.reader.shared.SharedAudiobook
 import com.aryan.reader.shared.SharedAudiobookPlaybackState
 import com.aryan.reader.shared.SharedBookTtsListenState
 import com.aryan.reader.shared.SharedBookTtsListeningProgress
+import com.aryan.reader.shared.SharedListenAudioSource
+import com.aryan.reader.shared.SharedListenMediaOverlayInfo
 import com.aryan.reader.shared.SharedReaderScreenState
+import com.aryan.reader.shared.resolveSharedListenAudioSource
 import com.aryan.reader.shared.SharedTtsListenItem
 import com.aryan.reader.shared.SharedTtsListenStartPolicy
 import com.aryan.reader.shared.Shelf
@@ -143,6 +143,8 @@ import com.aryan.reader.shared.opds.OpdsCatalog
 import com.aryan.reader.shared.opds.OpdsEntry
 import com.aryan.reader.shared.opds.SharedOpdsDownloadLocation
 import com.aryan.reader.shared.opds.SharedOpdsScreenState
+import com.aryan.reader.shared.search.SharedGlobalSearchBookResult
+import com.aryan.reader.shared.search.SharedGlobalSearchHit
 import com.aryan.reader.shared.sortBooks
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -151,10 +153,11 @@ import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
 
 @Composable
-private fun MobileUnifiedLibraryDrawerLabel.readerString(): String = when (this) {
+internal fun MobileUnifiedLibraryDrawerLabel.readerString(): String = when (this) {
     MobileUnifiedLibraryDrawerLabel.HOME -> readerString("unified_library_home", "Home")
     MobileUnifiedLibraryDrawerLabel.AUDIOBOOKS -> readerString("listen_title", "Listen")
     MobileUnifiedLibraryDrawerLabel.SHELVES -> readerString("tab_shelves", "Shelves")
+    MobileUnifiedLibraryDrawerLabel.TAGS -> readerString("section_tags", "Tags")
     MobileUnifiedLibraryDrawerLabel.FOLDERS -> readerString("tab_folders", "Folders")
     MobileUnifiedLibraryDrawerLabel.CATALOGS -> readerString("tab_catalogs", "Catalogs")
     MobileUnifiedLibraryDrawerLabel.COLLECTION -> readerString("tab_collection", "Collection")
@@ -164,16 +167,17 @@ private fun MobileUnifiedLibraryDrawerLabel.readerString(): String = when (this)
     MobileUnifiedLibraryDrawerLabel.AI -> readerString("ai_settings_title", "AI settings")
 }
 
-private fun MobileUnifiedLibraryDrawerDestination.icon(): ImageVector = when (this) {
+internal fun MobileUnifiedLibraryDrawerDestination.icon(): ImageVector = when (this) {
     MobileUnifiedLibraryDrawerDestination.HOME -> Icons.Default.Home
     MobileUnifiedLibraryDrawerDestination.AUDIOBOOKS -> Icons.AutoMirrored.Filled.VolumeUp
     MobileUnifiedLibraryDrawerDestination.SHELVES -> Icons.AutoMirrored.Filled.LibraryBooks
+    MobileUnifiedLibraryDrawerDestination.TAGS -> Icons.Default.TagIcon
     MobileUnifiedLibraryDrawerDestination.FOLDERS -> Icons.Default.Folder
     MobileUnifiedLibraryDrawerDestination.CATALOGS -> Icons.Default.Cloud
     MobileUnifiedLibraryDrawerDestination.COLLECTION -> Icons.AutoMirrored.Filled.LibraryBooks
 }
 
-private fun MobileUnifiedLibraryDrawerAppearance.icon(): ImageVector = when (this) {
+internal fun MobileUnifiedLibraryDrawerAppearance.icon(): ImageVector = when (this) {
     MobileUnifiedLibraryDrawerAppearance.THEME -> Icons.Default.Palette
     MobileUnifiedLibraryDrawerAppearance.SETTINGS -> Icons.Default.Settings
     MobileUnifiedLibraryDrawerAppearance.FONTS -> Icons.Default.Fonts
@@ -200,6 +204,13 @@ fun SharedMobileUnifiedLibraryScreen(
     onOpenSettings: () -> Unit,
     onOpenAppTheme: () -> Unit,
     onOpenFonts: () -> Unit,
+    /**
+     * The open shelf changed, or `null` for "back to the shelves grid". Hosts persist this in
+     * [SharedReaderScreenState.viewingShelfId] so the shelf survives navigation and relaunch.
+     */
+    onViewingShelfIdChange: (String?) -> Unit = {},
+    onAddBooksToShelves: (Set<String>, Set<String>) -> Unit = { _, _ -> },
+    onRemoveBooksFromShelf: (String, Set<String>) -> Unit = { _, _ -> },
     onOpenAiSettings: () -> Unit = {},
     onOpenAccountDrawer: () -> Unit = {},
     onSortOrderChange: (SortOrder) -> Unit = {},
@@ -217,6 +228,9 @@ fun SharedMobileUnifiedLibraryScreen(
     onSectionChange: (Int) -> Unit = {},
     useListView: Boolean = false,
     onListViewChange: (Boolean) -> Unit = {},
+    /** Shelf books default to rows, matching the retired library column layout. */
+    useShelfListView: Boolean = true,
+    onShelfListViewChange: (Boolean) -> Unit = {},
     audiobooks: List<SharedAudiobook> = emptyList(),
     audiobookPlayback: SharedAudiobookPlaybackState = SharedAudiobookPlaybackState(),
     onPlayAudiobook: (SharedAudiobook) -> Unit = {},
@@ -230,7 +244,19 @@ fun SharedMobileUnifiedLibraryScreen(
     ttsListenState: SharedBookTtsListenState = SharedBookTtsListenState(),
     ttsProgress: List<SharedBookTtsListeningProgress> = emptyList(),
     ttsChapterTitles: Map<String, List<String>> = emptyMap(),
+    /** Publisher-narration availability by book, for Listen badges and the source switcher. */
+    ttsOverlayInfoByBook: Map<String, SharedListenMediaOverlayInfo> = emptyMap(),
+    /** Explicit TTS/narration choice by book. Absent means "prefer narration when present". */
+    listenSourceByBook: Map<String, SharedListenAudioSource> = emptyMap(),
+    onListenSourceChange: (BookItem, SharedListenAudioSource) -> Unit = { _, _ -> },
     onStartTtsListen: (BookItem, SharedTtsListenStartPolicy, Int?) -> Unit = { _, _, _ -> },
+    /**
+     * Prepares a book's Listen content (chapters, narration availability)
+     * without starting playback. Called when the player sheet opens idle so
+     * badges, the TTS/narration switcher and chapter titles match Android's
+     * connect-on-open; playback paths load through their start call instead.
+     */
+    onPrepareTtsListen: (BookItem) -> Unit = {},
     onToggleTtsPlayback: () -> Unit = {},
     onSeekTtsChunk: (Int) -> Unit = {},
     onSeekTtsChapter: (Int) -> Unit = {},
@@ -243,10 +269,34 @@ fun SharedMobileUnifiedLibraryScreen(
     onAddAudiobookFile: (() -> Unit)? = null,
     onAddAudiobookMultiple: (() -> Unit)? = null,
     onAddAudiobookFolder: (() -> Unit)? = null,
-    onChooseTtsBook: (() -> Unit)? = null,
     selectionCapabilities: SharedMobileUnifiedLibrarySelectionCapabilities =
         SharedMobileUnifiedLibrarySelectionCapabilities(),
     selectionActions: SharedMobileUnifiedLibraryActions? = null,
+    /**
+     * Host-owned tag sheet. Android and the iOS app host one shared
+     * [SharedMobileTagSheet] above the whole UI so the info dialog and the
+     * selection bar open the same editor. When null the screen falls back to
+     * its own sheet (tests and previews).
+     */
+    onOpenTagEditor: ((Set<String>) -> Unit)? = null,
+    /** Pull-to-sync trigger; hosts own the sync pipeline. */
+    onRefreshLibrary: () -> Unit = {},
+    /**
+     * Inside-files search. Value comes from [state.searchInsideFiles]; the
+     * chip shows only when [onSearchInsideFilesChange] is non-null and
+     * content matches arrive via [contentSearchBookIds]. Hosts without a
+     * content index keep the defaults and see no UI change.
+     */
+    onSearchInsideFilesChange: ((Boolean) -> Unit)? = null,
+    contentSearchResults: List<SharedGlobalSearchBookResult> = emptyList(),
+    /** Mirrors library keystrokes to the host (content-index search); local filtering is unchanged. */
+    onLibrarySearchQueryChange: (String) -> Unit = {},
+    /**
+     * Inside-file hit tap: the book, the chunk hit, and the query at tap time.
+     * The host deep-links into the reader (chapter/page + preloaded query).
+     * Header/cover taps keep resuming via [onOpenBook].
+     */
+    onContentHitClick: (BookItem, SharedGlobalSearchHit, String) -> Unit = { _, _, _ -> },
     // Android benchmark: readable file types differ per platform (FileCapabilities.kt).
     // Defaults to IOS to preserve current iOS callers; Android must pass ANDROID on adoption.
     platform: ReaderPlatform = ReaderPlatform.IOS,
@@ -260,12 +310,16 @@ fun SharedMobileUnifiedLibraryScreen(
     var section by remember(initialSection) {
         mutableStateOf(MobileUnifiedLibrarySection.fromPersisted(initialSection))
     }
-    var selectedShelfId by remember { mutableStateOf<String?>(null) }
+    // The open shelf lives in the shared state (Android benchmark): selection delete, the shelf's
+    // own actions and restore-after-relaunch all read the same [SharedReaderScreenState.viewingShelfId].
+    val selectedShelfId = state.viewingShelfId
+    var selectedTagId by remember { mutableStateOf<String?>(null) }
     var showCreateShelf by remember { mutableStateOf(false) }
     var showCreateShelfFromSelection by remember { mutableStateOf(false) }
     var showAddToShelf by remember { mutableStateOf(false) }
-    var showTagDialog by remember { mutableStateOf(false) }
+    var tagDialogBookIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showDeleteBooks by remember { mutableStateOf(false) }
+    var showRemoveBooksFromShelf by remember { mutableStateOf(false) }
     var playerBook by remember { mutableStateOf<SharedAudiobook?>(null) }
     var showPlayerSheet by remember { mutableStateOf(false) }
     var ttsPlayerItem by remember { mutableStateOf<SharedTtsListenItem?>(null) }
@@ -281,15 +335,25 @@ fun SharedMobileUnifiedLibraryScreen(
         state.libraryFilters,
         state.syncedFolders,
         state.sortOrder,
+        state.pinnedLibraryBookIds,
         filter,
         query,
+        state.searchInsideFiles,
+        contentSearchResults,
     ) {
         mobileUnifiedLibraryBooks(
             books = state.rawLibraryBooks,
             filter = filter,
             query = query,
-            libraryFilters = state.libraryFilters.withIosFolderFilterIdentities(state.syncedFolders),
+            libraryFilters = state.libraryFilters.withCanonicalFolderFilterIdentities(state.syncedFolders),
             sortOrder = state.sortOrder,
+            // iOS books record the folder name while selections store Android's uriString.
+            folderAliases = state.syncedFolders.associate { it.name to it.uriString },
+            // Pin state is the unified library set, matching the shared home cards
+            // and the Android context-bar toggle.
+            pinnedBookIds = state.pinnedLibraryBookIds,
+            searchInsideFiles = state.searchInsideFiles,
+            contentSearchResults = contentSearchResults,
         )
     }
     val continueReading = remember(state.rawLibraryBooks) {
@@ -317,8 +381,8 @@ fun SharedMobileUnifiedLibraryScreen(
             continueReading = continueReading,
         )
     }
-    val ttsItems = remember(state.rawLibraryBooks, ttsProgress) {
-        buildSharedTtsListenItems(state.rawLibraryBooks, ttsProgress)
+    val ttsItems = remember(state.rawLibraryBooks, ttsProgress, ttsOverlayInfoByBook) {
+        buildSharedTtsListenItems(state.rawLibraryBooks, ttsProgress, ttsOverlayInfoByBook)
     }
     val advancedFilterCount = state.libraryFilters.fileTypes.size +
         state.libraryFilters.sourceFolders.size +
@@ -330,6 +394,56 @@ fun SharedMobileUnifiedLibraryScreen(
     }
     val contextualActions = selectionActions?.takeIf { selectionCapabilities.selectionActions }
     val isContextualMode = contextualActions != null && selectedIds.isNotEmpty()
+
+
+    // The Tags destination owns its detail state; leaving it must not leave a
+    // book-less tag detail behind (Android clears this in UnifiedLibraryScreen).
+    LaunchedEffect(section) {
+        if (section != MobileUnifiedLibrarySection.TAGS) selectedTagId = null
+    }
+
+    fun requestTagEditor(bookIds: Set<String>) {
+        val available = state.rawLibraryBooks.mapTo(mutableSetOf()) { it.id }
+        val clean = bookIds.filterTo(linkedSetOf()) { it in available }
+        if (clean.isEmpty()) return
+        val external = onOpenTagEditor
+        if (external != null) external(clean) else tagDialogBookIds = clean
+    }
+
+    // The action set is the same whether the top bar or the floating toolbar draws it, so it is
+    // built once here: the two cannot drift, and a capability that is off stays off in both.
+    val selectionToolbarActions = contextualActions?.let { actions ->
+        UnifiedSelectionActions(
+            selectAll = if (selectionCapabilities.selectAll) {
+                { actions.selectAll(visibleBooks.mapTo(linkedSetOf()) { it.id }) }
+            } else null,
+            pin = if (selectionCapabilities.pin) actions::toggleSelectedPins else null,
+            addToShelf = if (selectionCapabilities.addToShelf) ({ showAddToShelf = true }) else null,
+            tag = if (selectionCapabilities.tag) ({ requestTagEditor(selectedIds) }) else null,
+            info = if (selectionCapabilities.info) {
+                selectedBook?.let { book -> ({ infoBook = book }) }
+            } else null,
+            save = if (selectionCapabilities.save) {
+                selectedBook?.takeIf { it.canExportOriginalFile() }?.let { book -> ({ actions.saveBook(book) }) }
+            } else null,
+            share = if (selectionCapabilities.share) {
+                selectedBook?.takeIf { it.canExportOriginalFile() }?.let { book -> ({ actions.shareBook(book) }) }
+            } else null,
+            exportAnnotations = if (selectionCapabilities.exportAnnotations) {
+                selectedBook?.let { book -> ({ actions.exportAnnotations(book) }) }
+            } else null,
+            // Inside a shelf, "delete" means remove from that shelf; on the library surface it
+            // stays a destructive permanent delete. Same rule and icon as Android.
+            delete = if (selectionCapabilities.delete) {
+                if (selectedShelfId != null) {
+                    { showRemoveBooksFromShelf = true }
+                } else {
+                    { showDeleteBooks = true }
+                }
+            } else null,
+            clear = actions::clearSelection,
+        )
+    }
 
     fun applyUnifiedLibraryFilters(filters: LibraryFilters) {
         filter = filters.readStatus.toMobileUnifiedLibraryFilter()
@@ -343,9 +457,20 @@ fun SharedMobileUnifiedLibraryScreen(
         }
     }
 
-    ModalNavigationDrawer(
-        drawerState = unifiedDrawerState,
-        drawerContent = {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val deviceLayout = LocalSharedDeviceLayout.current
+        val navMode = DuoLayoutPolicy.navMode(deviceLayout, maxWidth)
+        val railWidth = DuoLayoutPolicy.railWidth(deviceLayout, maxWidth)
+        val railTopInset = DuoLayoutPolicy.railTopInset(deviceLayout, maxHeight)
+        // The cover display held landscape is the one Duo pose too short for the standard
+        // chrome; it tightens the spaces around the content and never the content itself.
+        val homeDensity = DuoLayoutPolicy.libraryDensity(deviceLayout, maxHeight)
+        val duoGridCells = DuoLayoutPolicy.gridCells(deviceLayout, maxWidth, homeDensity)
+        SharedMobileLibraryShell(
+            navMode = navMode,
+            railOnTrailing = DuoLayoutPolicy.railOnTrailing(deviceLayout),
+            drawerState = unifiedDrawerState,
+            drawerContent = {
             ModalDrawerSheet {
                 Text(
                     readerString("unified_library_drawer_title", "Your library"),
@@ -361,7 +486,8 @@ fun SharedMobileUnifiedLibraryScreen(
                         onClick = {
                             closeDrawerAnd {
                                 section = destination.section
-                                selectedShelfId = null
+                                onViewingShelfIdChange(null)
+                                selectedTagId = null
                                 onSectionChange(section.persistedValue)
                             }
                         },
@@ -394,8 +520,31 @@ fun SharedMobileUnifiedLibraryScreen(
                     )
                 }
             }
-        },
-    ) {
+            },
+            railContent = {
+                SharedMobileLibraryRail(
+                    destinations = drawerModel.destinations,
+                    selectedSection = section,
+                    appearance = drawerModel.appearance,
+                    width = railWidth,
+                    topInset = railTopInset,
+                    onDestinationSelected = { destination ->
+                        section = destination.section
+                        onViewingShelfIdChange(null)
+                        selectedTagId = null
+                        onSectionChange(section.persistedValue)
+                    },
+                    onAppearanceSelected = { appearance ->
+                        when (appearance) {
+                            MobileUnifiedLibraryDrawerAppearance.THEME -> onOpenAppTheme()
+                            MobileUnifiedLibraryDrawerAppearance.SETTINGS -> onOpenSettings()
+                            MobileUnifiedLibraryDrawerAppearance.FONTS -> onOpenFonts()
+                            MobileUnifiedLibraryDrawerAppearance.AI -> onOpenAiSettings()
+                        }
+                    },
+                )
+            },
+        ) {
         SharedAndroidUnifiedScaffold(
         section = section,
         showingShelf = selectedShelfId != null,
@@ -406,68 +555,135 @@ fun SharedMobileUnifiedLibraryScreen(
         onAddAudiobook = { showAudiobookAddSheet = true },
         onNewShelf = { showCreateShelf = true },
         showFloatingActionButton = !isContextualMode,
+        // An empty selection must not float a toolbar: the action set is built whenever the
+        // screen supports selection at all, so it needs the same `selectedIds` gate the Android
+        // screen and the top bar use, or an unselected library shows a bar of actions for nothing.
+        selectionToolbar = selectionToolbarActions
+            ?.takeIf { sharedSelectionToolbarVisible(selectedIds.size) }
+            ?.let { which ->
+            {
+                SharedSelectionToolbar(
+                    selectedCount = selectedIds.size,
+                    onSelectAll = which.selectAll,
+                    onPin = which.pin,
+                    onAddToShelf = which.addToShelf,
+                    onTag = which.tag,
+                    onInfo = which.info,
+                    onSave = which.save,
+                    onShare = which.share,
+                    onExportAnnotations = which.exportAnnotations,
+                    onDelete = which.delete,
+                    onClear = which.clear,
+                )
+            }
+        },
+        canPullToSync = canPullToSyncLibrary(
+            cloudSyncEnabled = state.isSyncEnabled,
+            foldersWithLocalSyncEnabled = state.syncedFolders.map { it.localSyncEnabled },
+        ),
+        isRefreshing = state.isRefreshing,
+        onRefresh = onRefreshLibrary,
         topBar = {
             if (isContextualMode) {
                 val actions = requireNotNull(contextualActions)
-                SharedMobileContextualTopBar(
+                // Only the count and the way out stay in the bar; the actions float at the bottom.
+                SharedSelectionTopBar(
                     selectedCount = selectedIds.size,
-                    onClose = actions::clearSelection,
-                    onSelectAll = if (selectionCapabilities.selectAll) {
-                        { actions.selectAll(visibleBooks.mapTo(linkedSetOf()) { it.id }) }
-                    } else null,
-                    onPin = if (selectionCapabilities.pin) actions::toggleSelectedPins else null,
-                    onAddToShelf = if (selectionCapabilities.addToShelf) {
-                        { showAddToShelf = true }
-                    } else null,
-                    onTag = if (selectionCapabilities.tag) {
-                        { showTagDialog = true }
-                    } else null,
-                    onInfo = if (selectionCapabilities.info) selectedBook?.let { book -> { infoBook = book } } else null,
-                    onSave = if (selectionCapabilities.save) {
-                        selectedBook?.takeIf { it.canExportOriginalFile() }?.let { book -> { actions.saveBook(book) } }
-                    } else null,
-                    onShare = if (selectionCapabilities.share) {
-                        selectedBook?.takeIf { it.canExportOriginalFile() }?.let { book -> { actions.shareBook(book) } }
-                    } else null,
-                    onExportAnnotations = if (selectionCapabilities.exportAnnotations) {
-                        selectedBook?.let { book -> { actions.exportAnnotations(book) } }
-                    } else null,
-                    onDelete = if (selectionCapabilities.delete) {
-                        { showDeleteBooks = true }
-                    } else null,
+                    onClose = requireNotNull(contextualActions)::clearSelection,
                 )
             } else {
+                Box(Modifier.fillMaxWidth()) {
                 SharedAndroidUnifiedTopBar(
                     title = selectedShelfId?.let { id -> state.shelves.firstOrNull { it.id == id }?.name }
                         ?: when (section) {
                             MobileUnifiedLibrarySection.HOME -> null
                             MobileUnifiedLibrarySection.SHELVES -> readerString("tab_shelves", "Shelves")
+                            MobileUnifiedLibrarySection.TAGS -> selectedTagId
+                                ?.let { id -> state.allTags.firstOrNull { it.id == id }?.name }
+                                ?: readerString("section_tags", "Tags")
                             MobileUnifiedLibrarySection.FOLDERS -> readerString("tab_folders", "Folders")
                             MobileUnifiedLibrarySection.CATALOGS -> readerString("tab_catalogs", "Catalogs")
                             MobileUnifiedLibrarySection.AUDIOBOOKS -> readerString("listen_title", "Listen")
                             MobileUnifiedLibrarySection.COLLECTION -> readerString("tab_collection", "Collection")
                         },
-                    showingShelf = selectedShelfId != null,
+                    showingShelf = selectedShelfId != null ||
+                        (section == MobileUnifiedLibrarySection.TAGS && selectedTagId != null),
                     drawerDescription = readerString("unified_library_drawer_title", "Your library"),
-                    backToShelvesDescription = readerString("unified_library_back_to_shelves", "All shelves"),
-                    onMenu = { unifiedScope.launch { unifiedDrawerState.open() } },
+                    backToShelvesDescription = when {
+                        section == MobileUnifiedLibrarySection.TAGS && selectedTagId != null ->
+                            readerString("section_tags", "Tags")
+                        else -> readerString("unified_library_back_to_shelves", "All shelves")
+                    },
+                    onMenu = if (navMode == SharedLibraryNavMode.DRAWER) {
+                        { unifiedScope.launch { unifiedDrawerState.open() } }
+                    } else {
+                        null
+                    },
                     onBackFromShelf = {
-                        selectedShelfId = selectedShelfId
-                            ?.let { id -> state.shelves.firstOrNull { it.id == id } }
-                            ?.parentShelfId
+                        if (section == MobileUnifiedLibrarySection.TAGS && selectedTagId != null) {
+                            selectedTagId = null
+                        } else {
+                            onViewingShelfIdChange(
+                                selectedShelfId
+                                    ?.let { id -> state.shelves.firstOrNull { it.id == id } }
+                                    ?.parentShelfId,
+                            )
+                        }
                     },
                     onAccount = onOpenAccountDrawer,
                     accountAvatar = accountAvatar,
                     searchQuery = query.takeIf { section == MobileUnifiedLibrarySection.HOME },
-                    searchPlaceholder = readerString("unified_library_search_books", "Search your books"),
+                    searchPlaceholder = readerString("unified_library_search_books", "Search"),
                     clearSearchDescription = readerString("content_desc_clear_query", "Clear search"),
-                    onSearchQueryChange = { query = it },
+                    onSearchQueryChange = {
+                        query = it
+                        onLibrarySearchQueryChange(it)
+                    },
+                    searchInsideFiles = state.searchInsideFiles,
+                    onSearchInsideFilesChange = onSearchInsideFilesChange,
+                    searchInsideFilesLabel = readerString("unified_library_search_inside_files", "Search inside files"),
+                    density = homeDensity,
                 )
+                // Upright inner display: Apple keeps horizontal bars there, so the whole
+                // side column is transposed into the top strip, starting at the leading
+                // edge and ending before the system's time and status indicator.
+                if (navMode == SharedLibraryNavMode.HORIZONTAL) {
+                    val statusStripHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                    Box(
+                        Modifier.fillMaxWidth().height(statusStripHeight),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        SharedMobileLibraryHorizontalNav(
+                            destinations = drawerModel.destinations,
+                            selectedSection = section,
+                            appearance = drawerModel.appearance,
+                            onDestinationSelected = { destination ->
+                                section = destination.section
+                                onViewingShelfIdChange(null)
+                                selectedTagId = null
+                                onSectionChange(section.persistedValue)
+                            },
+                            onAppearanceSelected = { appearance ->
+                                when (appearance) {
+                                    MobileUnifiedLibraryDrawerAppearance.THEME -> onOpenAppTheme()
+                                    MobileUnifiedLibraryDrawerAppearance.SETTINGS -> onOpenSettings()
+                                    MobileUnifiedLibraryDrawerAppearance.FONTS -> onOpenFonts()
+                                    MobileUnifiedLibraryDrawerAppearance.AI -> onOpenAiSettings()
+                                }
+                            },
+                        )
+                    }
+                }
+                }
             }
         },
         bottomBar = {
             val activeAudiobook = audiobooks.firstOrNull { it.bookId == audiobookPlayback.bookId }
             val activeTts = ttsItems.firstOrNull { it.book.id == ttsListenState.bookId && ttsListenState.connected }
+            // iOS: the app's tab strip is drawn beneath this Scaffold's bottomBar, so the
+            // compact player needs the navigation-bar inset to avoid sitting under the bottom
+            // navigation / home indicator.
+            Column(Modifier.navigationBarsPadding()) {
             when {
                 activeAudiobook != null -> SharedMobileAudiobookMiniPlayer(
                     audiobook = activeAudiobook,
@@ -486,25 +702,38 @@ fun SharedMobileUnifiedLibraryScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
+            }
         },
         sectionContent = { displayedSection, padding ->
             when (displayedSection) {
                 MobileUnifiedLibrarySection.HOME,
                 MobileUnifiedLibrarySection.COLLECTION -> {
-                    if (unifiedLibraryModel.showSearchResults) {
+                    // Inside-files mode replaces the plain search grid with one
+                    // row per book (Android benchmark:
+                    // SharedAndroidUnifiedLibraryHome contentSearchActive).
+                    // Metadata-only books still render as list items; books
+                    // with chunk hits render snippets with deep-link taps.
+                    val contentSearchActive = state.searchInsideFiles && query.isNotBlank()
+                    if (unifiedLibraryModel.showSearchResults && !contentSearchActive) {
                         BoxWithConstraints(Modifier.padding(padding)) {
                             SharedAndroidUnifiedLibrarySearch(
                                 books = unifiedLibraryModel.visibleBooks,
                                 query = query,
-                                searchPlaceholder = readerString("unified_library_search_books", "Search your books"),
+                                searchPlaceholder = readerString("unified_library_search_books", "Search"),
                                 clearDescription = readerString("content_desc_clear_query", "Clear search"),
                                 closeDescription = readerString("action_close", "Close"),
                                 resultLabel = readerQuantityString("unified_library_search_results", visibleBooks.size, "%1\$d result", "%1\$d results", visibleBooks.size),
                                 noResultsLabel = readerString("no_results_found", "No results found for %1\$s", query),
                                 showSearchField = false,
                                 itemKey = { it.id },
-                                onQueryChange = { query = it },
-                                onClose = { query = "" },
+                                onQueryChange = {
+                                    query = it
+                                    onLibrarySearchQueryChange(it)
+                                },
+                                onClose = {
+                                    query = ""
+                                    onLibrarySearchQueryChange("")
+                                },
                                 bookCard = { book ->
                                     SharedMobileBookCard(
                                         book = book,
@@ -518,6 +747,9 @@ fun SharedMobileUnifiedLibraryScreen(
                                     )
                                 },
                                 widthClass = sharedMobileWidthClassForWidth(maxWidth),
+                                gridCells = duoGridCells,
+                                winterThemeEnabled = state.appWinterThemeEnabled,
+                                winterReduceMotion = rememberReaderMotionPolicy().reduceMotion,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -531,13 +763,18 @@ fun SharedMobileUnifiedLibraryScreen(
                                 advancedFilterCount = advancedFilterCount,
                                 useListView = useListView,
                                 strings = SharedAndroidUnifiedHomeStrings(
-                                    noBooks = readerString("unified_library_no_books", "No books in this view"),
+                                    noBooks = if (contentSearchActive) {
+                                        readerString("no_results_found", "No results found for %1\$s", query)
+                                    } else {
+                                        readerString("unified_library_no_books", "No books in this view")
+                                    },
                                     filterBooks = readerString("content_desc_filter", "Filter"),
                                     gridView = readerString("unified_library_grid_view", "Grid view"),
                                     listView = readerString("unified_library_list_view", "List view"),
                                     filterLabels = MobileUnifiedLibraryFilter.entries.associateWith { option -> readerString(option.stringKey, option.fallbackLabel) },
                                 ),
                                 itemKey = { it.id },
+                                sectionTitle = readerString("unified_library_your_books", "Your books"),
                                 onFilterChange = { filter = it },
                                 onControls = { showLibraryControls = true },
                                 onAdvancedFilters = {
@@ -563,10 +800,14 @@ fun SharedMobileUnifiedLibraryScreen(
                                             selected = false,
                                             pinned = book.id in state.pinnedLibraryBookIds,
                                             onTogglePinned = { onTogglePinned(book) },
-                                            modifier = coverModifier.size(94.dp, 146.dp),
+                                            modifier = coverModifier.size(
+                                                homeDensity.continueCoverWidth,
+                                                homeDensity.continueCoverHeight,
+                                            ),
                                             compact = true,
                                         )
                                     },
+                                    density = homeDensity,
                                     fileTypeBadge = {
                                         SharedMobileCoverTextBadge(
                                             text = book.type.name,
@@ -601,7 +842,24 @@ fun SharedMobileUnifiedLibraryScreen(
                                 )
                             },
                             widthClass = sharedMobileWidthClassForWidth(maxWidth),
+                            gridCells = duoGridCells,
+                            density = homeDensity,
                             modifier = Modifier.fillMaxSize(),
+                            winterThemeEnabled = state.appWinterThemeEnabled,
+                            winterReduceMotion = rememberReaderMotionPolicy().reduceMotion,
+                            contentSearchActive = contentSearchActive,
+                            contentSearchResults = contentSearchResults,
+                            contentResultRow = { book, result, expanded, onToggleExpand ->
+                                SharedMobileLibraryContentRow(
+                                    book = book,
+                                    result = result,
+                                    expanded = expanded,
+                                    onToggleExpanded = onToggleExpand,
+                                    onOpenBook = { if (selectedIds.isEmpty()) onOpenBook(book) else onLongPressBook(book) },
+                                    onLongPressBook = { if (shouldSelectBookOnLongPress(book.id, selectedIds)) onLongPressBook(book) },
+                                    onHitClick = { hit -> onContentHitClick(book, hit, query) },
+                                )
+                            },
                         )
                         }
                     }
@@ -618,6 +876,7 @@ fun SharedMobileUnifiedLibraryScreen(
                     }
                     BoxWithConstraints(Modifier.padding(padding)) {
                         SharedAndroidUnifiedShelves(
+                            // Generated tag shelves belong to the Tags destination.
                             visibleShelves = state.shelves.filter { it.type != ShelfType.TAG && it.parentShelfId == null },
                             selectedShelf = selectedShelf,
                             selectedBooks = selectedShelf?.directBooks.orEmpty(),
@@ -626,7 +885,7 @@ fun SharedMobileUnifiedLibraryScreen(
                             shelfName = { it.name },
                             shelfBookCountLabel = { shelf -> shelf.subtitleLabel() },
                             bookKey = { it.id },
-                            onShelfSelected = { selectedShelfId = it.id },
+                            onShelfSelected = { onViewingShelfIdChange(it.id) },
                             bookCard = { book ->
                                 SharedMobileBookCard(
                                     book = book,
@@ -639,10 +898,27 @@ fun SharedMobileUnifiedLibraryScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             },
+                            bookListItem = { book ->
+                                SharedMobileLibraryListItem(
+                                    book = book,
+                                    selected = book.id in selectedIds,
+                                    pinned = book.id in state.pinnedLibraryBookIds,
+                                    downloading = book.id in state.downloadingBookIds,
+                                    onClick = { if (selectedIds.isEmpty()) onOpenBook(book) else onLongPressBook(book) },
+                                    onLongClick = { if (shouldSelectBookOnLongPress(book.id, selectedIds)) onLongPressBook(book) },
+                                    onTogglePinned = { onTogglePinned(book) },
+                                )
+                            },
+                            useListView = useShelfListView,
+                            onListViewChange = onShelfListViewChange,
+                            listViewDescription = readerString("unified_library_list_view", "List view"),
+                            gridViewDescription = readerString("unified_library_grid_view", "Grid view"),
                             widthClass = sharedMobileWidthClassForWidth(maxWidth),
+                            gridCells = duoGridCells,
+                            density = homeDensity,
                             modifier = Modifier.fillMaxSize(),
                             childShelves = selectedChildShelves,
-                            onChildShelfSelected = { selectedShelfId = it.id },
+                            onChildShelfSelected = { onViewingShelfIdChange(it.id) },
                             foldersSectionLabel = readerString("section_folders", "Folders"),
                             filesSectionLabel = readerString("section_files", "Files"),
                             emptyShelfLabel = readerString("shelf_empty", "This shelf is empty"),
@@ -651,14 +927,118 @@ fun SharedMobileUnifiedLibraryScreen(
                                     SharedMobileShelfBreadcrumb(
                                         entries = shelvesBreadcrumb,
                                         onNavigate = { entry ->
-                                            selectedShelfId = entry.id
+                                            onViewingShelfIdChange(entry.id)
                                         },
                                         homeContentDescription = readerString("tab_shelves", "Shelves"),
                                         modifier = Modifier.padding(horizontal = 20.dp).padding(top = 12.dp),
                                     )
                                 }
                             },
+                            sortOrder = state.sortOrder,
+                            sortLabels = SortOrder.entries.associateWith { order -> order.sharedMobileLabel() },
+                            sortDescription = readerString("content_desc_sort", "Sort"),
+                            selectedSortDescription = readerString("content_desc_selected", "Selected"),
+                            onSortOrderChange = onSortOrderChange,
                         )
+                    }
+                }
+                MobileUnifiedLibrarySection.TAGS -> {
+                    val selectedTag = selectedTagId?.let { id -> state.allTags.firstOrNull { it.id == id } }
+                    if (selectedTag == null) {
+                        SharedAndroidUnifiedTags(
+                            tags = state.allTags,
+                            bookCountLabel = { tag ->
+                                val count = state.rawLibraryBooks.count { book ->
+                                    book.tags.any { it.id == tag.id }
+                                }
+                                readerQuantityString(
+                                    "book_count",
+                                    count,
+                                    "%1\$d book",
+                                    "%1\$d books",
+                                    count,
+                                )
+                            },
+                            noTagsLabel = readerString("desktop_no_tags_yet", "No tags yet"),
+                            onTagSelected = { tag -> selectedTagId = tag.id },
+                            modifier = Modifier.fillMaxSize().padding(padding),
+                        )
+                    } else {
+                        val tagBooks = remember(state.rawLibraryBooks, selectedTag.id, state.sortOrder) {
+                            sortBooks(
+                                state.rawLibraryBooks.filter { book ->
+                                    book.tags.any { it.id == selectedTag.id }
+                                },
+                                state.sortOrder,
+                            )
+                        }
+                        val tagShelf = remember(selectedTag, tagBooks) {
+                            Shelf(
+                                id = "tag_${selectedTag.id}",
+                                name = selectedTag.name,
+                                type = ShelfType.TAG,
+                                books = tagBooks,
+                                directBooks = tagBooks,
+                            )
+                        }
+                        BoxWithConstraints(Modifier.padding(padding)) {
+                            SharedAndroidUnifiedShelves(
+                                visibleShelves = emptyList(),
+                                selectedShelf = tagShelf,
+                                selectedBooks = tagBooks,
+                                noShelvesLabel = readerString("desktop_no_tags_yet", "No tags yet"),
+                                shelfKey = { it.id },
+                                shelfName = { it.name },
+                                shelfBookCountLabel = { shelf ->
+                                    readerQuantityString(
+                                        "book_count",
+                                        shelf.bookCount,
+                                        "%1\$d book",
+                                        "%1\$d books",
+                                        shelf.bookCount,
+                                    )
+                                },
+                                bookKey = { it.id },
+                                onShelfSelected = {},
+                                bookCard = { book ->
+                                    SharedMobileBookCard(
+                                        book = book,
+                                        selected = book.id in selectedIds,
+                                        pinned = book.id in state.pinnedLibraryBookIds,
+                                        downloading = book.id in state.downloadingBookIds,
+                                        onClick = { if (selectedIds.isEmpty()) onOpenBook(book) else onLongPressBook(book) },
+                                        onLongClick = { if (shouldSelectBookOnLongPress(book.id, selectedIds)) onLongPressBook(book) },
+                                        onTogglePinned = { onTogglePinned(book) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                },
+                                bookListItem = { book ->
+                                    SharedMobileLibraryListItem(
+                                        book = book,
+                                        selected = book.id in selectedIds,
+                                        pinned = book.id in state.pinnedLibraryBookIds,
+                                        downloading = book.id in state.downloadingBookIds,
+                                        onClick = { if (selectedIds.isEmpty()) onOpenBook(book) else onLongPressBook(book) },
+                                        onLongClick = { if (shouldSelectBookOnLongPress(book.id, selectedIds)) onLongPressBook(book) },
+                                        onTogglePinned = { onTogglePinned(book) },
+                                    )
+                                },
+                                useListView = useShelfListView,
+                                onListViewChange = onShelfListViewChange,
+                                listViewDescription = readerString("unified_library_list_view", "List view"),
+                                gridViewDescription = readerString("unified_library_grid_view", "Grid view"),
+                                widthClass = sharedMobileWidthClassForWidth(maxWidth),
+                                gridCells = duoGridCells,
+                                density = homeDensity,
+                                modifier = Modifier.fillMaxSize(),
+                                emptyShelfLabel = readerString("shelf_empty", "This shelf is empty"),
+                                sortOrder = state.sortOrder,
+                                sortLabels = SortOrder.entries.associateWith { order -> order.sharedMobileLabel() },
+                                sortDescription = readerString("content_desc_sort", "Sort"),
+                                selectedSortDescription = readerString("content_desc_selected", "Selected"),
+                                onSortOrderChange = onSortOrderChange,
+                            )
+                        }
                     }
                 }
                 MobileUnifiedLibrarySection.FOLDERS -> SharedMobileFolderSyncScreen(
@@ -681,12 +1061,21 @@ fun SharedMobileUnifiedLibraryScreen(
                     ttsPlayback = ttsListenState,
                     onAddAudiobook = { showAudiobookAddSheet = true },
                     onOpenPlayer = { book ->
-                        if (audiobookPlayback.bookId != book.bookId) onPlayAudiobook(book)
                         playerBook = book
                         showPlayerSheet = true
                     },
-                    onOpenTtsPlayer = { item, autoStart ->
-                        if (autoStart) onStartTtsListen(item.book, SharedTtsListenStartPolicy.RESUME, null)
+                    onPlayAudiobook = { book ->
+                        onPlayAudiobook(book)
+                        playerBook = book
+                        showPlayerSheet = true
+                    },
+                    onOpenTtsPlayer = { item, _ ->
+                        onPrepareTtsListen(item.book)
+                        ttsPlayerItem = item
+                        showTtsPlayerSheet = true
+                    },
+                    onPlayTtsPlayer = { item ->
+                        onStartTtsListen(item.book, SharedTtsListenStartPolicy.RESUME, null)
                         ttsPlayerItem = item
                         showTtsPlayerSheet = true
                     },
@@ -696,6 +1085,7 @@ fun SharedMobileUnifiedLibraryScreen(
         },
         modifier = modifier,
         )
+        }
     }
     if (showLibraryControls) {
         SharedAndroidUnifiedLibraryControlsSheet(
@@ -720,10 +1110,15 @@ fun SharedMobileUnifiedLibraryScreen(
     }
     if (showFilters) {
         SharedMobileLibraryFilterDialog(
-            state = state,
+            filters = state.libraryFilters.withCanonicalFolderFilterIdentities(state.syncedFolders),
+            allTags = state.allTags,
+            syncedFolders = state.syncedFolders,
+            readableFileTypes = SharedFileCapabilities.readableTypesFor(platform),
+            fileTypeLabels = FileType.entries.associateWith { SharedFileCapabilities.displayNameFor(it) },
+            readStatusLabels = ReadStatusFilter.entries.associateWith { it.sharedMobileLabel() },
+            labels = sharedMobileLibraryFilterLabels(),
+            onApply = ::applyUnifiedLibraryFilters,
             onDismiss = { showFilters = false },
-            onFiltersChange = ::applyUnifiedLibraryFilters,
-            platform = platform,
         )
     }
 
@@ -738,6 +1133,20 @@ fun SharedMobileUnifiedLibraryScreen(
                 opdsLabel = readerString("source_opds", "Source: OPDS Stream"),
                 inAppLabel = readerString("source_in_app", "In-App Storage"),
             ),
+            // Android benchmark: info shows chips plus a tri-state tag editor,
+            // never the free-text comma field.
+            editLibraryTags = false,
+            tagChipsContent = book.tags.takeIf { it.isNotEmpty() }?.let { tags ->
+                { SharedMobileBookTagChipsRow(tags = tags) }
+            },
+            onOpenTags = if (onOpenTagEditor != null || contextualActions != null) {
+                {
+                    infoBook = null
+                    requestTagEditor(setOf(book.id))
+                }
+            } else {
+                null
+            },
             onDismiss = { infoBook = null },
             onSave = { updated -> onUpdateBook(updated); infoBook = null },
             onRestore = { restored -> onUpdateBook(restored); infoBook = null },
@@ -780,12 +1189,58 @@ fun SharedMobileUnifiedLibraryScreen(
             )
         }
     }
+    if (showRemoveBooksFromShelf) {
+        val shelf = selectedShelfId?.let { id -> state.shelves.firstOrNull { it.id == id } }
+        val removeCount = selectedIds.size
+        // Only books actually on this shelf leave it, so the copy counts those.
+        val memberCount = selectedIds.count { id -> shelf?.books?.any { it.id == id } == true }
+        SharedMobileDeleteConfirmationDialog(
+            title = readerQuantityString(
+                "dialog_remove_from_shelf",
+                removeCount,
+                "Remove book from shelf?",
+                "Remove books from shelf?",
+                removeCount,
+            ),
+            body = readerQuantityString(
+                "dialog_remove_from_shelf_desc",
+                removeCount,
+                "Remove %1\$d book from \"%2\$s\"? The book will remain in the library.",
+                "Remove %1\$d books from \"%2\$s\"? The books will remain in the library.",
+                memberCount.takeIf { it > 0 } ?: removeCount,
+                shelf?.name.orEmpty(),
+            ),
+            confirmLabel = readerString("action_remove", "Remove"),
+            onDismiss = { showRemoveBooksFromShelf = false },
+            onConfirm = {
+                val shelfId = shelf?.id
+                if (shelfId != null) onRemoveBooksFromShelf(shelfId, selectedIds)
+                showRemoveBooksFromShelf = false
+            },
+        )
+    }
     if (showDeleteBooks) {
         val actions = contextualActions
         if (actions != null) {
             val containsFolderBooks = state.rawLibraryBooks.any {
                 it.id in selectedIds && it.sourceFolder != null
             }
+            val deleteCount = selectedIds.size
+            val deleteTitle = readerQuantityString(
+                "library_delete_selected_books",
+                deleteCount,
+                "Permanently delete %1\$d selected book?",
+                "Permanently delete %1\$d selected books?",
+                deleteCount,
+            )
+            val folderWarning = readerString(
+                "dialog_warning_folder_sync_delete",
+                "Warning: Some selected items are synced from a local folder. Proceeding will delete the actual files from your device storage.\n\nThis action cannot be undone.",
+            )
+            val notUndoable = readerString(
+                "library_delete_not_undoable",
+                "This action cannot be undone.",
+            )
             SharedMobileDeleteConfirmationDialog(
                 title = readerQuantityString(
                     "fork_lib_dialog_delete_selected_books_title",
@@ -818,39 +1273,29 @@ fun SharedMobileUnifiedLibraryScreen(
             )
         }
     }
-    if (showTagDialog) {
+    if (tagDialogBookIds.isNotEmpty()) {
         val actions = contextualActions
         if (actions != null) {
-            SharedMobileTagSelectionSheet(
+            SharedMobileTagSheet(
                 allTags = state.allTags,
-                selectedBookIds = selectedIds,
+                selectedBookIds = tagDialogBookIds,
                 books = state.rawLibraryBooks,
                 onCreateAndAssign = actions::createAndAssignTag,
                 onToggleTag = actions::toggleTagForSelectedBooks,
                 onDeleteTag = actions::deleteTag,
-                onDismiss = { showTagDialog = false },
+                onDismiss = { tagDialogBookIds = emptySet() },
             )
         }
     }
     if (showAudiobookAddSheet) {
         SharedMobileAudiobookAddSheet(
-            onChooseFile = {
+            onChooseFiles = {
                 showAudiobookAddSheet = false
-                (onAddAudiobookFile ?: onImportBooks)()
-            },
-            onChooseMultiple = {
-                showAudiobookAddSheet = false
-                (onAddAudiobookMultiple ?: onImportBooks)()
+                (onAddAudiobookMultiple ?: onAddAudiobookFile ?: onImportBooks)()
             },
             onChooseFolder = {
                 showAudiobookAddSheet = false
                 (onAddAudiobookFolder ?: onImportBooks)()
-            },
-            onChooseTtsBook = onChooseTtsBook?.let { choose ->
-                {
-                    showAudiobookAddSheet = false
-                    choose()
-                }
             },
             onDismiss = { showAudiobookAddSheet = false },
         )
@@ -878,7 +1323,14 @@ fun SharedMobileUnifiedLibraryScreen(
         }
     }
     if (showTtsPlayerSheet) {
-        ttsPlayerItem?.let { item ->
+        ttsPlayerItem?.let { rawItem ->
+            // The captured row predates preparation: overlay facts arrive
+            // asynchronously (Android's prepare, iOS's ensureContent), so the
+            // sheet must read the live map or the switcher stays hidden until
+            // the sheet is closed and reopened.
+            val item = rawItem.copy(
+                mediaOverlay = ttsOverlayInfoByBook[rawItem.book.id] ?: rawItem.mediaOverlay,
+            )
             SharedMobileTtsPlayerSheet(
                 item = item,
                 playback = ttsListenState,
@@ -905,64 +1357,12 @@ fun SharedMobileUnifiedLibraryScreen(
                 onStopPlayback = onStopTtsPlayback,
                 onDismiss = { showTtsPlayerSheet = false },
                 onOpenVoiceSettings = onOpenTtsVoiceSettings,
+                // Absent pick resolves here exactly like the controller does:
+                // narration when present, TTS otherwise. Never a silent switch.
+                listenSource = listenSourceByBook[item.book.id]
+                    ?: resolveSharedListenAudioSource(item.hasMediaOverlayNarration, null),
+                onListenSourceChange = { source -> onListenSourceChange(item.book, source) },
             )
-        }
-    }
-}
-
-@Composable
-private fun SharedMobileUnifiedShelvesSection(
-    shelves: List<Shelf>,
-    selectedShelfId: String?,
-    selectedBookIds: Set<String>,
-    pinnedBookIds: Set<String>,
-    downloadingBookIds: Set<String>,
-    onShelfSelected: (Shelf) -> Unit,
-    onOpenBook: (BookItem) -> Unit,
-    onLongPressBook: (BookItem) -> Unit,
-    onTogglePinned: (BookItem) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val selectedShelf = shelves.firstOrNull { it.id == selectedShelfId }
-    if (selectedShelf == null) {
-        val visibleShelves = remember(shelves) {
-            shelves.filter { it.type != ShelfType.TAG && it.parentShelfId == null }
-        }
-        if (visibleShelves.isEmpty()) {
-            Box(modifier, contentAlignment = Alignment.Center) {
-                Text(readerString("unified_library_no_shelves", "No shelves yet"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            LazyColumn(modifier, contentPadding = PaddingValues(20.dp, 16.dp, 20.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(visibleShelves, key = { it.id }) { shelf ->
-                    ElevatedCard(modifier = Modifier.fillMaxWidth().clickable { onShelfSelected(shelf) }) {
-                        Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(16.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(shelf.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(readerQuantityString("book_count", shelf.bookCount, "%1\$d book", "%1\$d books", shelf.bookCount), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        LazyColumn(modifier, contentPadding = PaddingValues(20.dp, 16.dp, 20.dp, 96.dp)) {
-            item {
-                SharedMobileBookGridSection(
-                    title = "",
-                    books = selectedShelf.directBooks,
-                    selectedBookIds = selectedBookIds,
-                    pinnedBookIds = pinnedBookIds,
-                    downloadingBookIds = downloadingBookIds,
-                    onOpenBook = { book -> if (selectedBookIds.isEmpty()) onOpenBook(book) else onLongPressBook(book) },
-                    onLongPressBook = onLongPressBook,
-                    onTogglePinned = onTogglePinned,
-                )
-            }
         }
     }
 }
@@ -1017,51 +1417,39 @@ fun SharedMobileHomeScreen(
     ) {
         state.toNonReaderHomeLayoutModel()
     }
+    // Every open tab, both readers. Home's old strip only listed fixed-layout tabs; the
+    // top-bar switcher replaces it and answers "what is open?" for the whole library.
+    val switcherTabs = remember(
+        state.textOpenTabs,
+        state.openTabs,
+        state.activeTextTabBookId,
+        state.activeTabBookId,
+        state.isTabsEnabled,
+        state.usePdfFileNameAsDisplayName
+    ) {
+        if (state.isTabsEnabled) state.openTabsForSwitcher() else emptyList()
+    }
+    val tabBooksById = remember(state.textOpenTabs, state.openTabs) {
+        (state.textOpenTabs + state.openTabs).associateBy { it.id }
+    }
+    val tabsChapterTemplate = readerString("home_tabs_chapter", "Chapter %1\$d")
+    val tabsPageTemplate = readerString("home_tabs_page", "Page %1\$d")
+    val tabsPercentTemplate = readerString("home_tabs_percent", "%1\$d%%")
 
     Scaffold(
         modifier = modifier,
         topBar = {
             if (showTopBar) {
                 if (isContextualMode) {
-                    SharedMobileContextualTopBar(
+                    SharedSelectionTopBar(
                         selectedCount = selectedIds.size,
                         onClose = actions::clearSelection,
-                        onSelectAll = actions::selectAll,
-                        onPin = actions::toggleSelectedPins,
-                        onAddToShelf = { showAddToShelf = true },
-                        onTag = { showTagDialog = true },
-                        onInfo = selectedIds.singleOrNull()?.let { id ->
-                            state.recentBooks.firstOrNull { it.id == id }?.let { book ->
-                                { infoBook = book }
-                            }
-                        },
-                        onSave = selectedIds.singleOrNull()?.let { id ->
-                            state.recentBooks.firstOrNull { it.id == id }
-                                ?.takeIf { it.canExportOriginalFile() }
-                                ?.let { book ->
-                                { actions.saveBook(book) }
-                            }
-                        },
-                        onShare = selectedIds.singleOrNull()?.let { id ->
-                            state.recentBooks.firstOrNull { it.id == id }
-                                ?.takeIf { it.canExportOriginalFile() }
-                                ?.let { book ->
-                                { actions.shareBook(book) }
-                            }
-                        },
-                        onExportAnnotations = selectedIds.singleOrNull()?.let { id ->
-                            state.recentBooks.firstOrNull { it.id == id }?.let { book ->
-                                { actions.exportAnnotations(book) }
-                            }
-                        },
-                        onDelete = { showRemoveFromRecents = true }
                     )
                 } else {
                     SharedMobileHomeTopBar(
                         onDrawerClick = actions::openDrawer,
                         onSettingsClick = actions::openSettings,
                         onAppThemeClick = actions::openAppTheme,
-                        onRecentLimitClick = actions::openRecentLimit,
                         isTabsEnabled = state.isTabsEnabled,
                         useStrictFileFilter = state.useStrictFileFilter,
                         usePdfFileNameAsDisplayName = state.usePdfFileNameAsDisplayName,
@@ -1078,6 +1466,68 @@ fun SharedMobileHomeScreen(
                         onExportLogs = actions::exportLogs,
                         fpsOverlayEnabled = fpsOverlayEnabled,
                         onFpsOverlayToggle = onFpsOverlayToggle,
+                        tabsMenu = {
+                            if (switcherTabs.isNotEmpty()) {
+                                SharedTabsMenuButton(
+                                    tabs = switcherTabs,
+                                    label = readerString("home_tabs_title", "Tabs"),
+                                    openTabsDescription = readerString("content_desc_open_tabs", "Open tabs"),
+                                    closeTabDescription = readerString("close_tab", "Close tab"),
+                                    openCountLabel = readerString(
+                                        "home_tabs_open_count",
+                                        "%1\$d open",
+                                        switcherTabs.size,
+                                    ),
+                                    epubLabel = readerString("home_tabs_epub", "EPUB"),
+                                    pdfLabel = readerString("home_tabs_pdf", "PDF"),
+                                    chapterLabel = { number ->
+                                        formatAndroidString(tabsChapterTemplate, listOf(number))
+                                    },
+                                    pageLabel = { number ->
+                                        formatAndroidString(tabsPageTemplate, listOf(number))
+                                    },
+                                    percentLabel = { percent ->
+                                        formatAndroidString(tabsPercentTemplate, listOf(percent))
+                                    },
+                                    closeAllLabel = if (switcherTabs.size > 1) {
+                                        readerString("home_tabs_close_all", "Close all tabs")
+                                    } else {
+                                        null
+                                    },
+                                    onCloseAllTabs = {
+                                        showCloseAllTabsConfirmation = true
+                                    },
+                                    onTabSelected = { tab ->
+                                        tabBooksById[tab.bookId]?.let(actions::openBook)
+                                    },
+                                    onTabClosed = { tab ->
+                                        tabBooksById[tab.bookId]?.let(actions::closeTab)
+                                    },
+                                    dragToReorderDescription = readerString(
+                                        "content_desc_drag_to_reorder",
+                                        "Drag to reorder",
+                                    ),
+                                    onTabOrderCommitted = actions::reorderTabs,
+                                    cover = { tab, coverModifier ->
+                                        val book = tabBooksById[tab.bookId]
+                                        if (book?.coverImagePath != null) {
+                                            LocalBookCoverImage(
+                                                path = book.coverImagePath,
+                                                contentDescription = null,
+                                                modifier = coverModifier,
+                                            )
+                                        } else {
+                                            Box(
+                                                coverModifier.background(
+                                                    MaterialTheme.colorScheme.surfaceVariant,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.padding(end = 4.dp),
+                                )
+                            }
+                        },
                     )
                 }
             }
@@ -1113,22 +1563,6 @@ fun SharedMobileHomeScreen(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        if (state.isTabsEnabled && model.activeTabs.isNotEmpty()) {
-                            item(key = "tabs") {
-                                SharedMobileActiveTabs(
-                                    openTabs = model.activeTabs,
-                                    onOpenTab = { book ->
-                                        when (mobileBookTapIntent(selectedIds)) {
-                                            SharedMobileBookTapIntent.OPEN -> actions.openBook(book)
-                                            SharedMobileBookTapIntent.TOGGLE_SELECTION -> actions.longPressBook(book)
-                                        }
-                                    },
-                                    onCloseTab = actions::closeTab,
-                                    onCloseAllTabs = { showCloseAllTabsConfirmation = true }
-                                )
-                            }
-                        }
-
                         item(key = "recent") {
                             SharedMobileBookGridSection(
                                 title = readerString("recent_files", "Recent files"),
@@ -1178,16 +1612,50 @@ fun SharedMobileHomeScreen(
             }
         }
         val canRefresh = state.isSyncEnabled || state.syncedFolders.any { it.localSyncEnabled }
-        if (canRefresh) {
-            PullToRefreshBox(
-                isRefreshing = state.isRefreshing,
-                onRefresh = actions::refresh,
-                modifier = Modifier.fillMaxSize(),
-            ) {
+        Box(Modifier.fillMaxSize()) {
+            if (canRefresh) {
+                PullToRefreshBox(
+                    isRefreshing = state.isRefreshing,
+                    onRefresh = actions::refresh,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    homeContent()
+                }
+            } else {
                 homeContent()
             }
-        } else {
-            homeContent()
+            // The count and the way out stay in the bar; the actions float within thumb reach.
+            if (isContextualMode) {
+                SharedSelectionToolbar(
+                    selectedCount = selectedIds.size,
+                    onSelectAll = actions::selectAll,
+                    onPin = actions::toggleSelectedPins,
+                    onAddToShelf = { showAddToShelf = true },
+                    onTag = { showTagDialog = true },
+                    onInfo = selectedIds.singleOrNull()?.let { id ->
+                        state.recentBooks.firstOrNull { it.id == id }?.let { book -> { infoBook = book } }
+                    },
+                    onSave = selectedIds.singleOrNull()?.let { id ->
+                        state.recentBooks.firstOrNull { it.id == id }
+                            ?.takeIf { it.canExportOriginalFile() }
+                            ?.let { book -> { actions.saveBook(book) } }
+                    },
+                    onShare = selectedIds.singleOrNull()?.let { id ->
+                        state.recentBooks.firstOrNull { it.id == id }
+                            ?.takeIf { it.canExportOriginalFile() }
+                            ?.let { book -> { actions.shareBook(book) } }
+                    },
+                    onExportAnnotations = selectedIds.singleOrNull()?.let { id ->
+                        state.recentBooks.firstOrNull { it.id == id }?.let { book -> { actions.exportAnnotations(book) } }
+                    },
+                    onDelete = { showRemoveFromRecents = true },
+                    onClear = actions::clearSelection,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp),
+                )
+            }
         }
     }
     if (showRemoveFromRecents) {
@@ -1248,7 +1716,7 @@ fun SharedMobileHomeScreen(
         )
     }
     if (showTagDialog) {
-        SharedMobileTagSelectionSheet(
+        SharedMobileTagSheet(
             allTags = state.allTags,
             selectedBookIds = selectedIds,
             books = state.rawLibraryBooks,
@@ -1475,44 +1943,59 @@ fun SharedMobileLibraryScreen(
         onTabAnimationFinished = { _, _ -> },
         nowNanos = { currentTimestamp() },
         bookContextualTopBar = {
-            SharedMobileContextualTopBar(
+            SharedSelectionTopBar(
                 selectedCount = selectedIds.size,
                 onClose = onClearSelection,
-                onSelectAll = {
-                    onSelectAll(sortedSearchedBooks.mapTo(linkedSetOf()) { it.id })
-                },
-                onPin = { onToggleSelectedPins(selectedIds) },
-                onAddToShelf = { showAddToShelf = true },
-                onTag = { showTagDialog = true },
-                onShare = selectedIds.singleOrNull()?.let { id ->
-                    state.libraryBooks.firstOrNull { it.id == id }
-                        ?.takeIf { it.canExportOriginalFile() }
-                        ?.let { book -> { onShareBook(book) } }
-                },
-                onExportAnnotations = selectedIds.singleOrNull()?.let { id ->
-                    state.libraryBooks.firstOrNull { it.id == id }?.let { book ->
-                        { onExportAnnotations(book) }
-                    }
-                },
-                onInfo = selectedIds.singleOrNull()?.let { id ->
-                    state.libraryBooks.firstOrNull { it.id == id }?.let { book -> { infoBook = book } }
-                },
-                onSave = selectedIds.singleOrNull()?.let { id ->
-                    state.libraryBooks.firstOrNull { it.id == id }
-                        ?.takeIf { it.canExportOriginalFile() }
-                        ?.let { book -> { onSaveBook(book) } }
-                },
-                onDelete = { showDeleteBooks = true },
             )
         },
         shelfContextualTopBar = {
-            SharedMobileContextualTopBar(
+            SharedSelectionTopBar(
                 selectedCount = selectedShelves.size,
                 onClose = onClearSelection,
-                onSelectAll = null,
-                onPin = null,
-                onDelete = { showDeleteShelves = true },
             )
+        },
+        contextualToolbar = when {
+            isBookContextualMode -> {
+                {
+                    SharedSelectionToolbar(
+                        selectedCount = selectedIds.size,
+                        onSelectAll = { onSelectAll(sortedSearchedBooks.mapTo(linkedSetOf()) { it.id }) },
+                        onPin = { onToggleSelectedPins(selectedIds) },
+                        onAddToShelf = { showAddToShelf = true },
+                        onTag = { showTagDialog = true },
+                        onShare = selectedIds.singleOrNull()?.let { id ->
+                            state.libraryBooks.firstOrNull { it.id == id }
+                                ?.takeIf { it.canExportOriginalFile() }
+                                ?.let { book -> { onShareBook(book) } }
+                        },
+                        onExportAnnotations = selectedIds.singleOrNull()?.let { id ->
+                            state.libraryBooks.firstOrNull { it.id == id }?.let { book -> { onExportAnnotations(book) } }
+                        },
+                        onInfo = selectedIds.singleOrNull()?.let { id ->
+                            state.libraryBooks.firstOrNull { it.id == id }?.let { book -> { infoBook = book } }
+                        },
+                        onSave = selectedIds.singleOrNull()?.let { id ->
+                            state.libraryBooks.firstOrNull { it.id == id }
+                                ?.takeIf { it.canExportOriginalFile() }
+                                ?.let { book -> { onSaveBook(book) } }
+                        },
+                        onDelete = { showDeleteBooks = true },
+                        onClear = onClearSelection,
+                    )
+                }
+            }
+            isShelfContextualMode -> {
+                {
+                    SharedSelectionToolbar(
+                        selectedCount = selectedShelves.size,
+                        onSelectAll = null,
+                        onPin = null,
+                        onDelete = { showDeleteShelves = true },
+                        onClear = onClearSelection,
+                    )
+                }
+            }
+            else -> null
         },
         normalTopBarActions = {
             if (pagerState.currentPage == 0) {
@@ -1691,10 +2174,15 @@ fun SharedMobileLibraryScreen(
 
     if (showFilters) {
         SharedMobileLibraryFilterDialog(
-            state = state,
+            filters = state.libraryFilters.withCanonicalFolderFilterIdentities(state.syncedFolders),
+            allTags = state.allTags,
+            syncedFolders = state.syncedFolders,
+            readableFileTypes = SharedFileCapabilities.readableTypesFor(platform),
+            fileTypeLabels = FileType.entries.associateWith { SharedFileCapabilities.displayNameFor(it) },
+            readStatusLabels = ReadStatusFilter.entries.associateWith { it.sharedMobileLabel() },
+            labels = sharedMobileLibraryFilterLabels(),
+            onApply = onRemoveFilters,
             onDismiss = { showFilters = false },
-            onFiltersChange = onRemoveFilters,
-            platform = platform,
         )
     }
     if (showCreateShelf) {
@@ -1805,7 +2293,7 @@ fun SharedMobileLibraryScreen(
         )
     }
     if (showTagDialog) {
-        SharedMobileTagSelectionSheet(
+        SharedMobileTagSheet(
             allTags = state.allTags,
             selectedBookIds = selectedIds,
             books = state.rawLibraryBooks,
@@ -1884,8 +2372,8 @@ private fun SharedMobileShelfDetail(
             }
         }
     }
-    val visibleBooks = remember(shelf.directBooks, normalizedQuery, sortOrder) {
-        sortBooks(shelf.directBooks.filteredSharedMobileBooks(normalizedQuery), sortOrder)
+    val visibleBooks = remember(shelf.directBooks, normalizedQuery) {
+        shelf.directBooks.filteredSharedMobileBooks(normalizedQuery)
     }
     LaunchedEffect(isSearchActive, shelf.id) {
         if (isSearchActive) shelfSearchFocusRequester.requestFocus()
@@ -1932,21 +2420,9 @@ private fun SharedMobileShelfDetail(
         modifier = modifier,
         topBar = {
             if (selectedShelfBooks.isNotEmpty()) {
-                SharedMobileContextualTopBar(
+                SharedSelectionTopBar(
                     selectedCount = selectedShelfBooks.size,
                     onClose = onClearSelection,
-                    onSelectAll = null,
-                    onPin = null,
-                    onTag = { showTagDialog = true },
-                    onInfo = selectedShelfBooks.singleOrNull()?.let { book -> { infoBook = book } },
-                    onSave = selectedShelfBooks.singleOrNull()
-                        ?.takeIf { it.canExportOriginalFile() }
-                        ?.let { book -> { onSaveBook(book) } },
-                    onShare = selectedShelfBooks.singleOrNull()
-                        ?.takeIf { it.canExportOriginalFile() }
-                        ?.let { book -> { onShareBook(book) } },
-                    onExportAnnotations = selectedShelfBooks.singleOrNull()?.let { book -> { onExportAnnotations(book) } },
-                    onDelete = { showRemoveBooks = true },
                 )
             } else if (isSearchActive) {
                 TopAppBar(
@@ -2011,7 +2487,7 @@ private fun SharedMobileShelfDetail(
                                 Spacer(Modifier.width(8.dp))
                                 Text(sortOrder.sharedMobileLabel())
                             }
-                            DropdownMenu(
+                            SharedDropdownMenu(
                                 expanded = showSortMenu,
                                 onDismissRequest = { showSortMenu = false },
                             ) {
@@ -2039,7 +2515,7 @@ private fun SharedMobileShelfDetail(
                                 IconButton(onClick = { showMoreMenu = true }) {
                                     Icon(Icons.Default.MoreVert, contentDescription = readerString("content_desc_more_options", "More options"))
                                 }
-                                DropdownMenu(
+                                SharedDropdownMenu(
                                     expanded = showMoreMenu,
                                     onDismissRequest = { showMoreMenu = false },
                                 ) {
@@ -2077,7 +2553,8 @@ private fun SharedMobileShelfDetail(
             }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize()) {
             if (breadcrumbEntries.size > 1 && normalizedQuery.isBlank()) {
                 SharedMobileShelfBreadcrumb(
                     entries = breadcrumbEntries,
@@ -2159,6 +2636,31 @@ private fun SharedMobileShelfDetail(
                 }
             }
         }
+            // Removing books from a shelf is the shelf's own delete, so the icon stays the same
+            // even though the book survives it.
+            if (selectedShelfBooks.isNotEmpty()) {
+                SharedSelectionToolbar(
+                    selectedCount = selectedShelfBooks.size,
+                    onSelectAll = null,
+                    onPin = null,
+                    onTag = { showTagDialog = true },
+                    onInfo = selectedShelfBooks.singleOrNull()?.let { book -> { infoBook = book } },
+                    onSave = selectedShelfBooks.singleOrNull()
+                        ?.takeIf { it.canExportOriginalFile() }
+                        ?.let { book -> { onSaveBook(book) } },
+                    onShare = selectedShelfBooks.singleOrNull()
+                        ?.takeIf { it.canExportOriginalFile() }
+                        ?.let { book -> { onShareBook(book) } },
+                    onExportAnnotations = selectedShelfBooks.singleOrNull()?.let { book -> { onExportAnnotations(book) } },
+                    onDelete = { showRemoveBooks = true },
+                    onClear = onClearSelection,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp),
+                )
+            }
+        }
     }
     if (showRemoveBooks) {
         SharedMobileDeleteConfirmationDialog(
@@ -2207,7 +2709,7 @@ private fun SharedMobileShelfDetail(
         )
     }
     if (showTagDialog) {
-        SharedMobileTagSelectionSheet(
+        SharedMobileTagSheet(
             allTags = knownTags,
             selectedBookIds = selectedShelfBooks.mapTo(mutableSetOf()) { it.id },
             books = selectedShelfBooks,
@@ -2295,7 +2797,7 @@ private fun SharedMobileAddBooksToShelfScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(sortOrder.sharedMobileLabel())
                             }
-                            DropdownMenu(
+                            SharedDropdownMenu(
                                 expanded = showSortMenu,
                                 onDismissRequest = { showSortMenu = false },
                             ) {
@@ -2381,293 +2883,6 @@ private fun SharedMobileAddBooksToShelfScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SharedMobileTagSelectionSheet(
-    allTags: List<Tag>,
-    selectedBookIds: Set<String>,
-    books: List<BookItem>,
-    onCreateAndAssign: (String) -> Unit,
-    onToggleTag: (String, Boolean) -> Unit,
-    onDeleteTag: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var searchQuery by remember { mutableStateOf("") }
-    var tagPendingDeletion by remember { mutableStateOf<Tag?>(null) }
-    val filteredTags = remember(allTags, searchQuery) {
-        if (searchQuery.isBlank()) {
-            allTags
-        } else {
-            allTags.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
-        }
-    }
-    val exactMatch = allTags.any { it.name.equals(searchQuery.trim(), ignoreCase = true) }
-    val selectedBooks = remember(books, selectedBookIds) {
-        books.filter { it.id in selectedBookIds }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 500.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        ) {
-            Text(
-                readerString("title_apply_tags", "Apply tags"),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 16.dp),
-            )
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(readerString("placeholder_search_create_tag", "Search or create a tag")) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            )
-            Spacer(Modifier.height(16.dp))
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                if (searchQuery.isNotBlank() && !exactMatch) {
-                    item("create_tag") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onCreateAndAssign(searchQuery.trim())
-                                    searchQuery = ""
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(
-                                readerString("action_create_tag", "Create \"%1\$s\"", searchQuery.trim()),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-                items(filteredTags, key = { it.id }) { tag ->
-                    val tagColor = Color(tag.color ?: 0xFF64B5F6.toInt())
-                    val checkedCount = selectedBooks.count { book -> book.tags.any { it.id == tag.id } }
-                    val toggleState = when (checkedCount) {
-                        0 -> ToggleableState.Off
-                        selectedBookIds.size -> ToggleableState.On
-                        else -> ToggleableState.Indeterminate
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clickable { onToggleTag(tag.id, toggleState != ToggleableState.On) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TriStateCheckbox(state = toggleState, onClick = null)
-                        Surface(
-                            shape = CircleShape,
-                            color = tagColor.copy(alpha = 0.2f),
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Box(
-                                    Modifier
-                                        .size(10.dp)
-                                        .background(tagColor, CircleShape)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Text(tag.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { tagPendingDeletion = tag }) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = readerString("menu_delete_tag", "Delete tag"),
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    tagPendingDeletion?.let { tag ->
-        AlertDialog(
-            onDismissRequest = { tagPendingDeletion = null },
-            title = { Text(readerString("menu_delete_tag", "Delete tag")) },
-            text = {
-                Text(
-                    readerString(
-                        "dialog_delete_tag_desc",
-                        "Delete \"%1\$s\"? It will be removed from every book.",
-                        tag.name,
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteTag(tag.id)
-                        tagPendingDeletion = null
-                    }
-                ) {
-                    Text(readerString("action_delete", "Delete"))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { tagPendingDeletion = null }) {
-                    Text(readerString("action_cancel", "Cancel"))
-                }
-            },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SharedMobileLibraryFilterDialog(
-    state: SharedReaderScreenState,
-    onDismiss: () -> Unit,
-    onFiltersChange: (LibraryFilters) -> Unit,
-    platform: ReaderPlatform = ReaderPlatform.IOS,
-) {
-    var currentFilters by remember(state.libraryFilters, state.syncedFolders) {
-        mutableStateOf(state.libraryFilters.withIosFolderFilterIdentities(state.syncedFolders))
-    }
-    val readableTypes = remember(platform) { SharedFileCapabilities.readableTypesFor(platform) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(readerString("filter_library", "Filter library"), style = MaterialTheme.typography.titleLarge)
-
-            Text(readerString("filter_file_type", "File type"), style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                readableTypes.forEach { type ->
-                    FilterChip(
-                        selected = type in currentFilters.fileTypes,
-                        onClick = {
-                            currentFilters = currentFilters.copy(
-                                fileTypes = currentFilters.fileTypes.toggleMember(type)
-                            )
-                        },
-                        label = { Text(SharedFileCapabilities.displayNameFor(type)) },
-                    )
-                }
-            }
-
-            Text(readerString("filter_source_folder", "Source folder"), style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = IN_APP_STORAGE_SOURCE in currentFilters.sourceFolders,
-                    onClick = {
-                        currentFilters = currentFilters.copy(
-                            sourceFolders = currentFilters.sourceFolders.toggleMember(IN_APP_STORAGE_SOURCE)
-                        )
-                    },
-                    label = { Text(readerString("filter_in_app_storage", "In-app storage")) },
-                )
-                state.syncedFolders.forEach { folder ->
-                    FilterChip(
-                        selected = currentFilters.sourceFolders.any {
-                            it == folder.uriString || it == folder.name
-                        },
-                        onClick = {
-                            currentFilters = currentFilters.toggleIosFolderFilter(folder)
-                        },
-                        label = { Text(folder.name) },
-                    )
-                }
-            }
-
-            Text(readerString("filter_read_status", "Reading status"), style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ReadStatusFilter.entries.forEach { status ->
-                    FilterChip(
-                        selected = currentFilters.readStatus == status,
-                        onClick = { currentFilters = currentFilters.copy(readStatus = status) },
-                        label = { Text(status.sharedMobileLabel()) },
-                    )
-                }
-            }
-
-            if (state.allTags.isNotEmpty()) {
-                Text(readerString("section_tags", "Tags"), style = MaterialTheme.typography.titleMedium)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    state.allTags.forEach { tag ->
-                        FilterChip(
-                            selected = tag.id in currentFilters.tagIds,
-                            onClick = {
-                                currentFilters = currentFilters.copy(
-                                    tagIds = currentFilters.tagIds.toggleMember(tag.id)
-                                )
-                            },
-                            label = { Text(tag.name) },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .background(
-                                            Color(tag.color ?: 0xFF64B5F6.toInt()),
-                                            CircleShape,
-                                        )
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = { currentFilters = LibraryFilters() }) {
-                    Text(readerString("clear_all", "Clear all"))
-                }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        onFiltersChange(currentFilters)
-                        onDismiss()
-                    }
-                ) {
-                    Text(readerString("action_apply", "Apply"))
-                }
-            }
-            Spacer(Modifier.height(32.dp))
-        }
-    }
-}
-
 internal fun <T> Set<T>.toggleMember(value: T): Set<T> = if (value in this) this - value else this + value
 
 @Composable
@@ -2748,7 +2963,6 @@ private fun SharedMobileHomeTopBar(
     onDrawerClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onAppThemeClick: () -> Unit,
-    onRecentLimitClick: () -> Unit,
     isTabsEnabled: Boolean,
     useStrictFileFilter: Boolean,
     usePdfFileNameAsDisplayName: Boolean,
@@ -2765,6 +2979,8 @@ private fun SharedMobileHomeTopBar(
     onExportLogs: () -> Unit,
     fpsOverlayEnabled: Boolean = false,
     onFpsOverlayToggle: () -> Unit = {},
+    /** Open-tabs switcher rendered before the settings actions, e.g. the library's "Tabs" pill. */
+    tabsMenu: @Composable () -> Unit = {},
 ) {
     var showOptionsMenu by remember { mutableStateOf(false) }
     val overflowItems = sharedMobileHomeOverflowItems(
@@ -2872,23 +3088,18 @@ private fun SharedMobileHomeTopBar(
             }
         },
         actions = {
+            tabsMenu()
             IconButton(onClick = onSettingsClick, modifier = Modifier.testTag("MobileHomeSettings")) {
                 Icon(Icons.Default.Settings, contentDescription = readerString("settings", "Settings"))
             }
             IconButton(onClick = onAppThemeClick, modifier = Modifier.testTag("MobileHomeTheme")) {
                 Icon(Icons.Default.Palette, contentDescription = readerString("app_theme_title", "App Theme"))
             }
-            IconButton(onClick = onRecentLimitClick, modifier = Modifier.testTag("MobileHomeRecentLimit")) {
-                Icon(
-                    Icons.Default.FormatListNumbered,
-                    contentDescription = readerString("options_recent_limit", "Recent files limit"),
-                )
-            }
             Box {
                 IconButton(onClick = { showOptionsMenu = true }, modifier = Modifier.testTag("MobileHomeMore")) {
                     Icon(Icons.Default.MoreVert, contentDescription = readerString("tooltip_more_options", "More Options"))
                 }
-                DropdownMenu(
+                SharedDropdownMenu(
                     expanded = showOptionsMenu,
                     onDismissRequest = { showOptionsMenu = false },
                 ) {
@@ -2974,3 +3185,35 @@ private fun SharedMobileLibraryTopBar(
         }
     )
 }
+
+/** Default English labels for the shared library filter dialog. */
+@Composable
+private fun sharedMobileLibraryFilterLabels(): SharedMobileLibraryFilterLabels {
+    return SharedMobileLibraryFilterLabels(
+        title = readerString("filter_library", "Filter library"),
+        fileType = readerString("filter_file_type", "File type"),
+        sourceFolder = readerString("filter_source_folder", "Source folder"),
+        inAppStorage = readerString("filter_in_app_storage", "In-app storage"),
+        readStatus = readerString("filter_read_status", "Reading status"),
+        tags = readerString("section_tags", "Tags"),
+        clearAll = readerString("clear_all", "Clear all"),
+        apply = readerString("action_apply", "Apply"),
+    )
+}
+
+/**
+ * The selection actions for the unified library, resolved once so the contextual top bar and the
+ * floating toolbar can never disagree about which capabilities are available.
+ */
+private data class UnifiedSelectionActions(
+    val selectAll: (() -> Unit)?,
+    val pin: (() -> Unit)?,
+    val addToShelf: (() -> Unit)?,
+    val tag: (() -> Unit)?,
+    val info: (() -> Unit)?,
+    val save: (() -> Unit)?,
+    val share: (() -> Unit)?,
+    val exportAnnotations: (() -> Unit)?,
+    val delete: (() -> Unit)?,
+    val clear: () -> Unit,
+)

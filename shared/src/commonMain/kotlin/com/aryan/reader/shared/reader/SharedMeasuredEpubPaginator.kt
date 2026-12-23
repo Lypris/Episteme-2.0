@@ -10,8 +10,15 @@ import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import com.aryan.reader.paginatedreader.MATH_PLACEHOLDER_CHAR
+import com.aryan.reader.shared.SharedNativePaginationBaseFontSizeSp
+import com.aryan.reader.shared.sharedNativeFontSizeSp
+import com.aryan.reader.shared.sharedNativeParagraphGapMultiplier
+import com.aryan.reader.shared.sharedPaginationBaseLineHeightSp
+import com.aryan.reader.shared.sharedPaginationLineHeightMultiplier
+import com.aryan.reader.shared.ui.sharedNativeBaselineShift
 import com.aryan.reader.shared.ui.sharedNativeInlineMathId
 import com.aryan.reader.shared.ui.sharedNativeInlineMathMetrics
+import com.aryan.reader.shared.ui.sharedNativeVerticalAlignEm
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -26,10 +33,20 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import com.aryan.reader.paginatedreader.BlockStyle
+import com.aryan.reader.paginatedreader.BlockStyleReset
 import com.aryan.reader.paginatedreader.CssStyle
+import com.aryan.reader.paginatedreader.resolveReaderLineHeight
+import com.aryan.reader.paginatedreader.sharedPublicationLineHeight
+import com.aryan.reader.paginatedreader.flexMainAxisGap
+import com.aryan.reader.paginatedreader.isFlexRow
+import com.aryan.reader.paginatedreader.imagePageHeightBudgetPx
+import com.aryan.reader.paginatedreader.intrinsicImageWidthPx
+import com.aryan.reader.paginatedreader.isProportionalImageWidth
 import com.aryan.reader.paginatedreader.PaginationStackFragmentationPlan
 import com.aryan.reader.paginatedreader.SemanticBlock
 import com.aryan.reader.paginatedreader.SemanticFlexContainer
@@ -52,6 +69,8 @@ import com.aryan.reader.paginatedreader.segmentBlocksByWritingMode
 import com.aryan.reader.paginatedreader.layoutVerticalParagraph
 import com.aryan.reader.paginatedreader.isVerticalWriting
 import com.aryan.reader.paginatedreader.lineHeightWithRubyReserve
+import com.aryan.reader.paginatedreader.resolveReaderBlockFontFamily
+import com.aryan.reader.paginatedreader.resolveReaderBlockFontWeight
 import com.aryan.reader.paginatedreader.paginateVerticalFlow
 import com.aryan.reader.paginatedreader.planPaginationStackFragmentation
 import com.aryan.reader.paginatedreader.sliceSemanticRubies
@@ -115,12 +134,8 @@ class SharedMeasuredEpubPaginator(
                 "margins=${settings.resolvedHorizontalMargin}x${settings.resolvedVerticalMargin} " +
                 "pageWidthSetting=${settings.pageWidth} density=${density.density} fontScale=${density.fontScale}"
         }
-        val baseStyle = TextStyle(
-            fontSize = settings.fontSize.sp,
-            lineHeight = (settings.fontSize * settings.lineSpacing).sp,
-            fontFamily = fontFamily,
-            textAlign = settings.textAlign.toComposeTextAlign()
-        ).withAndroidPaginationTextMetrics()
+        val baseStyle = measurementBaseStyle(settings, fontFamily)
+        val liveStyling = livePaginationStyling(book, settings, viewport, geometry, density.density)
         val pages = mutableListOf<ReaderPage>()
         book.chapters.forEachIndexed { chapterIndex, chapter ->
             currentCoroutineContext().ensureActive()
@@ -131,7 +146,8 @@ class SharedMeasuredEpubPaginator(
                 firstPageIndex = pages.size,
                 settings = settings,
                 geometry = geometry,
-                baseStyle = baseStyle
+                baseStyle = baseStyle,
+                liveStyling = liveStyling
             )
         }
         currentCoroutineContext().ensureActive()
@@ -171,12 +187,7 @@ class SharedMeasuredEpubPaginator(
         val chapter = book.chapters.getOrNull(chapterIndex) ?: return emptyList()
         val geometryTerms = measuredPageGeometryTerms(settings, viewport, density.density)
         val geometry = geometryTerms.geometry
-        val baseStyle = TextStyle(
-            fontSize = settings.fontSize.sp,
-            lineHeight = (settings.fontSize * settings.lineSpacing).sp,
-            fontFamily = fontFamily,
-            textAlign = settings.textAlign.toComposeTextAlign()
-        ).withAndroidPaginationTextMetrics()
+        val baseStyle = measurementBaseStyle(settings, fontFamily)
         logEpubPagination {
             "chapter_window_start book=\"${book.title.logPreview()}\" chapter=$chapterIndex " +
                 "firstPage=${firstPageIndex + 1} viewport=${viewport.widthPx}x${viewport.heightPx} " +
@@ -188,7 +199,8 @@ class SharedMeasuredEpubPaginator(
             firstPageIndex = firstPageIndex,
             settings = settings,
             geometry = geometry,
-            baseStyle = baseStyle
+            baseStyle = baseStyle,
+            liveStyling = livePaginationStyling(book, settings, viewport, geometry, density.density)
         ).mapIndexed { index, page -> page.copy(pageIndex = firstPageIndex + index) }
         logEpubPagination {
             "chapter_window_complete book=\"${book.title.logPreview()}\" chapter=$chapterIndex " +
@@ -203,10 +215,12 @@ class SharedMeasuredEpubPaginator(
         firstPageIndex: Int,
         settings: ReaderSettings,
         geometry: MeasuredPageGeometry,
-        baseStyle: TextStyle
+        baseStyle: TextStyle,
+        liveStyling: LivePaginationStyling
     ): List<ReaderPage> {
         currentCoroutineContext().ensureActive()
-        val sourceBlocks = chapter.semanticBlocks.ifEmpty { chapter.plainText.toPlainSemanticBlocks() }
+        val sourceBlocks = restyleChapterBlocksForPagination(chapter, liveStyling)
+            .ifEmpty { chapter.semanticBlocks.ifEmpty { chapter.plainText.toPlainSemanticBlocks() } }
         if (sourceBlocks.isEmpty()) {
             return listOf(
                 ReaderPage(
@@ -512,6 +526,12 @@ class SharedMeasuredEpubPaginator(
                 drainHorizontalBlocks()
             }
         }
+        // Android benchmark parity: `paginateReaderBlocks` commits its trailing partial
+        // page (`commitPage("final")`) and `paginateVerticalFlow` ends with `emit()`.
+        // Without this flush a chapter whose last blocks land mid-page leaves them in
+        // `pageBlocks` and returns one page short, so the chapter's tail is on no page
+        // record at all — measured pagination hides the end of every such chapter.
+        emitPage("final")
         val chapterPages = pages.ifEmpty {
             listOf(
                 ReaderPage(
@@ -556,11 +576,19 @@ class SharedMeasuredEpubPaginator(
                 baseStyle = baseStyle,
                 settings = settings,
                 includeTrailingBottomMargin = true
-            )
+            ) + flexGapPx(block.style.blockStyle, block.children.size)
             is SemanticWrappingBlock -> measureWrapping(block, geometry, baseStyle, settings)
             is SemanticImage -> measureImage(block, geometry, settings)
             is SemanticMath -> measureMath(block, geometry, baseStyle, settings)
-            is SemanticSpacer -> if (block.isExplicitLineBreak) 8 else 16
+            // Android benchmark parity (`SharedContentStyler`: non-break spacer
+            // is a fixed 8.dp box, break spacer is one base-font line): raw px
+            // constants here measured density-blind and disagreed with both
+            // Android and the 16.dp the renderer drew, so rules sat in the
+            // wrong place and pagination could clip them.
+            is SemanticSpacer -> with(density) {
+                if (block.isExplicitLineBreak) settings.sharedNativeFontSizeSp().sp.toPx().roundToInt()
+                else 8.dp.toPx().roundToInt()
+            }
         }
         return (contentHeight + padding + borders).coerceAtLeast(1)
     }
@@ -595,10 +623,10 @@ class SharedMeasuredEpubPaginator(
     ): Int {
         currentCoroutineContext().ensureActive()
         val style = block.textStyle(baseStyle, settings)
-        val annotated = block.toAnnotatedString(style.fontSize.value, style.textAlign)
+        val annotated = block.toAnnotatedString(style.fontSize.value, style.textAlign, baseStyle.fontFamily)
         val minimumLineHeight = style.lineHeight.takeIfSpecified()
             ?.let { lineHeight -> with(density) { lineHeight.toPx().roundToInt() } }
-            ?: with(density) { (settings.fontSize * settings.lineSpacing).sp.toPx().roundToInt() }
+            ?: with(density) { settings.sharedPaginationBaseLineHeightSp().sp.toPx().roundToInt() }
         if (annotated.text.isBlank()) return minimumLineHeight.coerceAtLeast(1)
         return measureTextLayout(annotated, style, widthPx, block.mathPlaceholderRanges(style.fontSize.value))
             .size
@@ -679,7 +707,7 @@ class SharedMeasuredEpubPaginator(
         var currentY = 0f
         block.paragraphsToWrap.forEachIndexed { index, paragraph ->
             val style = paragraph.textStyle(baseStyle, settings)
-            val annotated = paragraph.toAnnotatedString(style.fontSize.value, style.textAlign)
+            val annotated = paragraph.toAnnotatedString(style.fontSize.value, style.textAlign, baseStyle.fontFamily)
             currentY = measureWrappedParagraphLines(
                 text = annotated,
                 style = style,
@@ -695,6 +723,11 @@ class SharedMeasuredEpubPaginator(
         return maxOf(currentY.roundToInt(), imageSize.second).coerceAtLeast(1)
     }
 
+    /**
+     * Measures a paragraph that wraps beside a floated image. Each width region is laid out once
+     * and its line metrics are summed; remeasuring the entire remaining suffix for every line made
+     * this O(lines^2) in shaping work (a single 45-line paragraph took ~500 ms in the audit).
+     */
     private suspend fun measureWrappedParagraphLines(
         text: AnnotatedString,
         style: TextStyle,
@@ -720,34 +753,49 @@ class SharedMeasuredEpubPaginator(
                 break
             }
             val remaining = text.subSequence(textOffset, text.length)
-            val measuredRemaining = measureTextLayout(remaining, style, currentMaxWidth)
-            val firstLineEndOffset = measuredRemaining.getLineEnd(0, visibleEnd = true)
-            if (firstLineEndOffset == 0 && remaining.length > 0) {
-                textOffset++
-                continue
+            val layout = measureTextLayout(remaining, style, currentMaxWidth)
+            var consumed = 0
+            for (lineIndex in 0 until layout.lineCount) {
+                // The image ends here: re-layout the rest at the full width instead of measuring
+                // this line at the narrow width and the next one from scratch.
+                if (isBesideImage && y >= imageHeightPx) break
+                val lineEnd = layout.getLineEnd(lineIndex, visibleEnd = true)
+                if (lineEnd == 0) {
+                    if (remaining.length > 0) consumed = 1
+                    break
+                }
+                val lineBottom = layout.getLineBottom(lineIndex)
+                val previousBottom = if (lineIndex == 0) 0f else layout.getLineBottom(lineIndex - 1)
+                y += lineBottom - previousBottom
+                consumed = lineEnd
             }
-            if (firstLineEndOffset == 0) break
-            val lineText = remaining.subSequence(0, firstLineEndOffset)
-            y += measureTextLayout(lineText, style, currentMaxWidth).size.height
-            textOffset += firstLineEndOffset
-            while (textOffset < text.length && text.text[textOffset].isWhitespace()) {
-                textOffset++
+            if (consumed == 0) {
+                if (isBesideImage) {
+                    y = imageHeightPx.toFloat()
+                    continue
+                }
+                break
+            }
+            textOffset += consumed
+            if (textOffset < text.length && text.text[textOffset].isWhitespace()) {
+                while (textOffset < text.length && text.text[textOffset].isWhitespace()) {
+                    textOffset++
+                }
             }
         }
         return y
     }
-
     private fun List<SemanticParagraph>.measuredCollapsedParagraphGapPx(
         index: Int,
         settings: ReaderSettings
     ): Int {
         val current = getOrNull(index) ?: return 0
         val next = getOrNull(index + 1) ?: return 0
-        val explicitGap = maxOf(
-            current.style.blockStyle.margin.bottom.toPxIfSpecified(),
-            next.style.blockStyle.margin.top.toPxIfSpecified()
-        )
-        return explicitGap.takeIf { it != 0 } ?: settings.renderedDefaultBlockSpacingPx()
+        return measuredCollapsedGapPx(
+            current = current.style.blockStyle,
+            next = next.style.blockStyle,
+            fallbackSpacingPx = settings.renderedDefaultBlockSpacingPx()
+        ) { margin -> margin.toPxIfSpecified() }
     }
 
     private suspend fun measureMath(
@@ -786,7 +834,8 @@ class SharedMeasuredEpubPaginator(
         settings: ReaderSettings
     ): Pair<SemanticBlock, SemanticBlock>? {
         currentCoroutineContext().ensureActive()
-        val minimumSplitHeight = with(density) { (settings.fontSize * settings.lineSpacing * 2f).sp.toPx().roundToInt() }
+        val minimumSplitHeight =
+            with(density) { (settings.sharedPaginationBaseLineHeightSp() * 2f).sp.toPx().roundToInt() }
         if (availableHeight < minimumSplitHeight) return null
         return when (block) {
             is SemanticTextBlock -> splitTextBlock(block, availableHeight, geometry, baseStyle, settings)
@@ -882,7 +931,7 @@ class SharedMeasuredEpubPaginator(
         if (availableTextHeight <= 0) return null
 
         val layoutResult = measureTextLayout(
-            text = block.toAnnotatedString(style.fontSize.value, style.textAlign),
+            text = block.toAnnotatedString(style.fontSize.value, style.textAlign, baseStyle.fontFamily),
             style = style,
             widthPx = contentWidth,
             placeholders = block.mathPlaceholderRanges(style.fontSize.value)
@@ -910,7 +959,7 @@ class SharedMeasuredEpubPaginator(
         val remaining = splitSemanticTextBlockAtOffsetForPagination(block, splitOffset)?.second
         if (remaining != null && remaining.text.isNotBlank()) {
             val remainingLayout = measureTextLayout(
-                text = remaining.toAnnotatedString(style.fontSize.value, style.textAlign),
+                text = remaining.toAnnotatedString(style.fontSize.value, style.textAlign, baseStyle.fontFamily),
                 style = style,
                 widthPx = contentWidth
             )
@@ -1101,9 +1150,9 @@ class SharedMeasuredEpubPaginator(
             when {
                 lineHeight.isEm -> lineHeight.value
                 lineHeight.isSp -> lineHeight.value / fontSize.value.coerceAtLeast(0.01f)
-                else -> settings.lineSpacing
+                else -> sharedPaginationLineHeightMultiplier(settings.lineSpacing)
             }
-        } ?: settings.lineSpacing
+        } ?: sharedPaginationLineHeightMultiplier(settings.lineSpacing)
         val verticalDecorations = blockDecorationVerticalPx() + effectiveTopMarginPx() +
             effectiveBottomMarginPx(settings)
         val columnHeightPx = (geometry.pageHeightPx - verticalDecorations).coerceAtLeast(48).toFloat()
@@ -1269,6 +1318,17 @@ class SharedMeasuredEpubPaginator(
 
     private fun Dp.toPxInt(): Int = with(density) { toPx().roundToInt() }
 
+    /**
+     * Space `gap` adds between stacked flex items. It is not a margin, so the
+     * stack measurement cannot see it; omitting it under-measures every gapped
+     * flex column and the last item gets clipped.
+     */
+    private fun flexGapPx(style: BlockStyle, childCount: Int): Int {
+        if (style.isFlexRow || childCount < 2) return 0
+        val gap = style.flexMainAxisGap
+        return if (gap.isSpecified) gap.toPxInt() * (childCount - 1) else 0
+    }
+
     private fun com.aryan.reader.paginatedreader.BoxBorders.verticalPx(): Int {
         return top.toPxIfSpecified() + bottom.toPxIfSpecified()
     }
@@ -1330,8 +1390,10 @@ class SharedMeasuredEpubPaginator(
     }
 
     private fun SemanticBlock.effectiveBottomMarginPx(settings: ReaderSettings): Int {
-        val explicitBottom = style.blockStyle.margin.bottom.toPxIfSpecified()
-        return explicitBottom.takeIf { it != 0 } ?: renderedDefaultBottomSpacingPx(settings)
+        return measuredBottomMarginPx(
+            blockStyle = style.blockStyle,
+            fallbackSpacingPx = renderedDefaultBottomSpacingPx(settings)
+        ) { margin -> margin.toPxIfSpecified() }
     }
 
     private fun SemanticBlock.collapsedMarginBefore(
@@ -1343,7 +1405,6 @@ class SharedMeasuredEpubPaginator(
     }
 
     private fun SemanticBlock.renderedDefaultBottomSpacingPx(settings: ReaderSettings): Int {
-        if (style.blockStyle.margin.bottom.toPxIfSpecified() != 0) return 0
         return when (this) {
             is SemanticParagraph,
             is SemanticHeader,
@@ -1355,20 +1416,73 @@ class SharedMeasuredEpubPaginator(
         }
     }
 
+    /**
+     * The gap between blocks a publication left unspaced.
+     *
+     * A book that separates its own blocks keeps them: adding the reader's paragraph
+     * spacing on top of a gap the publication never asked for draws space it did not
+     * intend, so only a reader that actually chose a spacing multiplier scales this.
+     * The renderer passes the same value as its paragraph-gap multiplier
+     * (`sharedNativeParagraphGapMultiplier`), keeping measurement and drawing in step.
+     */
     private fun ReaderSettings.renderedDefaultBlockSpacingPx(): Int {
-        return with(density) { (fontSize * paragraphSpacing).sp.toPx().roundToInt() }.coerceAtLeast(0)
+        val multiplier = sharedNativeParagraphGapMultiplier()
+        return with(density) { (sharedNativeFontSizeSp() * multiplier).sp.toPx().roundToInt() }.coerceAtLeast(0)
     }
 
-    private fun SharedReaderTextAlign.toComposeTextAlign(): TextAlign {
-        return when (this) {
-            SharedReaderTextAlign.START -> TextAlign.Start
-            SharedReaderTextAlign.LEFT -> TextAlign.Left
-            SharedReaderTextAlign.RIGHT -> TextAlign.Right
-            SharedReaderTextAlign.JUSTIFY -> TextAlign.Justify
-            SharedReaderTextAlign.CENTER -> TextAlign.Center
-        }
+}
+
+/**
+ * True when the publication itself decided this block's bottom margin.
+ *
+ * `BlockStyle` uses `0.dp` both for "no margin" and for "not declared", so only
+ * [BlockStyle.explicitZero] can tell a book's `margin: 0` from an unspaced block.
+ * The reader keeps that choice: `paragraphSpacing` scales the publication's own
+ * rhythm, it does not add back spacing a book removed (the WebView shows none).
+ */
+internal fun BlockStyle.declaresBottomMargin(): Boolean =
+    margin.bottom != 0.dp || explicitZero and BlockStyleReset.MARGIN_BOTTOM != 0L
+
+internal fun BlockStyle.declaresTopMargin(): Boolean =
+    margin.top != 0.dp || explicitZero and BlockStyleReset.MARGIN_TOP != 0L
+
+/**
+ * Space below a block: the publication's own margin when it declared one (even
+ * zero), else the reader's fallback for blocks a book left unspaced.
+ */
+internal fun measuredBottomMarginPx(
+    blockStyle: BlockStyle,
+    fallbackSpacingPx: Int,
+    toPx: (Dp) -> Int
+): Int = if (blockStyle.declaresBottomMargin()) toPx(blockStyle.margin.bottom) else fallbackSpacingPx
+
+/**
+ * Collapsed vertical gap between two stacked blocks under the same rule: a
+ * declared margin on either side wins, including an explicit zero.
+ */
+internal fun measuredCollapsedGapPx(
+    current: BlockStyle,
+    next: BlockStyle,
+    fallbackSpacingPx: Int,
+    toPx: (Dp) -> Int
+): Int {
+    if (!current.declaresBottomMargin() && !next.declaresTopMargin()) return fallbackSpacingPx
+    return maxOf(toPx(current.margin.bottom), toPx(next.margin.top))
+}
+
+internal fun SharedReaderTextAlign.toComposeTextAlign(): TextAlign {
+    return when (this) {
+        SharedReaderTextAlign.START -> TextAlign.Start
+        SharedReaderTextAlign.LEFT -> TextAlign.Left
+        SharedReaderTextAlign.RIGHT -> TextAlign.Right
+        SharedReaderTextAlign.JUSTIFY -> TextAlign.Justify
+        SharedReaderTextAlign.CENTER -> TextAlign.Center
     }
 }
+
+/** The reader's alignment as a paragraph override, or null where it expressed none. */
+internal fun SharedReaderTextAlign.toComposeTextAlignOverride(): TextAlign? =
+    takeUnless { it == SharedReaderTextAlign.START }?.toComposeTextAlign()
 
 internal data class MeasuredPageGeometry(
     val pageWidthPx: Int,
@@ -1446,6 +1560,39 @@ internal fun measuredPageGeometryFor(
     return MeasuredPageGeometry.from(settings, viewport, densityScale)
 }
 
+/**
+ * The width an image lays out at before the reader's image scale, given the
+ * publication's own CSS for it.
+ *
+ * One implementation for both platforms, because the paginator's measure pass
+ * and the reader's render pass must agree or an image is measured into one box
+ * and drawn into another.
+ *
+ * - A CSS `width` that is a percentage (`60%`) or an absolute length is the
+ *   publisher stating a size, so it wins as-is, capped at the content width.
+ *   This is what makes a book's `figure img { width: 75% }` actually larger
+ *   than the picture's own pixel size on a wide measure.
+ * - Otherwise the image is contained: the image's own size is the base (see
+ *   [intrinsicImageWidthPx]), capped at the content width.
+ */
+fun sharedNativeImageBaseWidthPx(
+    intrinsicWidth: Float,
+    style: BlockStyle,
+    density: Density,
+    maxWidthPx: Float
+): Float {
+    if (style.width.isSpecified && style.width > 0.dp) {
+        val specifiedPx = with(density) { style.width.toPx() }.coerceAtMost(maxWidthPx)
+        // A `width` declared for the image itself is the published size, so it beats the
+        // image's own pixel size — that is what a book means by `figure img { width: 75% }`.
+        // A `max-width` still contains it, exactly as the box it is resolved against does.
+        if (isProportionalImageWidth(specifiedPx, maxWidthPx) || !style.maxWidth.isSpecified) {
+            return specifiedPx
+        }
+    }
+    return intrinsicImageWidthPx(intrinsicWidth, density, maxWidthPx)
+}
+
 internal fun measureImageSize(
     block: SemanticImage,
     geometry: MeasuredPageGeometry,
@@ -1464,12 +1611,17 @@ internal fun measureImageSize(
             // Contain-fit inside the page box: tall images shrink in width so
             // the aspect ratio survives and the image always fits the screen.
             // Mirrors computeImageRenderSizePx on Android so measure == render.
-            val maxHeight = (geometry.pageHeightPx * 0.86f).roundToInt().coerceAtLeast(24).toFloat()
+            val maxHeight = imagePageHeightBudgetPx(geometry.pageHeightPx)
             val aspect = height / width
+            // Parity item B1, image base width — must stay identical to
+            // `sharedNativeImageRenderSizePx`, or the image is measured into one box and rendered
+            // into another. Mirrors Android's `measureScaledImageSizePx`: a CSS width the book
+            // spelled out is the size, otherwise `intrinsicImageWidthPx` (the image's own size,
+            // capped at the content width) rather than the content width outright.
             val baseWidth = if (style.width.isSpecified && style.width > 0.dp) {
                 with(density) { style.width.toPx().roundToInt() }.toFloat()
             } else {
-                contentMaxWidth
+                sharedNativeImageBaseWidthPx(width, style, density, contentMaxWidth)
             }
             var scaledWidth = baseWidth * imageScale
             if (style.maxWidth.isSpecified && style.maxWidth > 0.dp) {
@@ -1496,11 +1648,11 @@ internal fun measureImageSize(
     val measuredHeight = if (style.height.isSpecified && style.height > 0.dp) {
         with(density) { style.height.toPx().roundToInt() }
     } else {
-        with(density) { (settings.fontSize * 8f).sp.toPx().roundToInt() }
+        with(density) { (settings.sharedNativeFontSizeSp() * 8f).sp.toPx().roundToInt() }
     }
     val coercedHeight = measuredHeight.coerceIn(
         24,
-        (geometry.pageHeightPx * 0.86f).roundToInt().coerceAtLeast(24)
+        imagePageHeightBudgetPx(geometry.pageHeightPx).roundToInt()
     )
     return measuredWidth to coercedHeight
 }
@@ -1610,7 +1762,8 @@ private fun SemanticBlock.textBlocks(): List<SemanticTextBlock> {
 
 private fun SemanticTextBlock.toAnnotatedString(
     blockFontSizeSp: Float,
-    fallbackTextAlign: TextAlign
+    fallbackTextAlign: TextAlign,
+    readerFontFamily: FontFamily? = null
 ): AnnotatedString {
     val mathSpans = spans.filter { it.isInlineMath }
     val inlineContents: Map<String, InlineTextContent> = if (mathSpans.isEmpty()) {
@@ -1654,7 +1807,7 @@ private fun SemanticTextBlock.toAnnotatedString(
             val start = span.start.coerceIn(0, text.length)
             val end = span.end.coerceIn(start, text.length)
             if (start < end) {
-                addStyle(span.style.toMeasurementSpanStyle(blockFontSizeSp), start, end)
+                addStyle(span.style.toMeasurementSpanStyle(blockFontSizeSp, span.tag, readerFontFamily), start, end)
                 addMeasurementWordSpacing(
                     text = text,
                     start = start,
@@ -1673,7 +1826,8 @@ internal fun SemanticTextBlock.toMeasurementParagraphStyleForPagination(fallback
             fallbackTextAlign = fallbackTextAlign
         ),
         textIndent = style.paragraphStyle.textIndent,
-        lineBreak = LineBreak.Paragraph,
+        // Android benchmark parity (PaginatedReader layoutTextStyle): Simple.
+        lineBreak = LineBreak.Simple,
         hyphens = style.toMeasurementHyphens()
     )
 }
@@ -1696,21 +1850,38 @@ private fun CssStyle.toMeasurementHyphens(): Hyphens {
     return if (hyphens == "auto") Hyphens.Auto else Hyphens.None
 }
 
-private fun SemanticTextBlock.textStyle(baseStyle: TextStyle, settings: ReaderSettings): TextStyle {
+internal fun SemanticTextBlock.textStyle(baseStyle: TextStyle, settings: ReaderSettings): TextStyle {
     val fontSize = (style.fontSize.takeIfSpecified()
         ?: style.spanStyle.fontSize.takeIfSpecified())
-        ?.resolveFontSizeSp(settings.fontSize.toFloat())
+        ?.resolveFontSizeSp(settings.sharedNativeFontSizeSp())
         ?: when (this) {
-            is SemanticHeader -> (settings.fontSize * headerScale(level)).sp
+            is SemanticHeader -> (settings.sharedNativeFontSizeSp() * sharedHeadingFontScale(level)).sp
             else -> baseStyle.fontSize
         }
-    val lineHeight = style.paragraphStyle.lineHeight.takeIfSpecified()
+    // Android benchmark parity: the default leading is the reader base leading,
+    // never the block size scaled — except for headers, where Android draws
+    // `createHeaderTextStyle`'s level-scaled leading (base x heading scale) over
+    // whatever the paragraph style carries. An unscaled base under a scaled
+    // header font overlaps wrapped header lines that Android draws cleanly, so
+    // measurement scales the fallback identically: measure and render must agree.
+    // (Android measures headers with the unscaled base, but its pages are drawn
+    // with the scaled one; matching the drawn value keeps this stack's
+    // measure == render invariant, which is what prevents cut-off pages.)
+    val headerScale = if (this is SemanticHeader) sharedHeadingFontScale(level) else 1f
+    // The publication's own leading, scaled to the size this block is read at, beats
+    // Episteme's base leading — and beats it after a font-size change too, because the
+    // ratio is captured per block. The reader's own choice, when made, still wins.
+    val readerLineHeight = style.paragraphStyle.lineHeight
+        .takeIfSpecified()
         ?.resolveLineHeightSp(fontSize.value)
-        ?: if (fontSize.isSpecified) {
-            (fontSize.value * settings.lineSpacing).sp
-        } else {
-            baseStyle.lineHeight
-        }
+        ?.let { if (this is SemanticHeader) (it.value * headerScale).sp else it }
+    val lineHeight = resolveReaderLineHeight(
+        publicationLineHeight = style.sharedPublicationLineHeight(fontSize),
+        readerLineHeight = readerLineHeight,
+        fallbackLineHeight = baseStyle.lineHeight.takeIf { it.isSpecified }
+            ?.let { (it.value * headerScale).sp }
+            ?: (settings.sharedPaginationBaseLineHeightSp() * headerScale).sp
+    )
     // Vertical furigana consumes real column pitch beside its base; reserve
     // it in measurement exactly as the renderer does so pages never mismatch.
     // Horizontal ruby overhangs into the leading like browsers, with no
@@ -1724,8 +1895,23 @@ private fun SemanticTextBlock.textStyle(baseStyle: TextStyle, settings: ReaderSe
     return baseStyle.copy(
         fontSize = fontSize,
         lineHeight = rubyAwareLineHeight,
-        fontFamily = style.spanStyle.fontFamily ?: baseStyle.fontFamily,
-        fontWeight = if (this is SemanticHeader) FontWeight.Bold else baseStyle.fontWeight,
+        // Android benchmark parity (`resolveReaderBlockFontFamily`): a picked
+        // reader typeface wins over publication families (monospace excepted);
+        // with the default reader font the publication family applies.
+        fontFamily = resolveReaderBlockFontFamily(
+            style.spanStyle.fontFamily,
+            baseStyle.fontFamily
+        ) ?: baseStyle.fontFamily,
+        // Android benchmark parity (`resolveReaderBlockFontWeight`): publication
+        // weight wins, the user weight fills silence, headers ignore the user
+        // weight and fall back to Bold. Font style rides the same whole-text
+        // span on Android, so italic blocks measure italic here too.
+        fontWeight = resolveReaderBlockFontWeight(
+            cssWeight = style.spanStyle.fontWeight,
+            userWeight = baseStyle.fontWeight,
+            isHeader = this is SemanticHeader
+        ),
+        fontStyle = style.spanStyle.fontStyle,
         textAlign = resolveSharedReaderTextAlign(
             cssTextAlign = style.paragraphStyle.textAlign,
             fallbackTextAlign = baseStyle.textAlign
@@ -1735,12 +1921,101 @@ private fun SemanticTextBlock.textStyle(baseStyle: TextStyle, settings: ReaderSe
 
 private fun TextStyle.withAndroidPaginationTextMetrics(): TextStyle {
     return copy(
-        lineBreak = LineBreak.Paragraph,
-        letterSpacing = TextUnit.Unspecified,
+        // Android benchmark (PaginatedReader layoutTextStyle): Simple breaking.
+        // Paragraph breaking wraps CJK/hyphenated text differently and paginates
+        // the same book differently. Letter-spacing is preserved from the base
+        // style so measurement matches rendering (both carry settings value).
+        lineBreak = LineBreak.Simple,
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Proportional,
             trim = LineHeightStyle.Trim.None
         )
+    )
+}
+
+/**
+ * Base text style for measured pagination. Mirrors the Android benchmark
+ * (`PaginatedReader.layoutTextStyle`) and the shared renderer
+ * (`renderedTextStyle`): user font size/weight/spacing flow into measurement
+ * so measured line breaks match what is drawn.
+ */
+internal fun measurementBaseStyle(settings: ReaderSettings, fontFamily: FontFamily): TextStyle {
+    // This is the style a block inherits where the publication says nothing: the reader's
+    // font size scales the book's `em`s, and its leading is the fallback a book with no
+    // `line-height` of its own is set in. Declared publication values win over all of it.
+    val overrides = settings.readerTypographicOverrides()
+    return TextStyle(
+        fontSize = settings.sharedNativeFontSizeSp().sp,
+        // Android benchmark parity: native pagination converts the stored CSS line spacing to the
+        // Compose multiplier (`paginationLineHeightMultiplierForWebViewSetting`), so a stored 1.45
+        // measures as 1.2x here. Measuring looser than the renderer draws loses lines per page and
+        // paginates the same settings into different pages than Android.
+        lineHeight = settings.sharedPaginationBaseLineHeightSp().sp,
+        fontFamily = fontFamily,
+        fontWeight = (overrides.fontWeight ?: 0).takeIf { it > 0 }?.let(::FontWeight),
+        letterSpacing = (overrides.letterSpacing ?: 0f).em,
+        textAlign = TextAlign.Start
+    ).withAndroidPaginationTextMetrics()
+}
+
+/**
+ * Book CSS resolved against the live pagination config (Android benchmark
+ * parity: `BookPaginator` re-parses chapter HTML per pagination with the live
+ * reader size, density and viewport constraints, instead of reusing
+ * load-time styles baked with nominal metrics).
+ */
+internal data class LivePaginationStyling(
+    val css: SharedSemanticCssSnapshot,
+    val baseFontSizeSp: Float,
+    val density: Float,
+    val constraints: Constraints
+)
+
+
+internal fun livePaginationStyling(
+    book: SharedEpubBook,
+    settings: ReaderSettings,
+    viewport: ReaderViewportSpec,
+    geometry: MeasuredPageGeometry,
+    density: Float
+): LivePaginationStyling {
+    val baseFontSizeSp = settings.sharedNativeFontSizeSp()
+    val constraints = Constraints(
+        maxWidth = geometry.pageWidthPx.coerceAtLeast(1),
+        maxHeight = geometry.pageHeightPx.coerceAtLeast(1)
+    )
+    return LivePaginationStyling(
+        css = parseSharedSemanticCss(
+            bookCss = book.css,
+            baseFontSizeSp = baseFontSizeSp,
+            density = density,
+            constraints = constraints
+        ),
+        baseFontSizeSp = baseFontSizeSp,
+        density = density,
+        constraints = constraints
+    )
+}
+
+/**
+ * Rebuilds a chapter's semantic blocks from its stored HTML with the live
+ * pagination styling. Text, CFIs, source offsets and block order are
+ * structurally identical to the load-time blocks (same builder, same HTML),
+ * so search, highlights and locators keep working; only metric-sensitive
+ * values (% of viewport, em of the reader size) resolve live, exactly like
+ * the Android paginator's per-config re-parse.
+ */
+internal fun restyleChapterBlocksForPagination(
+    chapter: SharedEpubChapter,
+    styling: LivePaginationStyling
+): List<SemanticBlock> {
+    if (chapter.htmlContent.isBlank()) return chapter.semanticBlocks
+    return sharedEpubHtmlToSemanticBlocks(
+        html = chapter.htmlContent,
+        css = styling.css,
+        baseFontSizeSp = styling.baseFontSizeSp,
+        density = styling.density,
+        constraints = styling.constraints
     )
 }
 
@@ -1760,26 +2035,40 @@ private fun TextUnit.resolveLineHeightSp(fontSizeSp: Float): TextUnit {
     }
 }
 
-private fun CssStyle.toMeasurementSpanStyle(parentFontSizeSp: Float): SpanStyle {
+/**
+ * The span style measured for a run.
+ *
+ * [readerFontFamily] is the reader's picked typeface, so a publication family can
+ * be resolved against it exactly as the renderer does.
+ */
+internal fun CssStyle.toMeasurementSpanStyle(
+    parentFontSizeSp: Float,
+    tag: String? = null,
+    readerFontFamily: FontFamily? = null
+): SpanStyle {
     val resolvedFontSize = (spanStyle.fontSize.takeIfSpecified() ?: fontSize.takeIfSpecified())
         ?.resolveFontSizeSp(parentFontSizeSp)
     return spanStyle.copy(
         fontSize = resolvedFontSize ?: spanStyle.fontSize,
+        // Android benchmark parity: Android resolves the publication typeface against the
+        // whole-text span the block style becomes (`resolveReaderBlockFontFamily`), so a
+        // picked reader typeface wins over an element's own `font-family` unless the
+        // element asks for monospace. Dropping families here let a book-drawn drop cap or
+        // initial in its own serif measure at the reader font while the renderer drew it
+        // in another ink, so the run paginated against a width it did not occupy.
+        fontFamily = resolveReaderBlockFontFamily(spanStyle.fontFamily, readerFontFamily) ?: spanStyle.fontFamily,
         fontFeatureSettings = resolveSharedReaderFontFeatureSettings(
             existingSettings = spanStyle.fontFeatureSettings,
             fontVariantNumeric = fontVariantNumeric
-        )
+        ),
+        // Android benchmark parity: the same annotated string is measured and
+        // drawn on Android, so sub/sup shift applies to both. The renderer
+        // already shifts; measurement must shift identically or shifted runs
+        // paginate differently from how they draw.
+        // Book CSS wins over any style already carried by the span, matching the render path.
+        baselineShift = sharedNativeBaselineShift(tag, verticalAlign?.let(::sharedNativeVerticalAlignEm))
+            ?: spanStyle.baselineShift
     )
-}
-
-private fun headerScale(level: Int): Float {
-    return when (level) {
-        1 -> 1.5f
-        2 -> 1.35f
-        3 -> 1.2f
-        4 -> 1.1f
-        else -> 1f
-    }
 }
 
 private fun SemanticTextBlock.sliceText(start: Int, end: Int): SemanticTextBlock {

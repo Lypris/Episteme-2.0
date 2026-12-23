@@ -36,16 +36,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
-import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.rememberNavController
 import com.aryan.reader.data.PlatformFeaturesRepository
+import com.aryan.reader.shared.EInkAppearance
+import com.aryan.reader.shared.readAndroidEInkDisplayProfile
+import com.aryan.reader.shared.ui.DebugMarketingTheme
+import com.aryan.reader.shared.ui.DebugMarketingThemeState
 import com.aryan.reader.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -72,6 +77,7 @@ import com.aryan.reader.tts.EXTRA_TTS_START_OFFSET
 import com.aryan.reader.tts.toMobileTtsHandoffRequest
 import com.aryan.reader.shared.ExternalDocumentIntakeRequest
 import com.aryan.reader.shared.ExternalDocumentOpenMode
+import com.aryan.reader.shared.ui.LocalSharedStringResolver
 
 @UnstableApi
 open class MainActivity : AppCompatActivity() {
@@ -100,7 +106,20 @@ open class MainActivity : AppCompatActivity() {
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Episteme 2.0: allow chrome://inspect debugging of the reader WebView over adb.
+        // The window the system draws before Compose exists takes its background from the
+        // Activity theme, and the theme is chosen here, before anything is attached: an
+        // e-ink reader must not open on the platform's dark surface and then repaint to
+        // paper (or the other way round), which is a full-panel flash on every launch.
+        val eInkProfile = readAndroidEInkDisplayProfile(applicationContext)
+        if (eInkProfile.enabled) {
+            setTheme(
+                when (eInkProfile.appearance) {
+                    EInkAppearance.INK -> R.style.Theme_Reader_EInkApplication_Ink
+                    EInkAppearance.PAPER -> R.style.Theme_Reader_EInkApplication_Paper
+                }
+            )
+        }
+        // 白い熊: allow chrome://inspect debugging of the reader WebView over adb.
         android.webkit.WebView.setWebContentsDebuggingEnabled(true)
         // Splash stays until the library DB emits (first projected library
         // available) or a 3s timeout, whichever comes first. Removes the
@@ -112,6 +131,7 @@ open class MainActivity : AppCompatActivity() {
 
         platformFeaturesRepository = PlatformFeaturesRepository(this)
         DebugFpsStore.init(applicationContext)
+        DebugMarketingThemeStore.init(applicationContext)
 
         lifecycleScope.launch {
             viewModel.reviewRequestEvent.collect {
@@ -146,17 +166,29 @@ open class MainActivity : AppCompatActivity() {
             // this outer scope so uiState recompositions below never redo
             // platform work. Everything that reads uiState sits in
             // MainContent, which restarts independently.
-            val windowSizeClass = calculateWindowSizeClass(this@MainActivity)
+            val windowSizeClass = rememberSafeWindowSizeClass(this@MainActivity)
             val navController = rememberNavController()
             // Every screen opens links through this handler: Custom Tabs
             // with a browser fallback that copies the link instead of
             // crashing on devices with no browser installed.
             val safeUriHandler = remember { CustomTabUriHandler(this@MainActivity) }
-            MainContent(
-                windowSizeClass = windowSizeClass,
-                navController = navController,
-                safeUriHandler = safeUriHandler
-            )
+            // Shared Compose surfaces resolve their copy by Android resource name
+            // (`readerString("tooltip_format", …)`), so a surface hosted by Android renders its
+            // inline English fallback unless a resolver is installed. Installing the app's resolver
+            // once here is what makes the shared PDF chrome - the annotation dock, the tool panels,
+            // their tooltips - and every other shared surface localized, instead of only the
+            // screens that happened to install one (see AndroidSharedStrings.kt). Screens that
+            // install a narrower resolver (the reader bars) still win inside their own subtree;
+            // this is the floor, not an override.
+            CompositionLocalProvider(
+                LocalSharedStringResolver provides rememberAndroidSharedStringResolver()
+            ) {
+                MainContent(
+                    windowSizeClass = windowSizeClass,
+                    navController = navController,
+                    safeUriHandler = safeUriHandler
+                )
+            }
         }
     }
 
@@ -170,10 +202,24 @@ open class MainActivity : AppCompatActivity() {
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val customFonts by viewModel.customFonts.collectAsStateWithLifecycle()
         val debugFpsEnabled by DebugFpsStore.enabled.collectAsStateWithLifecycle()
+        val debugMarketingThemeEnabled by DebugMarketingThemeState.enabled.collectAsStateWithLifecycle()
 
         ScreenCaptureProtectionEffect(enabled = uiState.isScreenCaptureProtectionEnabled)
 
-        val darkTheme = when (uiState.appThemeMode) {
+        // Marketing screenshots need one exact palette regardless of the user's
+        // stored theme, seed, contrast, and dim preferences. Debug-only, and the
+        // forced scheme already carries full-opacity text.
+        val forcedColorScheme = if (BuildConfig.DEBUG && debugMarketingThemeEnabled) {
+            DebugMarketingTheme.colorScheme
+        } else {
+            null
+        }
+        // Root destinations keep the default auto style; force light icons while
+        // the dark marketing palette owns the window, including on light-mode devices.
+        LaunchedEffect(forcedColorScheme != null) {
+            applyDebugMarketingSystemBars(forcedColorScheme != null)
+        }
+        val darkTheme = forcedColorScheme != null || when (uiState.appThemeMode) {
             AppThemeMode.LIGHT -> false
             AppThemeMode.DARK -> true
             AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -211,7 +257,8 @@ open class MainActivity : AppCompatActivity() {
             seedColor = uiState.appSeedColor,
             contrastLevel = uiState.appContrastOption.value,
             textDimFactor = textDimFactor,
-            appFontFamily = appFontFamily
+            appFontFamily = appFontFamily,
+            forcedColorScheme = forcedColorScheme
         ) {
             WhiteBearTheme {
                 Surface(
@@ -220,7 +267,6 @@ open class MainActivity : AppCompatActivity() {
                 ) {
                     CompositionLocalProvider(
                         LocalUriHandler provides safeUriHandler,
-                        com.aryan.reader.shared.ui.LocalSharedStringResolver provides rememberAndroidSharedStringResolver(),
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             // 白い熊, 2026-09-09: asked for before anything else, because a restored

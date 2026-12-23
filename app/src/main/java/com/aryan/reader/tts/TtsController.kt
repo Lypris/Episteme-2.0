@@ -219,7 +219,12 @@ class TtsController(context: Context) : Player.Listener {
         continueSession: Boolean = false,
         ttsMode: TtsPlaybackManager.TtsMode,
         playbackSource: String = "READER",
-        authToken: String? = null
+        authToken: String? = null,
+        // Session speed/pitch. Default keeps the reader's stored prefs, which is what every
+        // existing caller wants; a surface that carries its own (Listen, the shared cloud
+        // adapter) passes them explicitly, mirroring Android's START bundle keys.
+        speechRate: Float = loadTtsSpeechRate(context),
+        pitch: Float = loadTtsPitch(context),
     ) {
         if (chunks.isEmpty()) {
             Timber.w("TtsController: start called with empty chunks!")
@@ -255,8 +260,8 @@ class TtsController(context: Context) : Player.Listener {
             putString(KEY_TTS_MODE, effectiveTtsMode.name)
             putString(KEY_PLAYBACK_SOURCE, playbackSource)
             putString(KEY_AUTH_TOKEN, authToken)
-            putFloat("playback_speed", loadTtsSpeechRate(context))
-            putFloat("playback_pitch", loadTtsPitch(context))
+            putFloat("playback_speed", speechRate)
+            putFloat("playback_pitch", pitch)
         }
         val controller = mediaController
         if (controller == null) {
@@ -278,7 +283,7 @@ class TtsController(context: Context) : Player.Listener {
         mediaController?.play()
     }
 
-    fun stop() {
+    fun stop(onStopped: () -> Unit = {}) {
         Timber.d("UI sending STOP command.")
         pendingStartArgs = null
         _ttsState.value = _ttsState.value.copy(
@@ -291,6 +296,7 @@ class TtsController(context: Context) : Player.Listener {
             // Cancel a just-started connection too; otherwise tapping Stop
             // during startup could still create and warm up the service.
             disconnect()
+            onStopped()
             return
         }
         controller.sendCustomCommand(STOP_TTS_COMMAND, Bundle.EMPTY).addListener(
@@ -298,7 +304,10 @@ class TtsController(context: Context) : Player.Listener {
                 // The service receives an explicit-stop callback and calls
                 // stopSelf(). Releasing our binding lets onDestroy shut down the
                 // heavyweight system engine without affecting Pause or handoffs.
+                // The command result lands after the service handled the stop,
+                // so a chained start (voice-change restart) is ordered after it.
                 if (mediaController === controller) disconnect()
+                onStopped()
             },
             ContextCompat.getMainExecutor(context)
         )
@@ -399,6 +408,7 @@ class TtsController(context: Context) : Player.Listener {
             val serviceBookProgressPercent = customState.getInt("bookProgressPercent", -1).takeIf { it >= 0 }
             val transcriptStartIndex = customState.getInt("transcriptStartIndex", 0)
             val transcriptChunks = customState.getStringArrayList("transcriptChunks").orEmpty()
+            val serviceCompletionCount = customState.getLong("completionCount", -1L).takeIf { it >= 0 }
 
             val sourceCfi = mediaItemExtras?.getString("sourceCfi") ?: customState.getString("sourceCfi")
             val startOffset = mediaItemExtras?.getInt("startOffset", -1)
@@ -464,6 +474,10 @@ class TtsController(context: Context) : Player.Listener {
                 currentWordSourceCfi = if (isPlaybackActive) currentWordSourceCfi else null,
                 currentWordStartOffset = if (isPlaybackActive) currentWordStartOffset else -1,
                 sessionFinished = sessionFinished,
+                // Monotonic chapter-completion event. A layout bundle that predates the field
+                // keeps the last value instead of falling back to 0, so a watcher cannot see
+                // the counter move backwards and stop matching.
+                completionCount = serviceCompletionCount ?: currentState.completionCount,
                 playbackSource = playbackSource,
                 ttsMode = serviceMode,
                 transcriptStartIndex = transcriptStartIndex,

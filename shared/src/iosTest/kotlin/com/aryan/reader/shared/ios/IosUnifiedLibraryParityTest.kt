@@ -31,6 +31,7 @@ class IosUnifiedLibraryParityTest {
                 MobileUnifiedLibraryDrawerDestination.HOME,
                 MobileUnifiedLibraryDrawerDestination.AUDIOBOOKS,
                 MobileUnifiedLibraryDrawerDestination.SHELVES,
+                MobileUnifiedLibraryDrawerDestination.TAGS,
                 MobileUnifiedLibraryDrawerDestination.FOLDERS,
                 MobileUnifiedLibraryDrawerDestination.CATALOGS,
             ),
@@ -56,6 +57,20 @@ class IosUnifiedLibraryParityTest {
                 MobileAppDrawerItem.HELP_FEEDBACK,
             ),
             mobileAppDrawerModel(MobileAppDrawerCapabilities.UNIFIED_LIBRARY_ACCOUNT).items,
+        )
+    }
+
+    @Test
+    fun `ios drawers never expose the support project donation row`() {
+        // App Review 3.1.1: iOS must not offer an external donation mechanism, so neither
+        // the app drawer nor the unified account drawer may list Support project.
+        assertFalse(
+            mobileAppDrawerModel(iosGlobalDrawerCapabilities).items
+                .contains(MobileAppDrawerItem.SUPPORT_PROJECT)
+        )
+        assertFalse(
+            mobileAppDrawerModel(iosUnifiedAccountDrawerCapabilities).items
+                .contains(MobileAppDrawerItem.SUPPORT_PROJECT)
         )
     }
 

@@ -4,6 +4,8 @@
 package com.aryan.reader.paginatedreader
 
 import android.annotation.SuppressLint
+import com.aryan.reader.shared.reader.readerParagraphTypographyLayer
+import com.aryan.reader.shared.toSharedReaderTextAlign
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
@@ -38,12 +40,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.magnifier
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +73,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageShader
@@ -142,20 +146,27 @@ import coil.request.ImageRequest.Builder
 import com.aryan.reader.R
 import com.aryan.reader.loadReaderTextureBitmap
 import com.aryan.reader.countWords
+import com.aryan.reader.shouldOfferSmartDictionaryUpsell
 import com.aryan.reader.epub.EpubBook
 import com.aryan.reader.epub.plainTextCharacterCount
 import com.aryan.reader.epubreader.HighlightColor
 import com.aryan.reader.epubreader.PaginatedTextSelectionMenu
 import com.aryan.reader.epubreader.PaletteManagerDialog
 import com.aryan.reader.epubreader.ReaderTextAlign
-import com.aryan.reader.epubreader.TtsHighlightInfo
 import com.aryan.reader.epubreader.UserHighlight
 import com.aryan.reader.paginatedreader.data.BookCacheDatabase
 import com.aryan.reader.shared.HighlightStyle
 import com.aryan.reader.shared.ReaderBookReplacementPreferences
 import com.aryan.reader.shared.ReaderLocator as SharedReaderLocator
+import com.aryan.reader.shared.reader.SharedPlaybackFragment
 import com.aryan.reader.shared.reader.paintOnlyColorOverlayText
 import com.aryan.reader.shared.reader.withoutForegroundColorSpans
+import com.aryan.reader.shared.pdf.HighlightNoteBadgeBounds
+import com.aryan.reader.shared.pdf.highlightNoteBadgeBounds
+import com.aryan.reader.shared.ui.PaintableHighlight
+import com.aryan.reader.shared.ui.drawHighlightNoteBadge
+import com.aryan.reader.shared.ui.highlightHitsAt
+import com.aryan.reader.shared.ui.SharedNativeHighlightPaintPlan
 import com.aryan.reader.shared.ui.sharedAcceleratedLazyWheelScroll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -205,7 +216,7 @@ fun NativeVerticalReaderScreen(
     textAlign: ReaderTextAlign,
     bookReplacementPreferences: ReaderBookReplacementPreferences = ReaderBookReplacementPreferences(),
     bookReplacementFileId: String? = bookId,
-    ttsHighlightInfo: TtsHighlightInfo?,
+    ttsHighlightInfo: SharedPlaybackFragment?,
     initialLocator: Locator? = null,
     initialPageIndexInBook: Int = 0,
     scrollRequestPage: Int? = null,
@@ -240,9 +251,22 @@ fun NativeVerticalReaderScreen(
     onInternalLinkNavigated: (Int, Locator?) -> Unit = { _, _ -> },
     userHighlights: List<UserHighlight>,
     onHighlightCreated: (String, String, String, SharedReaderLocator, HighlightStyle) -> Unit,
+    /**
+     * A colour tap on a selection that already sits inside a highlight edits that highlight instead
+     * of writing a second one over the same words.
+     */
+    onHighlightRecolored: (highlightId: String, colorArgb: Int, style: HighlightStyle) -> Unit,
     onHighlightDeleted: (String) -> Unit,
     activeHighlightPalette: List<Int>,
     onUpdatePalette: (Int, Int) -> Unit,
+    /**
+     * The whole chapter's text blocks, for placing highlights that carry no absolute offsets.
+     *
+     * Every highlight created in a WebView surface stores only its selected text. Resolving that
+     * against a single block is what lost multi-paragraph selections entirely, so this returns the
+     * chapter. Suspends because the chapter may still need parsing.
+     */
+    chapterHighlightIndexes: ChapterHighlightIndexes,
     activeTextureId: String? = null,
     activeTextureAlpha: Float = 0.55f
 ) {
@@ -295,6 +319,8 @@ fun NativeVerticalReaderScreen(
 
             baseTextStyle.copy(
                 color = Color.Unspecified,
+                // The style a block inherits where the publication declares nothing:
+                // declared values override it in the block's own CSS.
                 fontSize = adjustedFontSize,
                 lineHeight = adjustedLineHeight,
                 fontFamily = fontFamily,
@@ -311,13 +337,12 @@ fun NativeVerticalReaderScreen(
         val textStyle = remember(layoutTextStyle, effectiveText) {
             layoutTextStyle.copy(color = effectiveText)
         }
-        val userTextAlign = remember(textAlign) {
-            when (textAlign) {
-                ReaderTextAlign.JUSTIFY -> TextAlign.Justify
-                ReaderTextAlign.LEFT -> TextAlign.Left
-                ReaderTextAlign.RIGHT -> TextAlign.Right
-                ReaderTextAlign.DEFAULT -> null
-            }
+        val typography = remember(textAlign, lineHeightMultiplier, paragraphGapMultiplier) {
+            readerParagraphTypographyLayer(
+                textAlign = textAlign.toSharedReaderTextAlign(),
+                lineHeightMultiplier = lineHeightMultiplier,
+                paragraphGapMultiplier = paragraphGapMultiplier
+            )
         }
         val requestedHorizontalPadding = 16.dp * horizontalMarginMultiplier
         val requestedVerticalPadding = 16.dp * verticalMarginMultiplier
@@ -366,7 +391,7 @@ fun NativeVerticalReaderScreen(
             bookId,
             textConstraints,
             layoutTextStyle,
-            userTextAlign,
+            typography,
             paragraphGapMultiplier,
             imageSizeMultiplier,
             hideImages,
@@ -438,9 +463,7 @@ fun NativeVerticalReaderScreen(
                 allFontFaces = allFontFaces,
                 context = context.applicationContext,
                 mathMLRenderer = mathMLRenderer,
-                userTextAlign = userTextAlign,
-                paragraphGapMultiplier = paragraphGapMultiplier,
-                userLineHeightMultiplier = lineHeightMultiplier,
+                typography = typography,
                 imageSizeMultiplier = imageSizeMultiplier,
                 hideImages = hideImages,
                 verticalMarginMultiplier = verticalMarginMultiplier,
@@ -903,6 +926,12 @@ fun NativeVerticalReaderScreen(
         val searchHighlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
         val ttsHighlightColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
         var activeSelection by remember { mutableStateOf<PaginatedSelection?>(null) }
+        // Resolved highlights of the block the active selection starts in, published by that block.
+        // The selection menu lives outside the flow items, so it cannot resolve placement itself;
+        // without this it cannot tell an already-highlighted word from a plain one. See the same
+        // mechanism in PaginatedReaderContent.
+        val selectionBlockHighlights =
+            remember { mutableStateOf<PaginatedPageHighlights?>(null) }
         var isDraggingHandle by remember { mutableStateOf(false) }
         var selectionEdgeScrollDelta by remember { mutableFloatStateOf(0f) }
         var selectionEdgeDragWindowPos by remember { mutableStateOf(Offset.Unspecified) }
@@ -992,10 +1021,20 @@ fun NativeVerticalReaderScreen(
                         val chapterIndex = item.chapterIndex
                         val block = item.block
                         val onGeneralTapCallback: (Offset) -> Unit = { offset ->
-                            activeSelection = null
-                            onTap(offset)
+                            if (activeSelection != null) {
+                                // A tap outside the selection menu only dismisses the selection;
+                                // it must not also toggle the bars or activate content under the
+                                // finger.
+                                activeSelection = null
+                            } else {
+                                onTap(offset)
+                            }
                         }
-                        val onLinkClickCallback: (String) -> Unit = { href ->
+                        val onLinkClickCallback: (String) -> Unit = link@{ href ->
+                            if (activeSelection != null) {
+                                activeSelection = null
+                                return@link
+                            }
                             if (href.isReaderExternalHref()) {
                                 showExternalLinkDialog = href.readerExternalHrefForDisplay()
                             } else {
@@ -1069,10 +1108,25 @@ fun NativeVerticalReaderScreen(
                                     themeTextColor = effectiveText
                                 ).content.first()
                             }
-                            val pageUserHighlights = highlightsForPaginatedPage(
-                                pageChapterIndex = chapterIndex,
-                                userHighlights = userHighlights
+                            // The vertical flow shows one block at a time, so scoping is by that block alone. Highlights
+                            // created in a WebView surface have no absolute offsets, so they are
+                            // located against the whole chapter first and then narrowed to this block.
+                            val chapterTextIndex = chapterHighlightIndexes.forChapter(chapterIndex)
+                            val pageUserHighlights = resolvePaginatedPageHighlights(
+                                scope = PaginatedPageScope(
+                                    chapterIndex = chapterIndex,
+                                    textBlocks = listOfNotNull(block as? TextContentBlock)
+                                ),
+                                highlights = userHighlights,
+                                chapterTextIndex = chapterTextIndex
                             )
+                            val selectionStartsHere = activeSelection?.startPageIndex == chapterIndex &&
+                                activeSelection?.startBlockIndex == block.blockIndex
+                            LaunchedEffect(pageUserHighlights, selectionStartsHere) {
+                                if (selectionStartsHere) {
+                                    selectionBlockHighlights.value = pageUserHighlights
+                                }
+                            }
 
                             Box(
                                 modifier = Modifier
@@ -1102,12 +1156,18 @@ fun NativeVerticalReaderScreen(
                                     textMeasurer = textMeasurer,
                                     onLinkClickCallback = onLinkClickCallback,
                                     onGeneralTapCallback = onGeneralTapCallback,
-                                    userHighlights = pageUserHighlights,
+                                    userHighlights = pageUserHighlights.highlights,
+                                    highlightRanges = pageUserHighlights.rangesForBlock(block.blockIndex),
+                                    noteBadgeEndOffsets = pageUserHighlights.noteBadgeEndsForBlock(block.blockIndex),
                                     activeSelection = activeSelection,
                                     onSelectionChange = { activeSelection = it },
                                     onHighlightClick = { highlight, _ ->
-                                        onNoteRequested(highlight.cfi)
-                                        activeSelection = null
+                                        if (activeSelection != null) {
+                                            activeSelection = null
+                                        } else {
+                                            onNoteRequested(highlight.cfi)
+                                            activeSelection = null
+                                        }
                                     },
                                     isDarkTheme = isDarkTheme,
                                     themeBackgroundColor = effectiveBg,
@@ -1151,6 +1211,17 @@ fun NativeVerticalReaderScreen(
                 if (!isDraggingHandle && selectedBlocks.isNotEmpty()) {
                     val handleSizePx = with(density) { 36.dp.toPx() }
                     val menuAnchorRect = selectionWindowBounds(sel, selectedBlocks, handleSizePx)
+                    val highlightUnderSelection = remember(sel, selectionBlockHighlights.value) {
+                        if (sel.startBlockIndex == sel.endBlockIndex) {
+                            selectionBlockHighlights.value?.highlightCovering(
+                                blockIndex = sel.startBlockIndex,
+                                start = sel.startOffset,
+                                end = sel.endOffset
+                            )
+                        } else {
+                            null
+                        }
+                    }
                     Popup(
                         popupPositionProvider = remember(menuAnchorRect, density) {
                             SmartPopupPositionProvider(menuAnchorRect, density)
@@ -1172,7 +1243,7 @@ fun NativeVerticalReaderScreen(
                             },
                             onSelectAll = null,
                             onDictionary = {
-                                if (isProUser || countWords(sel.text) <= 1) {
+                                if (!shouldOfferSmartDictionaryUpsell(isProUser, isOss, countWords(sel.text))) {
                                     onWordSelectedForAiDefinition(sel.text)
                                 } else {
                                     onShowDictionaryUpsellDialog()
@@ -1188,70 +1259,65 @@ fun NativeVerticalReaderScreen(
                                 activeSelection = null
                             },
                             onHighlight = { color, style ->
-                                val startAbsoluteOffset = sel.startBlockCharOffset + sel.startOffset
-                                val endAbsoluteOffset = sel.endBlockCharOffset + sel.endOffset
-                                val finalCfi =
-                                    "${sel.startBaseCfi}:${sel.startOffset}|${sel.endBaseCfi}:${sel.endOffset}"
-                                val absoluteCandidateCfi =
-                                    "${sel.startBaseCfi}:$startAbsoluteOffset|${sel.endBaseCfi}:$endAbsoluteOffset"
-                                val locator = sel.toSharedHighlightLocator(
+                                val existingHighlight = highlightUnderSelection
+                                if (existingHighlight != null) {
+                                    Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
+                                        "recolor_request source=native_vertical_highlight_menu colorArgb=$color " +
+                                            "highlightId=${existingHighlight.id} style=${style.id} " +
+                                            "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                    )
+                                    onHighlightRecolored(existingHighlight.id, color, style)
+                                    activeSelection = null
+                                    return@PaginatedTextSelectionMenu
+                                }
+                                val placement = sel.toHighlightPlacement(
                                     chapterIndex = sel.startPageIndex,
-                                    cfi = finalCfi
+                                    chapterTextIndex = chapterHighlightIndexes.forChapter(sel.startPageIndex)
                                 )
+                                val finalCfi = placement.cfi
+                                val locator = placement.locator
                                 Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
                                     "create_request source=native_vertical_highlight_menu colorArgb=$color " +
-                                        "savedCfi=$finalCfi absoluteCandidateCfi=$absoluteCandidateCfi " +
+                                        "savedCfi=$finalCfi " +
                                         "startPage=${sel.startPageIndex} endPage=${sel.endPageIndex} " +
                                         "startBlockIndex=${sel.startBlockIndex} endBlockIndex=${sel.endBlockIndex} " +
                                         "localOffsets=${sel.startOffset}..${sel.endOffset} " +
-                                        "blockAbsStarts=${sel.startBlockCharOffset}..${sel.endBlockCharOffset} " +
-                                        "absoluteOffsets=$startAbsoluteOffset..$endAbsoluteOffset " +
-                                        "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                                                                                                        "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
                                 )
                                 Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
                                     "create_request surface=native_vertical action=highlight colorArgb=$color " +
-                                        "savedCfi=$finalCfi absoluteCandidateCfi=$absoluteCandidateCfi " +
+                                        "savedCfi=$finalCfi " +
                                         "startPage=${sel.startPageIndex} endPage=${sel.endPageIndex} " +
                                         "startBlockIndex=${sel.startBlockIndex} endBlockIndex=${sel.endBlockIndex} " +
                                         "localOffsets=${sel.startOffset}..${sel.endOffset} " +
-                                        "blockAbsStarts=${sel.startBlockCharOffset}..${sel.endBlockCharOffset} " +
-                                        "absoluteOffsets=$startAbsoluteOffset..$endAbsoluteOffset " +
-                                        "locator=${locator} textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                                                                                                        "locator=${locator} textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
                                 )
                                 onHighlightCreated(finalCfi, sel.text, color.toString(), locator, style)
                                 activeSelection = null
                             },
                             onNote = { style ->
                                 onNoteRequested(null)
-                                val startAbsoluteOffset = sel.startBlockCharOffset + sel.startOffset
-                                val endAbsoluteOffset = sel.endBlockCharOffset + sel.endOffset
-                                val finalCfi =
-                                    "${sel.startBaseCfi}:${sel.startOffset}|${sel.endBaseCfi}:${sel.endOffset}"
-                                val absoluteCandidateCfi =
-                                    "${sel.startBaseCfi}:$startAbsoluteOffset|${sel.endBaseCfi}:$endAbsoluteOffset"
-                                val locator = sel.toSharedHighlightLocator(
+                                val placement = sel.toHighlightPlacement(
                                     chapterIndex = sel.startPageIndex,
-                                    cfi = finalCfi
+                                    chapterTextIndex = chapterHighlightIndexes.forChapter(sel.startPageIndex)
                                 )
+                                val finalCfi = placement.cfi
+                                val locator = placement.locator
                                 Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
                                     "create_request source=native_vertical_note_menu color=${HighlightColor.YELLOW.id} " +
-                                        "savedCfi=$finalCfi absoluteCandidateCfi=$absoluteCandidateCfi " +
+                                        "savedCfi=$finalCfi " +
                                         "startPage=${sel.startPageIndex} endPage=${sel.endPageIndex} " +
                                         "startBlockIndex=${sel.startBlockIndex} endBlockIndex=${sel.endBlockIndex} " +
                                         "localOffsets=${sel.startOffset}..${sel.endOffset} " +
-                                        "blockAbsStarts=${sel.startBlockCharOffset}..${sel.endBlockCharOffset} " +
-                                        "absoluteOffsets=$startAbsoluteOffset..$endAbsoluteOffset " +
-                                        "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                                                                                                        "textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
                                 )
                                 Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
                                     "create_request surface=native_vertical action=note color=${HighlightColor.YELLOW.id} " +
-                                        "savedCfi=$finalCfi absoluteCandidateCfi=$absoluteCandidateCfi " +
+                                        "savedCfi=$finalCfi " +
                                         "startPage=${sel.startPageIndex} endPage=${sel.endPageIndex} " +
                                         "startBlockIndex=${sel.startBlockIndex} endBlockIndex=${sel.endBlockIndex} " +
                                         "localOffsets=${sel.startOffset}..${sel.endOffset} " +
-                                        "blockAbsStarts=${sel.startBlockCharOffset}..${sel.endBlockCharOffset} " +
-                                        "absoluteOffsets=$startAbsoluteOffset..$endAbsoluteOffset " +
-                                        "locator=${locator} textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
+                                                                                                                        "locator=${locator} textLen=${sel.text.length} text='${highlightDiagSnippet(sel.text)}'"
                                 )
                                 onHighlightCreated(finalCfi, sel.text, (activeHighlightPalette.firstOrNull() ?: HighlightColor.YELLOW.color.toArgb()).toString(), locator, style)
                                 activeSelection = null
@@ -1265,7 +1331,9 @@ fun NativeVerticalReaderScreen(
                             isProUser = isProUser,
                             isOss = isOss,
                             activeHighlightPalette = activeHighlightPalette,
-                            onOpenPaletteManager = { showPaletteManager = true }
+                            onOpenPaletteManager = { showPaletteManager = true },
+                            selectedColorArgb = highlightUnderSelection?.effectiveArgb,
+                            selectedStyle = highlightUnderSelection?.style
                         )
                     }
                 }
@@ -1456,7 +1524,7 @@ fun NativeVerticalReaderScreen(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.teardrop),
-                            contentDescription = if (isStart) "Start handle" else "End handle",
+                            contentDescription = if (isStart) com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_start_handle) else com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_end_handle),
                             modifier = Modifier
                                 .size(36.dp)
                                 .graphicsLayer {
@@ -1495,12 +1563,20 @@ internal fun NativeVerticalPage(
     hideImages: Boolean = false,
     searchQuery: String,
     searchHighlightColor: Color,
-    ttsHighlightInfo: TtsHighlightInfo?,
+    ttsHighlightInfo: SharedPlaybackFragment?,
     ttsHighlightColor: Color,
     textMeasurer: TextMeasurer,
     onLinkClickCallback: (String) -> Unit,
     onGeneralTapCallback: (Offset) -> Unit,
     userHighlights: List<UserHighlight>,
+    highlightRanges: Map<String, List<IntRange>>,
+    /**
+     * Exclusive end offset, in this block's own coordinates, of each highlight that *ends* here. A
+     * highlight that merely passes through this block gets nothing, so a note mark never lands in the
+     * middle of a paragraph it is still crossing. See
+     * [com.aryan.reader.paginatedreader.PaginatedPageHighlights.noteBadgeEndsForBlock].
+     */
+    noteBadgeEndOffsets: Map<String, Int> = emptyMap(),
     activeSelection: PaginatedSelection?,
     onSelectionChange: (PaginatedSelection?) -> Unit,
     onHighlightClick: (UserHighlight, Rect) -> Unit,
@@ -1538,6 +1614,8 @@ internal fun NativeVerticalPage(
                 onLinkClickCallback = onLinkClickCallback,
                 onGeneralTapCallback = onGeneralTapCallback,
                 userHighlights = userHighlights,
+                highlightRanges = highlightRanges,
+                noteBadgeEndOffsets = noteBadgeEndOffsets,
                 activeSelection = activeSelection,
                 onSelectionChange = onSelectionChange,
                 onHighlightClick = onHighlightClick,
@@ -1563,12 +1641,20 @@ internal fun NativeVerticalContentBlock(
     hideImages: Boolean = false,
     searchQuery: String,
     searchHighlightColor: Color,
-    ttsHighlightInfo: TtsHighlightInfo?,
+    ttsHighlightInfo: SharedPlaybackFragment?,
     ttsHighlightColor: Color,
     textMeasurer: TextMeasurer,
     onLinkClickCallback: (String) -> Unit,
     onGeneralTapCallback: (Offset) -> Unit,
     userHighlights: List<UserHighlight>,
+    highlightRanges: Map<String, List<IntRange>>,
+    /**
+     * Exclusive end offset, in this block's own coordinates, of each highlight that *ends* here. A
+     * highlight that merely passes through this block gets nothing, so a note mark never lands in the
+     * middle of a paragraph it is still crossing. See
+     * [com.aryan.reader.paginatedreader.PaginatedPageHighlights.noteBadgeEndsForBlock].
+     */
+    noteBadgeEndOffsets: Map<String, Int> = emptyMap(),
     activeSelection: PaginatedSelection?,
     onSelectionChange: (PaginatedSelection?) -> Unit,
     onHighlightClick: (UserHighlight, Rect) -> Unit,
@@ -1624,7 +1710,16 @@ internal fun NativeVerticalContentBlock(
         }
         is ChantScoreBlock -> NativeChantScore(block, textStyle, styledModifier)
         is FlexContainerBlock -> {
-            val renderChild: @Composable (ContentBlock) -> Unit = { child ->
+            // A flex item that opts out of `stretch` sizes to its content, the way a
+            // block-level flex item does in CSS; everything else fills the line.
+            val flexChildModifier: (ContentBlock) -> Modifier = { child ->
+                when {
+                    child.style.display == "reader-chant-unit" -> Modifier.widthIn(min = 1.dp)
+                    child.style.hasSelfAlignment() -> Modifier.wrapContentWidth()
+                    else -> Modifier.fillMaxWidth()
+                }
+            }
+            val renderChild: @Composable (ContentBlock, Modifier) -> Unit = { child, childModifier ->
                 NativeVerticalContentBlock(
                     block = child,
                     pageIndex = pageIndex,
@@ -1639,6 +1734,8 @@ internal fun NativeVerticalContentBlock(
                     onLinkClickCallback = onLinkClickCallback,
                     onGeneralTapCallback = onGeneralTapCallback,
                     userHighlights = userHighlights,
+                    highlightRanges = highlightRanges,
+                    noteBadgeEndOffsets = noteBadgeEndOffsets,
                     activeSelection = activeSelection,
                     onSelectionChange = onSelectionChange,
                     onHighlightClick = onHighlightClick,
@@ -1648,11 +1745,7 @@ internal fun NativeVerticalContentBlock(
                     blockLayoutMap = blockLayoutMap,
                     density = density,
                     imageLoader = imageLoader,
-                    modifier = if (child.style.display == "reader-chant-unit") {
-                        Modifier.widthIn(min = 1.dp)
-                    } else {
-                        Modifier.fillMaxWidth()
-                    }
+                    modifier = childModifier
                 )
             }
             if (block.style.display == "reader-chant-flow") {
@@ -1662,20 +1755,53 @@ internal fun NativeVerticalContentBlock(
                     verticalArrangement = Arrangement.Bottom
                 ) {
                     block.children.forEach { child ->
-                        Box(modifier = Modifier.wrapContentHeight()) { renderChild(child) }
+                        Box(modifier = Modifier.wrapContentHeight()) {
+                            renderChild(child, flexChildModifier(child))
+                        }
                     }
                 }
-            } else if (block.style.flexDirection == "row") {
-                Row(modifier = styledModifier.fillMaxWidth()) {
+            } else if (block.style.isFlexRow) {
+                Row(
+                    modifier = styledModifier.fillMaxWidth(),
+                    horizontalArrangement = nativeFlexRowHorizontalArrangement(
+                        block.style.justifyContent,
+                        block.style.flexMainAxisGap
+                    ),
+                    verticalAlignment = nativeFlexRowVerticalAlignment(block.style.alignItems)
+                ) {
                     block.children.forEach { child ->
-                        Box(modifier = Modifier.weight(1f, fill = false)) {
-                            renderChild(child)
+                        val alignment = nativeFlexRowChildVerticalAlignment(
+                            child.style.alignSelf,
+                            block.style.alignItems
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .align(alignment)
+                        ) {
+                            renderChild(child, flexChildModifier(child))
                         }
                     }
                 }
             } else {
-                Column(modifier = styledModifier.fillMaxWidth()) {
-                    block.children.forEach { child -> renderChild(child) }
+                Column(
+                    modifier = styledModifier.fillMaxWidth(),
+                    verticalArrangement = nativeFlexColumnVerticalArrangement(
+                        block.style.justifyContent,
+                        block.style.flexMainAxisGap
+                    ),
+                    horizontalAlignment = nativeFlexColumnHorizontalAlignment(block.style.alignItems)
+                ) {
+                    block.children.forEach { child ->
+                        val alignment = nativeFlexColumnChildAlignment(
+                            child.style.alignSelf,
+                            block.style.alignItems
+                        )
+                        renderChild(
+                            child,
+                            flexChildModifier(child).align(alignment)
+                        )
+                    }
                 }
             }
         }
@@ -1694,6 +1820,8 @@ internal fun NativeVerticalContentBlock(
                     onLinkClickCallback = onLinkClickCallback,
                     onGeneralTapCallback = onGeneralTapCallback,
                     userHighlights = userHighlights,
+                    highlightRanges = highlightRanges,
+                    noteBadgeEndOffsets = noteBadgeEndOffsets,
                     activeSelection = activeSelection,
                     onSelectionChange = onSelectionChange,
                     onHighlightClick = onHighlightClick,
@@ -1787,7 +1915,7 @@ internal fun RenderNativeMathBlock(
         )
     } else {
         Text(
-            text = block.altText ?: "[Equation not available]",
+            text = block.altText ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_no_equation),
             style = textStyle,
             modifier = modifier
         )
@@ -1809,501 +1937,6 @@ internal fun parseEmphasisAnnotation(annotation: String, defaultColor: Color): T
     return emphasis
 }
 
-internal fun findFuzzyMatch(source: String, target: String, ignoreCase: Boolean = true): IntRange? {
-    if (target.isBlank()) return null
-    val targetWords = target.split("\\s+".toRegex()).filter { it.isNotEmpty() }
-    if (targetWords.isEmpty()) return null
-
-    var searchStart = 0
-    while (searchStart < source.length) {
-        val firstIdx = source.indexOf(targetWords[0], searchStart, ignoreCase = ignoreCase)
-        if (firstIdx == -1) return null
-
-        var currentIdx = firstIdx + targetWords[0].length
-        var allMatch = true
-
-        for (i in 1 until targetWords.size) {
-            while (currentIdx < source.length && source[currentIdx].isWhitespace()) {
-                currentIdx++
-            }
-            if (currentIdx >= source.length) {
-                allMatch = false
-                break
-            }
-
-            val word = targetWords[i]
-            if (source.regionMatches(currentIdx, word, 0, word.length, ignoreCase = ignoreCase)) {
-                currentIdx += word.length
-            } else {
-                allMatch = false
-                break
-            }
-        }
-
-        if (allMatch) return firstIdx until currentIdx
-        searchStart = firstIdx + 1
-    }
-    return null
-}
-
-internal fun getHighlightOffsetsInBlock(
-    block: TextContentBlock, highlight: UserHighlight
-): IntRange? {
-    @Suppress("REDUNDANT_ELSE_IN_WHEN") val blockStartAbs = when (block) {
-        is ParagraphBlock -> block.startCharOffsetInSource
-        is HeaderBlock -> block.startCharOffsetInSource
-        is QuoteBlock -> block.startCharOffsetInSource
-        is ListItemBlock -> block.startCharOffsetInSource
-        else -> 0
-    }
-    val blockEndAbs = block.endCharOffsetInSource
-        .takeIf { it > blockStartAbs }
-        ?: (blockStartAbs + block.content.text.length)
-    val blockText = block.content.text
-    Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-        "map_start blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-            "blockAbs=$blockStartAbs..$blockEndAbs blockLen=${blockText.length} " +
-            "hasPreciseLocator=${highlight.locator.hasTextRange} " +
-            highlight.androidHighlightRenderLabel()
-    )
-
-    locatorHighlightOffsetsInBlock(
-        blockText = blockText,
-        blockStartAbs = blockStartAbs,
-        blockEndAbs = blockEndAbs,
-        blockIndex = block.blockIndex,
-        blockCfi = block.cfi,
-        highlight = highlight
-    )?.let { return it }
-
-    if (block.cfi == null) {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "map_skip reason=missing_block_cfi blockIndex=${block.blockIndex} blockAbs=$blockStartAbs..$blockEndAbs " +
-                highlight.androidHighlightRenderLabel()
-        )
-        return null
-    }
-
-    val blockPath = CfiUtils.getPath(block.cfi!!)
-    val sourceCfi = highlight.locator.cfi?.takeIf { it.isNotBlank() } ?: highlight.cfi
-    val parts = sourceCfi.split('|')
-    val startCfi = parts.firstOrNull() ?: highlight.cfi
-    val endCfi = parts.lastOrNull()
-    val isMultipartHighlight = endCfi != null && endCfi != startCfi
-
-    Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-        "map_check blockCfi=${block.cfi} blockPath=$blockPath " +
-            "blockAbs=$blockStartAbs..$blockEndAbs blockLen=${block.content.text.length} " +
-            "highlightId=${highlight.id} highlightChapter=${highlight.chapterIndex} " +
-            "highlightCfi=$sourceCfi startCfi=$startCfi endCfi=$endCfi " +
-            "highlightTextLen=${highlight.text.length} highlightText='${highlightDiagSnippet(highlight.text)}'"
-    )
-
-    val relevantPart = parts.find { cfiPart ->
-        val highlightPath = CfiUtils.getPath(cfiPart)
-
-        if (highlightPath.startsWith(blockPath)) return@find true
-
-        val highlightSegments = highlightPath.split('/').filter { it.isNotEmpty() }
-        val blockSegments = blockPath.split('/').filter { it.isNotEmpty() }
-
-        if (highlightSegments.size > blockSegments.size) {
-            val pathWithoutFirst = "/" + highlightSegments.drop(1).joinToString("/")
-            if (pathWithoutFirst.startsWith(blockPath)) return@find true
-        }
-
-        if (highlightSegments.isNotEmpty() && blockSegments.isNotEmpty()) {
-            if (highlightSegments[0] != blockSegments[0]) {
-                val highlightTail = highlightSegments.drop(1)
-                val blockTail = blockSegments.drop(1)
-                if (blockTail.isNotEmpty() && highlightTail.size >= blockTail.size) {
-                    var match = true
-                    for (i in blockTail.indices) {
-                        if (blockTail[i] != highlightTail[i]) {
-                            match = false
-                            break
-                        }
-                    }
-                    if (match) return@find true
-                }
-            }
-        }
-        false
-    }
-
-    if (relevantPart != null) {
-        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-            "map_relevant_part blockCfi=${block.cfi} highlightId=${highlight.id} part=$relevantPart"
-        )
-    }
-
-    val highlightText = highlight.text
-
-    if (blockText.isEmpty() || highlightText.isEmpty()) {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "map_skip reason=empty_text blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                "blockTextLen=${blockText.length} highlightTextLen=${highlightText.length} " +
-                highlight.androidHighlightRenderLabel()
-        )
-        return null
-    }
-
-    val isIntermediateBlock = relevantPart == null &&
-        isMultipartHighlight &&
-        CfiUtils.isPathStrictlyBetween(block.cfi!!, startCfi, endCfi!!)
-
-    Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-        "map_decision blockCfi=${block.cfi} highlightId=${highlight.id} " +
-            "relevantPart=$relevantPart isIntermediateBlock=$isIntermediateBlock"
-    )
-
-    if (relevantPart == null) {
-        if (!isIntermediateBlock) {
-            Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                "map_skip reason=no_relevant_cfi_part blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                    "startCfi=$startCfi endCfi=$endCfi " +
-                    highlight.androidHighlightRenderLabel()
-            )
-            return null
-        }
-        if (highlightText.contains(blockText, ignoreCase = false)) {
-            val range = 0 until blockText.length
-            Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                "map_result reason=intermediate_exact blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                    "range=$range " + highlight.androidHighlightRenderLabel()
-            )
-            Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                "map_result reason=intermediate_exact blockCfi=${block.cfi} " +
-                    "blockAbs=$blockStartAbs..$blockEndAbs highlightId=${highlight.id} range=$range"
-            )
-            return range
-        }
-        if (highlightText.contains(blockText, ignoreCase = true)) {
-            val range = 0 until blockText.length
-            Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                "map_result reason=intermediate_exact_ignore_case blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                    "range=$range " + highlight.androidHighlightRenderLabel()
-            )
-            Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                "map_result reason=intermediate_exact_ignore_case blockCfi=${block.cfi} " +
-                    "blockAbs=$blockStartAbs..$blockEndAbs highlightId=${highlight.id} range=$range"
-            )
-            return range
-        }
-        val normBlock = blockText.filter { !it.isWhitespace() }
-        val normHighlight = highlightText.filter { !it.isWhitespace() }
-        return if (normBlock.isNotBlank() && normHighlight.contains(normBlock, ignoreCase = true)) {
-            val range = 0 until blockText.length
-            Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                "map_result reason=intermediate_normalized blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                    "range=$range " + highlight.androidHighlightRenderLabel()
-            )
-            Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                "map_result reason=intermediate_normalized blockCfi=${block.cfi} " +
-                    "blockAbs=$blockStartAbs..$blockEndAbs highlightId=${highlight.id} range=$range"
-            )
-            range
-        } else {
-            Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                "map_skip reason=intermediate_text_miss blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                    "blockText='${highlightDiagSnippet(blockText)}' " +
-                    highlight.androidHighlightRenderLabel()
-            )
-            null
-        }
-    }
-
-    if (relevantPart != null) {
-        fun arePathsEquivalent(path1: String, path2: String): Boolean {
-            val p1 = CfiUtils.getPath(path1).split('/').filter { it.isNotEmpty() }
-            val p2 = CfiUtils.getPath(path2).split('/').filter { it.isNotEmpty() }
-
-            if (p1 == p2) return true
-
-            if (p1.size == p2.size && p1.isNotEmpty()) {
-                return p1.drop(1) == p2.drop(1)
-            }
-            return false
-        }
-
-        val startMatches = arePathsEquivalent(startCfi, block.cfi!!)
-        val endMatches = if (endCfi != null) arePathsEquivalent(endCfi, block.cfi!!) else false
-
-        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-            "map_path_equivalence blockCfi=${block.cfi} highlightId=${highlight.id} " +
-                "startMatches=$startMatches endMatches=$endMatches"
-        )
-
-        if (startMatches || endMatches) {
-            val startAbs = CfiUtils.getOffsetOrNull(startCfi)
-            val endAbs = endCfi?.let { CfiUtils.getOffsetOrNull(it) }
-            val startLocal = startAbs?.let {
-                cfiOffsetToBlockLocal(
-                    offset = it,
-                    blockStartAbs = blockStartAbs,
-                    blockEndAbs = blockEndAbs,
-                    textLength = blockText.length
-                )
-            }
-            val endLocal = endAbs?.let {
-                cfiOffsetToBlockLocal(
-                    offset = it,
-                    blockStartAbs = blockStartAbs,
-                    blockEndAbs = blockEndAbs,
-                    textLength = blockText.length
-                )
-            }
-            Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                "map_offset_inputs blockCfi=${block.cfi} highlightId=${highlight.id} " +
-                    "blockAbs=$blockStartAbs..$blockEndAbs cfiOffsets=$startAbs..$endAbs " +
-                    "localOffsets=$startLocal..$endLocal"
-            )
-            if (startMatches && endMatches && startLocal != null && endLocal != null) {
-                val rangeStartLocal = minOf(startLocal, endLocal)
-                val rangeEndLocal = maxOf(startLocal, endLocal)
-                if (rangeEndLocal <= 0 || rangeStartLocal >= blockText.length) {
-                    Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                        "map_skip reason=same_path_split_outside_offsets blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                            "highlightLocal=$rangeStartLocal..$rangeEndLocal blockLen=${blockText.length} " +
-                            highlight.androidHighlightRenderLabel()
-                    )
-                    Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                        "map_skip reason=same_path_split_outside_offsets blockCfi=${block.cfi} " +
-                            "highlightId=${highlight.id} highlightLocal=$rangeStartLocal..$rangeEndLocal " +
-                            "blockAbs=$blockStartAbs..$blockEndAbs"
-                    )
-                    return null
-                }
-            } else {
-                if (startMatches && startLocal != null && startLocal >= blockText.length) {
-                    Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                        "map_skip reason=start_offset_after_block blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                            "startLocal=$startLocal blockLen=${blockText.length} " +
-                            highlight.androidHighlightRenderLabel()
-                    )
-                    return null
-                }
-                if (endMatches && endLocal != null && endLocal <= 0) {
-                    Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                        "map_skip reason=end_offset_before_block blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                            "endLocal=$endLocal blockLen=${blockText.length} " +
-                            highlight.androidHighlightRenderLabel()
-                    )
-                    return null
-                }
-            }
-            var s = 0
-            var e = blockText.length
-
-            if (startMatches) {
-                val rawOffset = startAbs ?: CfiUtils.getOffset(startCfi)
-                val relOffset = cfiOffsetToBlockLocal(
-                    offset = rawOffset,
-                    blockStartAbs = blockStartAbs,
-                    blockEndAbs = blockEndAbs,
-                    textLength = blockText.length
-                )
-                if (relOffset == null) {
-                    Timber.tag(TAG_HIGHLIGHT_DIAG).d(
-                        "map_skip reason=start_offset_outside_block blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                            "rawOffset=$rawOffset blockAbs=$blockStartAbs..$blockEndAbs " +
-                            highlight.androidHighlightRenderLabel()
-                    )
-                    return null
-                }
-
-                if (relOffset < 0) {
-                    s = 0
-                } else {
-                    val safeStart = (relOffset - 50).coerceAtLeast(0)
-                    val safeEnd = (relOffset + 50).coerceAtMost(blockText.length)
-
-                    if (safeStart < safeEnd) {
-                        val windowText = blockText.substring(safeStart, safeEnd)
-                        val prefix = highlightText.trim().take(20).trim()
-
-                        var snapped = false
-                        if (prefix.isNotEmpty()) {
-                            val matches = mutableListOf<Int>()
-                            var idx = windowText.indexOf(prefix, ignoreCase = true)
-                            while (idx != -1) {
-                                matches.add(idx)
-                                idx = windowText.indexOf(prefix, idx + 1, ignoreCase = true)
-                            }
-
-                            if (matches.isNotEmpty()) {
-                                val targetRel = relOffset - safeStart
-                                val bestRel = matches.minByOrNull { abs(it - targetRel) }!!
-                                val newS = safeStart + bestRel
-                                Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                                    "map_snap_start blockCfi=${block.cfi} highlightId=${highlight.id} " +
-                                        "fromRel=$relOffset toRel=$newS prefix='$prefix'"
-                                )
-                                s = newS
-                                snapped = true
-                            }
-                        }
-
-                        if (!snapped) {
-                            s = relOffset
-                        }
-                    } else {
-                        s = relOffset
-                    }
-                }
-            }
-
-            if (endMatches) {
-                val rawOffset = endAbs ?: CfiUtils.getOffset(endCfi!!)
-                val relOffset = cfiOffsetToBlockLocal(
-                    offset = rawOffset,
-                    blockStartAbs = blockStartAbs,
-                    blockEndAbs = blockEndAbs,
-                    textLength = blockText.length
-                )
-                if (relOffset == null) {
-                    Timber.tag(TAG_HIGHLIGHT_DIAG).d(
-                        "map_skip reason=end_offset_outside_block blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                            "rawOffset=$rawOffset blockAbs=$blockStartAbs..$blockEndAbs " +
-                            highlight.androidHighlightRenderLabel()
-                    )
-                    return null
-                }
-
-                Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                    "map_end_match blockCfi=${block.cfi} highlightId=${highlight.id} " +
-                        "rawOffset=$rawOffset relOffset=$relOffset blockLen=${blockText.length}"
-                )
-
-                e = if (relOffset > blockText.length) {
-                    blockText.length
-                } else {
-                    relOffset
-                }
-            }
-
-            s = s.coerceIn(0, blockText.length)
-            e = e.coerceIn(0, blockText.length)
-
-            if (s < e) {
-                val range = s until e
-                Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                    "map_result reason=cfi_offsets blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                        "range=$range startMatches=$startMatches endMatches=$endMatches " +
-                        "startAbs=$startAbs endAbs=$endAbs startLocal=$startLocal endLocal=$endLocal " +
-                        highlight.androidHighlightRenderLabel()
-                )
-                Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                    "map_result reason=cfi_offsets blockCfi=${block.cfi} " +
-                        "blockAbs=$blockStartAbs..$blockEndAbs highlightId=${highlight.id} range=$range"
-                )
-                return range
-            } else {
-                Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                    "map_skip reason=invalid_cfi_range blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                        "range=$s..$e startMatches=$startMatches endMatches=$endMatches " +
-                        highlight.androidHighlightRenderLabel()
-                )
-                Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).w(
-                    "map_skip reason=invalid_range blockCfi=${block.cfi} " +
-                        "blockAbs=$blockStartAbs..$blockEndAbs highlightId=${highlight.id} range=$s..$e"
-                )
-                return null
-            }
-        }
-    }
-
-    // Structural gate: highlights carrying an absolute text range already had their chance
-    // via absolute-offset intersection and CFI-offset resolution above (both page-safe after
-    // page-level scoping). Falling through to text-quote search here is how repeated
-    // sentences paint on unrelated blocks/pages. Quote/fuzzy recovery stays available for
-    // legacy highlights without an absolute range. Mirrors the shared structural-scope rule.
-    if (highlight.locator.hasTextRange) {
-        Timber.tag(TAG_HIGHLIGHT_DIAG).d(
-            "map_skip reason=structural_quote_skip blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                "blockAbs=$blockStartAbs..$blockEndAbs sourceCfi=$sourceCfi " +
-                highlight.androidHighlightRenderLabel()
-        )
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "map_skip reason=precise_locator_and_cfi_miss blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                "sourceCfi=$sourceCfi " + highlight.androidHighlightRenderLabel()
-        )
-        return null
-    }
-
-    if (highlightText.contains(blockText, ignoreCase = false)) {
-        val range = 0 until blockText.length
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "map_result reason=block_inside_highlight_text blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                "range=$range " + highlight.androidHighlightRenderLabel()
-        )
-        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-            "map_result reason=block_inside_highlight_text blockCfi=${block.cfi} " +
-                "blockAbs=$blockStartAbs..$blockEndAbs highlightId=${highlight.id} range=$range"
-        )
-        return range
-    }
-    if (highlightText.contains(blockText, ignoreCase = true)) {
-        val range = 0 until blockText.length
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "map_result reason=block_inside_highlight_text_ignore_case blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                "range=$range " + highlight.androidHighlightRenderLabel()
-        )
-        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-            "map_result reason=block_inside_highlight_text_ignore_case blockCfi=${block.cfi} " +
-                "blockAbs=$blockStartAbs..$blockEndAbs highlightId=${highlight.id} range=$range"
-        )
-        return range
-    }
-
-    var startIndex = blockText.indexOf(highlightText, ignoreCase = false)
-    if (startIndex == -1) {
-        startIndex = blockText.indexOf(highlightText, ignoreCase = true)
-    }
-
-    if (startIndex >= 0) {
-        val range = startIndex until (startIndex + highlightText.length)
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "map_result reason=highlight_text_inside_block blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                "range=$range startIndex=$startIndex " + highlight.androidHighlightRenderLabel()
-        )
-        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-            "map_result reason=highlight_text_inside_block blockCfi=${block.cfi} " +
-                "blockAbs=$blockStartAbs..$blockEndAbs highlightId=${highlight.id} range=$range"
-        )
-        return range
-    }
-
-    val match = findFuzzyMatch(blockText, highlightText)
-    if (match != null) {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "map_result reason=fuzzy_text blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                "range=$match " + highlight.androidHighlightRenderLabel()
-        )
-        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-            "map_result reason=fuzzy_text blockCfi=${block.cfi} " +
-                "blockAbs=$blockStartAbs..$blockEndAbs highlightId=${highlight.id} range=$match"
-        )
-        return match
-    }
-
-    if (relevantPart != null) {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "map_skip reason=cfi_match_text_miss blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-                "relevantPart=$relevantPart " + highlight.androidHighlightRenderLabel()
-        )
-        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-            "map_skip reason=cfi_match_text_miss blockCfi=${block.cfi} " +
-                "highlightId=${highlight.id} highlightCfi=${highlight.cfi}"
-        )
-    }
-
-    Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-        "map_skip reason=no_mapping_match blockIndex=${block.blockIndex} blockCfi=${block.cfi} " +
-            highlight.androidHighlightRenderLabel()
-    )
-    return null
-}
 
 internal fun androidHighlightSourceCfi(highlight: UserHighlight): String {
     return highlight.locator.cfi?.takeIf { it.isNotBlank() } ?: highlight.cfi
@@ -2355,83 +1988,6 @@ internal fun cfiOffsetToBlockLocal(
     }
 }
 
-internal fun locatorHighlightOffsetsInBlock(
-    blockText: String,
-    blockStartAbs: Int,
-    blockEndAbs: Int,
-    blockIndex: Int,
-    blockCfi: String?,
-    highlight: UserHighlight
-): IntRange? {
-    if (blockText.isEmpty()) {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "locator_check_skip reason=empty_block_text blockAbs=$blockStartAbs..$blockEndAbs " +
-                highlight.androidHighlightRenderLabel()
-        )
-        return null
-    }
-    if (androidHighlightHasMultipartCfiRange(highlight)) {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "locator_check_skip reason=multipart_cfi_uses_cfi_mapper blockIndex=$blockIndex blockCfi=$blockCfi " +
-                highlight.androidHighlightRenderLabel()
-        )
-        return null
-    }
-    val locatorBlockIndex = highlight.locator.blockIndex
-    val blockMatchesLocator = locatorBlockIndex != null && locatorBlockIndex == blockIndex
-    val cfiMatchesBlock = androidHighlightCfiTouchesBlock(highlight, blockCfi)
-    val hasStructuralScope = locatorBlockIndex != null || androidHighlightSourceCfi(highlight).startsWith("/")
-    if (hasStructuralScope && !blockMatchesLocator && !cfiMatchesBlock) {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "locator_check_miss reason=structural_scope_miss blockIndex=$blockIndex blockCfi=$blockCfi " +
-                "blockMatchesLocator=$blockMatchesLocator cfiMatchesBlock=$cfiMatchesBlock " +
-                highlight.androidHighlightRenderLabel()
-        )
-        return null
-    }
-    val start = highlight.locator.startOffset ?: run {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "locator_check_skip reason=missing_start blockAbs=$blockStartAbs..$blockEndAbs " +
-                highlight.androidHighlightRenderLabel()
-        )
-        return null
-    }
-    val end = highlight.locator.endOffset ?: run {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "locator_check_skip reason=missing_end blockAbs=$blockStartAbs..$blockEndAbs " +
-                highlight.androidHighlightRenderLabel()
-        )
-        return null
-    }
-    val rangeStartAbs = minOf(start, end)
-    val rangeEndAbs = maxOf(start, end)
-    if (rangeEndAbs <= blockStartAbs || rangeStartAbs >= blockEndAbs) {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "locator_check_miss reason=no_intersection blockAbs=$blockStartAbs..$blockEndAbs " +
-                "highlightAbs=$rangeStartAbs..$rangeEndAbs " +
-                highlight.androidHighlightRenderLabel()
-        )
-        return null
-    }
-    val localStart = (rangeStartAbs - blockStartAbs).coerceIn(0, blockText.length)
-    val localEnd = (rangeEndAbs - blockStartAbs).coerceIn(localStart, blockText.length)
-    return if (localStart < localEnd) {
-        val range = localStart until localEnd
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "map_result reason=locator_offsets blockAbs=$blockStartAbs..$blockEndAbs " +
-                "range=$range highlightAbs=$rangeStartAbs..$rangeEndAbs " +
-                highlight.androidHighlightRenderLabel()
-        )
-        range
-    } else {
-        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-            "locator_check_miss reason=invalid_local_range blockAbs=$blockStartAbs..$blockEndAbs " +
-                "local=$localStart..$localEnd highlightAbs=$rangeStartAbs..$rangeEndAbs " +
-                highlight.androidHighlightRenderLabel()
-        )
-        null
-    }
-}
 
 internal fun List<ContentBlock>.extractTextBlocks(): List<TextContentBlock> {
     val result = mutableListOf<TextContentBlock>()
@@ -2999,6 +2555,31 @@ internal fun DrawScope.drawPaginatedHighlightLineStyle(
     }
 }
 
+/**
+ * Identity of what a block's highlight paint is built from: which highlights, in what colour, with
+ * what style.
+ *
+ * The paint cache used to be keyed on ranges alone. Ranges are ids and offsets, and a recolour
+ * changes neither, so every key stayed equal, Compose skipped the block, and the highlight kept its
+ * old colour on screen while the model already held the new one. The colour and style are resolved
+ * *inside* the cached block, so they have to be part of its identity.
+ *
+ * Only the highlights this block actually paints are folded in, so editing an unrelated highlight
+ * does not invalidate every block on the page. Ids are sorted so map iteration order cannot make the
+ * key flap; `effectiveArgb` covers both named and custom palette colours.
+ */
+internal fun paginatedHighlightPaintKey(
+    highlightRanges: Map<String, List<IntRange>>,
+    highlightById: Map<String, UserHighlight>
+): String = buildString {
+    highlightRanges.keys.sorted().forEach { id ->
+        val highlight = highlightById[id]
+        append(id).append('=')
+        append(highlight?.effectiveArgb ?: 0).append(':')
+        append(highlight?.style?.id.orEmpty()).append(';')
+    }
+}
+
 @Composable
 internal fun TextWithEmphasis(
     text: AnnotatedString,
@@ -3009,7 +2590,15 @@ internal fun TextWithEmphasis(
     onLinkClick: (String) -> Unit,
     onGeneralTap: (Offset) -> Unit,
     block: TextContentBlock,
+    highlightRanges: Map<String, List<IntRange>>,
     userHighlights: List<UserHighlight>,
+    /**
+     * Exclusive end offset, in this block's own coordinates, of each highlight that *ends* here. A
+     * highlight that merely passes through this block gets nothing, so a note mark never lands in the
+     * middle of a paragraph it is still crossing. See
+     * [com.aryan.reader.paginatedreader.PaginatedPageHighlights.noteBadgeEndsForBlock].
+     */
+    noteBadgeEndOffsets: Map<String, Int> = emptyMap(),
     activeSelection: PaginatedSelection?,
     @Suppress("unused") onSelectionChange: (PaginatedSelection?) -> Unit,
     onHighlightClick: (UserHighlight, Rect) -> Unit,
@@ -3029,6 +2618,19 @@ internal fun TextWithEmphasis(
     val scope = rememberCoroutineScope()
     var pressedHighlightCfi by remember { mutableStateOf<String?>(null) }
     val density = LocalDensity.current
+    val highlightById = remember(userHighlights) {
+        userHighlights.associateBy { it.id }
+    }
+    // What the cached paint below actually depends on.
+    //
+    // Ranges are ids and offsets, which a recolour does not change, so keying the cache on them alone
+    // meant a recolour left every key equal: Compose skipped the block and the highlight kept its old
+    // colour on screen even though the model had the new one. The colour and style are resolved
+    // *inside* the cache, so they have to appear in its identity. Only the highlights this block
+    // paints are folded in, so editing an unrelated highlight does not invalidate every block.
+    val highlightPaintKey = remember(highlightRanges, highlightById) {
+        paginatedHighlightPaintKey(highlightRanges, highlightById)
+    }
     val latestTextLayoutResult = rememberUpdatedState(textLayoutResult)
     val latestOnLinkClick = rememberUpdatedState(onLinkClick)
     val latestOnGeneralTap = rememberUpdatedState(onGeneralTap)
@@ -3057,40 +2659,63 @@ internal fun TextWithEmphasis(
     data class UnderlineDrawInfo(val path: Path?, val effect: PathEffect?, val minX: Float, val maxX: Float, val y: Float, val decoStyle: String, val decoColor: Color)
 
     // --- CACHING DECORATIONS FOR PERFORMANCE ---
-    val cachedHighlights = remember(block, userHighlights, textLayoutResult, pressedHighlightCfi) {
+    // Ranges are resolved by the caller against the whole chapter and arrive ready to paint. Resolving
+    // them here instead, per block, is what let a sentence repeated across a chapter paint on every
+    // block holding a copy of it.
+    val cachedHighlights = remember(block, highlightRanges, textLayoutResult, pressedHighlightCfi, highlightPaintKey) {
         val startTime = System.currentTimeMillis()
         val paths = mutableListOf<HighlightDrawInfo>()
         val layout = textLayoutResult
-        if (layout != null && userHighlights.isNotEmpty()) {
-            userHighlights.forEach { highlight ->
-                val range = getHighlightOffsetsInBlock(block, highlight)
-                if (range != null) {
+        if (layout != null && highlightRanges.isNotEmpty()) {
+            // One plan for both platforms. Merging same-colour, same-style ranges here means an
+            // overlap is filled once instead of once per highlight, so two translucent highlights over
+            // the same words no longer compound into a darker patch than either one alone.
+            val paintable = highlightRanges.mapNotNull { (highlightId, ranges) ->
+                highlightById[highlightId]?.let { PaintableHighlight(it, ranges) }
+            }
+            val plan = SharedNativeHighlightPaintPlan.build(paintable)
+            for (group in plan.groups) {
+                for (range in group.ranges) {
                     try {
-                        val blockStartAbs = getTextBlockCharOffset(block)
-                        val blockEndAbs = block.endCharOffsetInSource
-                            .takeIf { it > blockStartAbs }
-                            ?: (blockStartAbs + block.content.text.length)
-                        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                            "draw_highlight page=$pageIndex blockCfi=${block.cfi} " +
-                                "blockIndex=${block.blockIndex} blockAbs=$blockStartAbs..$blockEndAbs " +
-                                "highlightId=${highlight.id} highlightChapter=${highlight.chapterIndex} " +
-                                "highlightCfi=${highlight.cfi} range=$range " +
-                                "blockText='${highlightDiagSnippet(block.content.text)}'"
-                        )
-                        Timber.tag(TAG_ANDROID_HIGHLIGHT_RENDER_DIAG).d(
-                            "draw_highlight surface=native_or_paginated page=$pageIndex blockIndex=${block.blockIndex} " +
-                                "blockCfi=${block.cfi} blockAbs=$blockStartAbs..$blockEndAbs range=$range " +
-                                "blockText='${highlightDiagSnippet(block.content.text)}' " +
-                                highlight.androidHighlightRenderLabel()
-                        )
                         val path = layout.getPathForRange(range.first, range.last + 1)
-                        paths.add(HighlightDrawInfo(path, highlight.renderColor(legacyAlpha = 0.4f), highlight.style, range))
-                        if (highlight.cfi == pressedHighlightCfi) {
-                            paths.add(HighlightDrawInfo(path, Color.Black.copy(alpha = 0.1f), HighlightStyle.BACKGROUND, range))
-                        }
+                        paths.add(HighlightDrawInfo(path, group.color, group.style, range))
                     } catch (e: Exception) {
                         Timber.tag("DecorationsDiag").e(e, "Highlight path out of bounds")
                     }
+                }
+            }
+            // Pressed state is drawn over the finished fills, not merged into them: it is a transient
+            // overlay on the highlight under the finger, and folding it into a group would recolour the
+            // neighbours it happens to overlap.
+            val pressed = highlightRanges
+                .mapNotNull { (highlightId, ranges) ->
+                    val highlight = highlightById[highlightId]
+                    if (highlight != null && highlight.cfi == pressedHighlightCfi) highlight to ranges else null
+                }
+                .map { (highlight, ranges) -> PaintableHighlight(highlight, ranges) }
+            for (range in SharedNativeHighlightPaintPlan.build(pressed).groups.flatMap { it.ranges }) {
+                try {
+                    paths.add(
+                        HighlightDrawInfo(
+                            path = layout.getPathForRange(range.first, range.last + 1),
+                            color = Color.Black.copy(alpha = 0.1f),
+                            style = HighlightStyle.BACKGROUND,
+                            range = range
+                        )
+                    )
+                } catch (e: Exception) {
+                    Timber.tag("DecorationsDiag").e(e, "Highlight path out of bounds")
+                }
+            }
+            highlightRanges.forEach { (highlightId, ranges) ->
+                val highlight = highlightById[highlightId] ?: return@forEach
+                ranges.forEach { range ->
+                    Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
+                        "draw_highlight page=$pageIndex blockCfi=${block.cfi} " +
+                            "blockIndex=${block.blockIndex} range=$range " +
+                            "highlightId=${highlight.id} highlightChapter=${highlight.chapterIndex} " +
+                            "blockText='${highlightDiagSnippet(block.content.text)}'"
+                    )
                 }
             }
         }
@@ -3099,6 +2724,48 @@ internal fun TextWithEmphasis(
             Timber.tag("DecorationsDiag").w("Calculated highlight paths for block ${block.blockIndex} in ${duration}ms")
         }
         paths
+    }
+
+    // The note mark. A highlight that carries a note is marked where it ends, at the top of its own
+    // line box and right-aligned with its last character. The line box is what the highlight fills
+    // here, so the mark stays inside the highlight: it needs no room of its own, cannot reach the
+    // line above, and covers only the band above the glyphs it marks.
+    val noteBadgeDraws = remember(textLayoutResult, noteBadgeEndOffsets, highlightById) {
+        val layout = textLayoutResult
+        if (layout == null || noteBadgeEndOffsets.isEmpty()) {
+            emptyList<HighlightNoteBadgeBounds>()
+        } else {
+            val layoutTextLength = layout.layoutInput.text.length
+            if (layoutTextLength == 0) {
+                emptyList()
+            } else {
+                noteBadgeEndOffsets.mapNotNull { (highlightId, endOffset) ->
+                    val highlight = highlightById[highlightId]
+                    if (highlight == null || highlight.note.isNullOrBlank()) {
+                        null
+                    } else {
+                        try {
+                            val lastIndex = (endOffset - 1).coerceIn(0, layoutTextLength - 1)
+                            val characterBox = layout.getBoundingBox(lastIndex)
+                            val line = layout.getLineForOffset(lastIndex)
+                            val lineTop = layout.getLineTop(line)
+                            val lineHeight = layout.getLineBottom(line) - lineTop
+                            highlightNoteBadgeBounds(
+                                right = characterBox.right,
+                                lineTop = lineTop,
+                                lineHeight = lineHeight,
+                                // The highlight's fill covers the whole line box, so there is no
+                                // leading above it to borrow: the mark stays inside the fill.
+                                leadingAbove = 0f,
+                            )
+                        } catch (error: Exception) {
+                            Timber.tag("DecorationsDiag").e(error, "Note badge out of bounds")
+                            null
+                        }
+                    }
+                }
+            }
+        }
     }
 
     val cachedEmphasisMarks = remember(textLayoutResult, text, style.color, density) {
@@ -3274,6 +2941,11 @@ internal fun TextWithEmphasis(
             ?: style.fontSize
     )
 
+    val noteBadgeDrawer = Modifier.drawWithContent {
+        drawContent()
+        noteBadgeDraws.forEach { bounds -> drawHighlightNoteBadge(bounds) }
+    }
+
     val customDrawer = Modifier.drawBehind {
         val drawStartTime = System.currentTimeMillis()
 
@@ -3365,9 +3037,13 @@ internal fun TextWithEmphasis(
         }
     }
 
+    /**
+     * The topmost highlight under [offset], or null.
+ *
+     * Hit-testing reads the same resolved ranges the draw pass paints, so the tappable area always
+     * matches what is visible. It walks them in reverse so a later highlight wins where two overlap.
+     */
     fun getHighlightAt(offset: Offset, layout: TextLayoutResult): Pair<UserHighlight, Rect>? {
-        if (block.cfi == null) return null
-
         // Optimization: Quick bounds check
         val charOffset = layout.getOffsetForPosition(offset)
         val lineIndex = layout.getLineForOffset(charOffset)
@@ -3380,24 +3056,24 @@ internal fun TextWithEmphasis(
             return null
         }
 
-        // Iterate highlights reversed (topmost first)
-        for (highlight in userHighlights.reversed()) {
-            val range = getHighlightOffsetsInBlock(block, highlight) ?: continue
-
-            if (charOffset in range) {
-                val blockStartAbs = getTextBlockCharOffset(block)
-                Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
-                    "tap_highlight page=$pageIndex blockCfi=${block.cfi} " +
-                        "blockIndex=${block.blockIndex} blockAbsStart=$blockStartAbs " +
-                        "charOffset=$charOffset absoluteCharOffset=${blockStartAbs + charOffset} " +
-                        "highlightId=${highlight.id} highlightCfi=${highlight.cfi} range=$range"
-                )
-                val path = layout.getPathForRange(range.first, range.last)
-                val bounds = path.getBounds()
-                return highlight to bounds
+        val blockStartAbs = getTextBlockCharOffset(block)
+        val hits = highlightHitsAt(
+            offset = charOffset,
+            highlights = highlightRanges.mapNotNull { (highlightId, ranges) ->
+                highlightById[highlightId]?.let { PaintableHighlight(it, ranges) }
             }
-        }
-        return null
+        )
+        val hit = hits.lastOrNull() ?: return null
+        Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
+            "tap_highlight page=$pageIndex blockCfi=${block.cfi} " +
+                "blockIndex=${block.blockIndex} blockAbsStart=$blockStartAbs " +
+                "charOffset=$charOffset absoluteCharOffset=${blockStartAbs + charOffset} " +
+                "highlightId=${hit.highlight.id} highlightCfi=${hit.highlight.cfi} range=${hit.range} " +
+                // Every highlight under the tap, not just the one opened. An overlap used to make the
+                // other one unreachable, so this is how that stays visible.
+                "overlapping=${hits.size}"
+        )
+        return hit.highlight to layout.getPathForRange(hit.range.first, hit.range.last + 1).getBounds()
     }
 
     fun logCutoffIfNeeded(
@@ -3443,6 +3119,7 @@ internal fun TextWithEmphasis(
             }
         }
         .then(customDrawer)
+        .then(noteBadgeDrawer)
         .pointerInput(displayText, viewConfiguration.touchSlop) {
             awaitEachGesture {
                 awaitReaderLinkTap(

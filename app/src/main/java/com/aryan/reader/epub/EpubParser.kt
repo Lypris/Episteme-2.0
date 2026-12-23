@@ -31,6 +31,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.encodeToStream
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.File
@@ -45,14 +46,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import com.aryan.reader.shared.reader.MobileEpubNcxNavigationNode
-import com.aryan.reader.shared.reader.flattenMobileEpubNcxNavigation
+import com.aryan.reader.shared.reader.MobileEpubParsedNavigation
+import com.aryan.reader.shared.reader.parseMobileEpubNavigation
 import com.aryan.reader.shared.reader.MobileEpubNcxChapterMetadata as NcxMetadata
-import com.aryan.reader.shared.reader.mobileEpubNcxChapterMetadata
 import com.aryan.reader.shared.reader.MobileEpubMetaElement
 import com.aryan.reader.shared.reader.resolveMobileEpubMetadata
 import com.aryan.reader.shared.reader.MobileEpubManifestItem as EpubManifestItem
 import com.aryan.reader.shared.reader.mobileEpubSpineItemIds
-import com.aryan.reader.shared.reader.resolveMobileEpubNcxManifestId
 import com.aryan.reader.shared.reader.resolveMobileEpubOpfPath
 import com.aryan.reader.shared.reader.MobileEpubSpineResourceKind
 import com.aryan.reader.shared.reader.mobileEpubSpineResourceKind
@@ -74,9 +74,11 @@ import com.aryan.reader.shared.reader.MOBILE_EPUB_MAX_CACHED_BOOK_METADATA_BYTES
 import com.aryan.reader.shared.reader.MobileEpubExtractionCacheManifest
 import com.aryan.reader.shared.reader.MOBILE_EPUB_EXTRACTION_CACHE_VERSION
 import com.aryan.reader.shared.reader.matchesMobileEpubExtractionCache
+import com.aryan.reader.shared.reader.sharedMediaOverlayIndex
 import com.aryan.reader.shared.reader.toMobileEpubExtractionCacheChapter
 import com.aryan.reader.shared.reader.MobileEpubExtractionDirectoryMode
 import com.aryan.reader.shared.reader.mobileEpubExtractionLifecycle
+import com.aryan.reader.shared.reader.filteredMobileEpubTocRows
 
 class EpubParser(private val context: Context) {
     private val jsonSerializer = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -486,22 +488,23 @@ class EpubParser(private val context: Context) {
         parseContent: Boolean = true
     ): EpubBook = withContext(Dispatchers.IO) {
         val metadataNodes = document.metadata.selectChildTagsByLocalName("meta")
+        val metaElements = metadataNodes.map { meta ->
+            MobileEpubMetaElement(
+                id = meta.getAttributeValue("id"),
+                name = meta.getAttributeValue("name"),
+                property = meta.getAttributeValue("property"),
+                content = meta.getAttributeValue("content"),
+                text = meta.textContent.trim().takeIf { it.isNotEmpty() },
+                refines = meta.getAttributeValue("refines")
+            )
+        }.toList()
         val metadata = resolveMobileEpubMetadata(
             sourceFileName = originalFilePathOrKey,
             title = document.metadata.selectFirstChildTag("dc:title")?.textContent,
             author = document.metadata.selectFirstChildTag("dc:creator")?.textContent,
             language = document.metadata.selectFirstChildTag("dc:language")?.textContent,
             description = document.metadata.selectFirstChildTag("dc:description")?.textContent,
-            metaElements = metadataNodes.map { meta ->
-                MobileEpubMetaElement(
-                    id = meta.getAttributeValue("id"),
-                    name = meta.getAttributeValue("name"),
-                    property = meta.getAttributeValue("property"),
-                    content = meta.getAttributeValue("content"),
-                    text = meta.textContent.trim().takeIf { it.isNotEmpty() },
-                    refines = meta.getAttributeValue("refines")
-                )
-            }.toList()
+            metaElements = metaElements
         )
         val metadataCoverId = getMetadataCoverId(document.metadata)
 
@@ -510,58 +513,71 @@ class EpubParser(private val context: Context) {
         val opfRelativePath = document.opfFilePath
         val opfParentDir = File(opfRelativePath).parentFile ?: File("")
         val manifestItems = getManifestItems(document.manifest, opfParentDir)
-        var pageTargets: List<EpubPageTarget> = emptyList()
-        val ncxMetadataMap = mutableMapOf<String, NcxMetadata>()
+        // Package-level overlay facts: which spine items narrate, total runtime, narrator. Read
+        // from the OPF alone, so a book with narration costs nothing here beyond what parsing the
+        // manifest already cost. Shared with the iOS loader so both platforms answer identically.
+        val mediaOverlays = sharedMediaOverlayIndex(
+            manifest = manifestItems,
+            spineIds = mobileEpubSpineItemIds(
+                document.spine.selectChildTagsByLocalName("itemref")
+                    .map { it.getAttributeValue("idref") }
+                    .toList()
+            ),
+            metaElements = metaElements
+        )
         val extractionRoot = File(extractionBasePath)
-        val tocFileItem = if (shouldUseToc) resolveTocFileItem(document.spine, manifestItems) else null
-        val tocDocumentNode = tocFileItem?.let { item ->
-            val ncxData = filesContentMap[item.absPath]?.data?.takeIf { it.isNotEmpty() }
-                ?: File(extractionRoot, item.absPath).takeIf { it.exists() }?.readBytes()
-            ncxData?.let { parseXMLFile(it) }
-        }
-        val ncxParentDir = tocFileItem?.let { File(it.absPath).parentFile ?: File("") }
-
-        if (shouldUseToc) {
-            Timber.d("shouldUseToc is true. Attempting to parse NCX.")
-            if (tocFileItem != null && ncxParentDir != null) {
-                if (tocDocumentNode != null) {
-                    Timber.d("Successfully parsed NCX file: ${tocFileItem.absPath}")
-                    val pageListElement = tocDocumentNode.selectFirstTag("pageList") as Element?
-                    pageTargets = parsePageList(pageListElement, ncxParentDir)
-
-                    val navMapElement = tocDocumentNode.selectFirstTag("navMap") as Element?
-                    if (navMapElement != null) {
-                        // Recursively parse navMap
-                        ncxMetadataMap.putAll(parseNavMapRecursive(navMapElement, ncxParentDir))
-                    } else {
-                        Timber.d("No <navMap> element found in NCX.")
-                    }
-                } else {
-                    Timber.w("NCX file item '${tocFileItem.absPath}' found in manifest but could not be parsed.")
-                }
-            } else {
-                Timber.d("No NCX file found in manifest. Skipping NCX-based PageList/NavMap.")
-            }
+        // One resolver for both platforms: the EPUB 3 navigation document wins when it is usable,
+        // NCX is the fallback, and the gate that decides lives in shared code.
+        val navigation = if (shouldUseToc) {
+            parseMobileEpubNavigation(
+                archiveText = { path ->
+                    (filesContentMap[path]?.data?.takeIf { it.isNotEmpty() }
+                        ?: File(extractionRoot, path).takeIf { it.exists() }?.readBytes())
+                        ?.toString(Charsets.UTF_8)
+                },
+                manifest = manifestItems.values.toList(),
+                spineTocId = document.spine.getAttributeValue("toc"),
+                archivePaths = filesContentMap.keys
+            )
         } else {
-            Timber.d("shouldUseToc is false. Skipping NCX parsing for PageList/NavMap.")
+            MobileEpubParsedNavigation()
         }
+        // 白い熊: mutable, because the contents page may replace a poor table of contents below.
+        val ncxMetadataMap: MutableMap<String, NcxMetadata> = navigation.chapterMetadata.toMutableMap()
+        val pageTargets: List<EpubPageTarget> = navigation.pageList
+        Timber.d(
+            "Navigation: tocEntries=${navigation.tableOfContents.size} " +
+                "pageTargets=${pageTargets.size} metadata=${ncxMetadataMap.size}"
+        )
 
-        Timber.d("Parsing chapters based on OPF spine for rendering order. NCX titles/depth will be used if available.")
-
-        val tableOfContents = if (shouldUseToc) {
-            if (tocDocumentNode != null && ncxParentDir != null) {
-                val navMapElement = tocDocumentNode.selectFirstTag("navMap") as Element?
-
-                if (navMapElement != null) {
-                    parseTableOfContents(navMapElement, ncxParentDir)
-                } else {
-                    emptyList()
-                }
-            } else {
-                emptyList()
-            }
+        // 白い熊: an NCX with next to nothing in it (one “Start” entry) is replaced by the links
+        // of the book's own contents page, for chapter titles and for the contents drawer.
+        val wbContentsPageToc = if (shouldUseToc) {
+            fun wbRead(path: String): ByteArray? = filesContentMap[path]?.data?.takeIf { it.isNotEmpty() }
+                ?: File(extractionRoot, path).takeIf { it.isFile }?.readBytes()
+            runCatching {
+                whiteBearContentsPageToc(
+                    spinePaths = mobileEpubSpineItemIds(
+                        document.spine.selectChildTagsByLocalName("itemref")
+                            .map { it.getAttributeValue("idref") }
+                            .toList()
+                    ).mapNotNull { manifestItems[it]?.absPath },
+                    ncxDocumentCount = ncxMetadataMap.size,
+                    guideTocPath = whiteBearGuideTocPath(wbRead(opfRelativePath), opfRelativePath),
+                    readDocument = ::wbRead
+                )
+            }.onFailure { Timber.w(it, "Reading the contents page as a table of contents failed") }.getOrNull()
         } else {
-            emptyList()
+            null
+        }
+        if (wbContentsPageToc != null) {
+            Timber.d("NCX names ${ncxMetadataMap.size} document(s); using ${wbContentsPageToc.size} contents-page links instead.")
+            ncxMetadataMap.clear()
+            wbContentsPageToc.forEach { entry ->
+                if (entry.absolutePath !in ncxMetadataMap) {
+                    ncxMetadataMap[entry.absolutePath] = NcxMetadata(title = entry.label, depth = 0)
+                }
+            }
         }
 
         val chaptersFromSpine = if (parseContent) {
@@ -588,7 +604,7 @@ class EpubParser(private val context: Context) {
 
         val logicalBookContent = materializeTocSections(
             spineChapters = chaptersFromSpine,
-            tableOfContents = tableOfContents,
+            tableOfContents = wbContentsPageToc ?: navigation.tableOfContents,
             extractionRoot = extractionRoot
         )
 
@@ -605,12 +621,16 @@ class EpubParser(private val context: Context) {
             chapters = logicalBookContent.chapters, chaptersForPagination = logicalBookContent.chapters,
             images = images,
             pageList = pageTargets,
-            tableOfContents = logicalBookContent.tableOfContents,
+            tableOfContents = filteredMobileEpubTocRows(
+                entries = logicalBookContent.tableOfContents,
+                hiddenChapterPaths = logicalBookContent.chapters.filterNot { it.isInToc }.map { it.absPath }.toSet()
+            ),
             extractionBasePath = extractionBasePath,
             css = cssContent,
             seriesName = metadata.seriesName,
             seriesIndex = metadata.seriesIndex,
-            description = metadata.description
+            description = metadata.description,
+            mediaOverlays = mediaOverlays
         )
     }
 
@@ -629,14 +649,16 @@ class EpubParser(private val context: Context) {
             return LogicalBookContent(spineChapters, tableOfContents)
         }
 
-        val tocByPath = tableOfContents
-            .filter { !it.fragmentId.isNullOrBlank() }
-            .groupBy { it.absolutePath }
+        // Every row of a document is tracked, not only the ones that carry a fragment: a parent
+        // row without a fragment still names the document and must follow it into its sections.
+        val tocByPath = tableOfContents.groupBy { it.absolutePath }
         val remappedEntries = mutableMapOf<EpubTocEntry, EpubTocEntry>()
         val logicalChapters = mutableListOf<EpubChapter>()
 
         spineChapters.forEach { spineChapter ->
-            val entries = tocByPath[spineChapter.absPath].orEmpty().distinctBy { it.fragmentId }
+            val documentEntries = tocByPath[spineChapter.absPath].orEmpty()
+            val entries = documentEntries.distinctBy { it.fragmentId }
+                .filter { !it.fragmentId.isNullOrBlank() }
             val sourceFile = File(extractionRoot, spineChapter.contentFilePath())
             if (entries.size < 2 || !sourceFile.isFile) {
                 logicalChapters += spineChapter
@@ -684,12 +706,13 @@ class EpubParser(private val context: Context) {
                 return@forEach
             }
 
+            val sectionRanges = mutableListOf<Pair<String, IntRange>>()
             mergedSections.forEach { section ->
                 val entry = section.entry
-                val rangeEntries = listOf(entry) + section.absorbedEntries
-                val sectionDocument = sourceDocument.clone()
+                // Only the shell (doctype, <html> attributes, <head>) is kept from the clone;
+                // the body is rebuilt from the section's children below.
+                val sectionDocument = cloneDocumentShell(sourceDocument)
                 val sectionBody = sectionDocument.body()
-                sectionBody.empty()
                 bodyChildren.subList(section.startChildIndex, section.endChildIndexExclusive)
                     .forEach { sectionBody.appendChild(it.clone()) }
 
@@ -711,8 +734,24 @@ class EpubParser(private val context: Context) {
                     depth = entry.depth,
                     isInToc = true
                 )
-                rangeEntries.forEach { rangeEntry ->
-                    remappedEntries[rangeEntry] = rangeEntry.copy(absolutePath = sectionPath)
+                sectionRanges += sectionPath to (section.startChildIndex until section.endChildIndexExclusive)
+            }
+
+            // A row means "this document, from this anchor". Point each row at the section that
+            // actually holds its anchor — absorbed rows to their merged section, rows whose anchor
+            // collides with an earlier one to the section owning that child, and rows with no
+            // anchor at all to the document's first section. Leaving any row on the original
+            // document path orphaned it: no chapter kept that path once the file was split, so a
+            // tap found no chapter and the reader stayed exactly where it was.
+            documentEntries.forEach { documentEntry ->
+                val anchorChildIndex = documentEntry.fragmentId?.let { fragmentId ->
+                    idChildIndices[fragmentId] ?: nameChildIndices[fragmentId]
+                }
+                val targetSection = anchorChildIndex
+                    ?.let { childIndex -> sectionRanges.lastOrNull { childIndex in it.second } }
+                    ?: sectionRanges.firstOrNull()
+                if (targetSection != null) {
+                    remappedEntries[documentEntry] = documentEntry.copy(absolutePath = targetSection.first)
                 }
             }
         }
@@ -744,20 +783,6 @@ class EpubParser(private val context: Context) {
                     children = parseNavigationNodes(navPoint, ncxParentDir)
                 )
             }.toList()
-
-    private fun parseTableOfContents(navMapElement: Element, ncxParentDir: File): List<EpubTocEntry> =
-        flattenMobileEpubNcxNavigation(parseNavigationNodes(navMapElement, ncxParentDir))
-
-    private fun resolveTocFileItem(
-        spine: Node,
-        manifestItems: Map<String, EpubManifestItem>
-    ): EpubManifestItem? {
-        val id = resolveMobileEpubNcxManifestId(
-            spineTocId = spine.getAttributeValue("toc"),
-            manifest = manifestItems.values.toList()
-        ) ?: return null
-        return manifestItems[id]
-    }
 
     @Throws(EpubParserException::class)
     private fun createEpubDocument(files: Map<String, EpubFile>): EpubDocument {
@@ -808,20 +833,14 @@ class EpubParser(private val context: Context) {
                     id = itemElement.getAttribute("id"),
                     absPath = pathRelativeToEpubRoot,
                     mediaType = itemElement.getAttribute("media-type"),
-                    properties = itemElement.getAttribute("properties")
+                    properties = itemElement.getAttribute("properties"),
+                    // Media overlays: the smil item that narrates this one. Additive only --
+                    // `EPUB RS §9` requires a reader without overlay support to ignore both this
+                    // attribute and the smil items.
+                    mediaOverlay = itemElement.getAttributeValue("media-overlay")
+                        ?.trim()?.takeIf(String::isNotEmpty)
                 )
             }.associateBy { it.id }
-    }
-
-    private fun parseNavMapRecursive(
-        element: Element,
-        ncxFileParentDir: File
-    ): Map<String, NcxMetadata> {
-        val result = mobileEpubNcxChapterMetadata(parseNavigationNodes(element, ncxFileParentDir))
-        result.forEach { (path, metadata) ->
-            Timber.d("NCX Map: '$path' -> '${metadata.title}' (Depth ${metadata.depth})")
-        }
-        return result
     }
 
     private fun generateId(): String {
@@ -870,6 +889,9 @@ class EpubParser(private val context: Context) {
                                 fallbackTitle = res.title,
                                 navigationMetadata = ncxMetadataMap
                             )
+                            // A section the publisher keeps out of the TOC still reads in
+                            // order, but the drawer must not offer a row for it.
+                            val unlisted = document.isMobileEpubUnlistedSection()
 
                             TempEpubChapter(
                                 url = absPath,
@@ -879,7 +901,7 @@ class EpubParser(private val context: Context) {
                                 plainTextContent = plainText,
                                 htmlContent = "", // OPTIMIZATION: Don't store HTML in memory, it's on disk
                                 depth = navigation.depth,
-                                isInToc = navigation.isInToc
+                                isInToc = navigation.isInToc && !unlisted
                             )
                         }
                         MobileEpubSpineResourceKind.IMAGE -> {
@@ -913,11 +935,16 @@ class EpubParser(private val context: Context) {
 
         val tempChapters = deferredChapters.toList().awaitAll().filterNotNull()
 
+        // 白い熊: a file with no table-of-contents entry and no heading of its own belongs to
+        // the entry before it, and is titled as that one — not “Chapter <file position>”.
+        var lastTocTitle: String? = null
         return@withContext tempChapters.map { tempChapter ->
+            val ownTitle = tempChapter.title?.takeIf { it.isNotBlank() }
+            if (ownTitle != null && tempChapter.isInToc && ncxMetadataMap.isNotEmpty()) lastTocTitle = ownTitle
             EpubChapter(
                 chapterId = generateId(),
                 absPath = tempChapter.url,
-                title = resolveMobileEpubSpineChapterTitle(tempChapter.title, tempChapter.chapterIndex - 1),
+                title = resolveMobileEpubSpineChapterTitle(ownTitle ?: lastTocTitle, tempChapter.chapterIndex - 1),
                 htmlFilePath = tempChapter.htmlFilePath,
                 plainTextContent = tempChapter.plainTextContent,
                 htmlContent = tempChapter.htmlContent,
@@ -988,4 +1015,23 @@ class EpubParser(private val context: Context) {
         return BitmapFactory.decodeFile(file.absolutePath, options)
     }
 
+}
+
+/**
+ * Deep-clones [source] but skips its body content. Section materialization replaces the body
+ * right after cloning, so copying it would only add a second full copy of the parsed chapter
+ * on the heap (see the `EpubParser.materializeTocSections` OOM reports). The result is
+ * otherwise identical to [Document.clone]: doctype, `<html>` attributes, `<head>` and output
+ * settings. The source body is detached only while the clone runs and restored before
+ * returning, preserving child order and node identity.
+ */
+internal fun cloneDocumentShell(source: Document): Document {
+    val body = source.body()
+    val bodyContents = body.childNodes().toList()
+    body.empty()
+    return try {
+        source.clone()
+    } finally {
+        body.appendChildren(bodyContents)
+    }
 }

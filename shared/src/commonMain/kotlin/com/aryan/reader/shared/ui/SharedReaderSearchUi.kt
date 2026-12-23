@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
 import androidx.compose.material3.ListItem
@@ -28,7 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +89,7 @@ fun SharedReaderSearchResultsPanel(
                     items(results.size) { index ->
                         val result = results[index]
                         ListItem(
+                            leadingContent = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Search, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.View)) },
                             headlineContent = {
                                 Text(result.locationTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
@@ -137,6 +139,7 @@ fun SharedReaderLazySearchResultsPanel(
                     items(itemCount, contentType = { "SearchResult" }) { index ->
                         itemAt(index)?.let { result ->
                             ListItem(
+                                leadingContent = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Search, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.View)) },
                                 headlineContent = {
                                     Text(result.locationTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 },
@@ -261,7 +264,37 @@ fun SharedAndroidReaderTocTreeItem(
     }
 }
 
-data class SharedAndroidEpubBookmarkStrings(
+/**
+ * The slice of a bookmark the drawer row renders. Android and iOS persist different bookmark
+ * models (`EpubBookmark` keyed by CFI, `ReaderBookmark` keyed by id), and neither can be widened
+ * to the other without changing dedup semantics, so the row is projected from whichever model the
+ * host owns.
+ */
+data class SharedEpubBookmarkRow(
+    /** Stable list key; must be unique within the list. */
+    val key: String,
+    val title: String,
+    val chapterTitle: String,
+    /** "Page 3 of 12" caption, or null when the host has no page information. */
+    val pageOf: String? = null,
+)
+
+/** Android/EpubBookmark projection (the model Android persists, keyed by CFI). */
+fun EpubBookmark.toBookmarkRow(
+    defaultLabel: String,
+    pageOf: (page: Int, total: Int) -> String,
+): SharedEpubBookmarkRow = SharedEpubBookmarkRow(
+    key = cfi,
+    title = label?.takeIf { it.isNotBlank() } ?: snippet.ifBlank { defaultLabel },
+    chapterTitle = chapterTitle,
+    pageOf = if (pageInChapter != null && totalPagesInChapter != null) {
+        pageOf(pageInChapter, totalPagesInChapter)
+    } else {
+        null
+    }
+)
+
+data class SharedEpubBookmarkStrings(
     val empty: String,
     val defaultLabel: String,
     val pageOf: (page: Int, total: Int) -> String,
@@ -293,6 +326,8 @@ data class SharedAndroidPdfHighlightStrings(
     val empty: String,
     val allFilter: String,
     val withNotesFilter: String,
+    val noMatchingFilters: String,
+    val clearFilters: String,
     val defaultHighlight: String,
     val optionsDescription: String,
     val addNoteAction: String,
@@ -314,6 +349,9 @@ fun <T> SharedAndroidPdfHighlightsList(
     note: (T) -> String?,
     pageLabel: (T) -> String,
     color: (T) -> Color,
+    // Raw ARGB of the row's colour, kept separate from `color` because the filter compares hue
+    // identities and a host may resolve a custom colour into a display Color on the fly.
+    colorArgb: (T) -> Int,
     onNavigateToHighlight: (T) -> Unit,
     onNoteRequested: (T) -> Unit,
     onDeleteHighlight: (T) -> Unit,
@@ -326,29 +364,34 @@ fun <T> SharedAndroidPdfHighlightsList(
     }
 
     var showDeleteConfirmDialogFor by remember { mutableStateOf<T?>(null) }
-    var filterWithNotesOnly by remember { mutableStateOf(false) }
+    var filters by remember { mutableStateOf(SharedAnnotationFilterState()) }
+    // Not memoised on the projections: the host's lambdas are new instances on every recomposition,
+    // and a host may hand in a mutable list whose identity survives in-place edits — either way a
+    // remember key would freeze a stale projection.
+    val colorFilterOptions = highlights.map(colorArgb)
+    val sortedHighlights = highlights
+        .filter { filters.matches(colorArgb(it), note(it)) }
+        .sortedBy(sortKey)
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-        ) {
-            androidx.compose.material3.FilterChip(
-                selected = !filterWithNotesOnly,
-                onClick = { filterWithNotesOnly = false },
-                label = { Text(strings.allFilter) },
+        SharedAnnotationFilterBar(
+            filters = filters,
+            annotationColorArgbs = colorFilterOptions,
+            onFiltersChange = { filters = it },
+            allLabel = strings.allFilter,
+            withNotesLabel = strings.withNotesFilter,
+        )
+        if (sortedHighlights.isEmpty()) {
+            SharedAnnotationFilteredEmptyState(
+                onClearFilters = { filters = filters.cleared() },
+                message = strings.noMatchingFilters,
+                clearLabel = strings.clearFilters,
             )
-            androidx.compose.material3.FilterChip(
-                selected = filterWithNotesOnly,
-                onClick = { filterWithNotesOnly = true },
-                label = { Text(strings.withNotesFilter) },
-            )
+            return@Column
         }
-
-        val filteredHighlights = if (filterWithNotesOnly) highlights.filter { !note(it).isNullOrBlank() } else highlights
-        val sortedHighlights = remember(filteredHighlights) { filteredHighlights.sortedBy(sortKey) }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(sortedHighlights, key = key) { highlight ->
                 ListItem(
+                    leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.Edit, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.Mark)) },
                     headlineContent = {
                         Text(
                             text = text(highlight).ifBlank { strings.defaultHighlight },
@@ -391,7 +434,7 @@ fun <T> SharedAndroidPdfHighlightsList(
                             IconButton(onClick = { menuExpanded = true }) {
                                 Icon(Icons.Default.MoreVert, contentDescription = strings.optionsDescription)
                             }
-                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            SharedDropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                 DropdownMenuItem(
                                     text = { Text(if (note(highlight).isNullOrBlank()) strings.addNoteAction else strings.editNoteAction) },
                                     onClick = {
@@ -416,6 +459,7 @@ fun <T> SharedAndroidPdfHighlightsList(
 
     showDeleteConfirmDialogFor?.let { highlightToDelete ->
         AlertDialog(
+            destructive = true,
             onDismissRequest = { showDeleteConfirmDialogFor = null },
             title = { Text(strings.deleteDialogTitle) },
             text = { Text(strings.deleteDialogDescription) },
@@ -463,6 +507,7 @@ fun <T> SharedAndroidPdfBookmarksList(
         items(bookmarks.size, key = { index -> key(index, bookmarks[index]) }) { index ->
             val bookmark = bookmarks[index]
             ListItem(
+                leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.Bookmark, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.Mark)) },
                 headlineContent = {
                     Text(
                         text = title(bookmark),
@@ -479,7 +524,7 @@ fun <T> SharedAndroidPdfBookmarksList(
                         IconButton(onClick = { bookmarkMenuExpandedFor = bookmark }) {
                             Icon(Icons.Default.MoreVert, contentDescription = strings.moreOptionsDescription)
                         }
-                        DropdownMenu(
+                        SharedDropdownMenu(
                             expanded = bookmarkMenuExpandedFor == bookmark,
                             onDismissRequest = { bookmarkMenuExpandedFor = null },
                         ) {
@@ -534,6 +579,7 @@ fun <T> SharedAndroidPdfBookmarksList(
 
     showDeleteConfirmDialogFor?.let { bookmarkToDelete ->
         AlertDialog(
+            destructive = true,
             onDismissRequest = { showDeleteConfirmDialogFor = null },
             title = { Text(strings.deleteDialogTitle) },
             text = { Text(strings.deleteDialogDescription) },
@@ -552,13 +598,14 @@ fun <T> SharedAndroidPdfBookmarksList(
 
 /** Android EPUB bookmark list and dialogs, with platform localization and scrollbar injected. */
 @Composable
-fun SharedAndroidEpubBookmarksList(
-    bookmarks: Set<EpubBookmark>,
-    strings: SharedAndroidEpubBookmarkStrings,
-    onNavigateToBookmark: (EpubBookmark) -> Unit,
-    onRenameBookmark: (EpubBookmark, String) -> Unit,
-    onDeleteBookmark: (EpubBookmark) -> Unit,
-    scrollbar: @Composable BoxScope.(LazyListState) -> Unit,
+fun <T> SharedEpubBookmarksList(
+    bookmarks: List<T>,
+    rowOf: (T) -> SharedEpubBookmarkRow,
+    strings: SharedEpubBookmarkStrings,
+    onNavigateToBookmark: (T) -> Unit,
+    onRenameBookmark: (T, String) -> Unit,
+    onDeleteBookmark: (T) -> Unit,
+    scrollbar: @Composable BoxScope.(LazyListState) -> Unit = {},
 ) {
     if (bookmarks.isEmpty()) {
         Box(
@@ -570,9 +617,12 @@ fun SharedAndroidEpubBookmarksList(
         return
     }
 
-    var bookmarkMenuExpandedFor by remember { mutableStateOf<EpubBookmark?>(null) }
-    var showDeleteConfirmDialogFor by remember { mutableStateOf<EpubBookmark?>(null) }
-    var showRenameBookmarkDialog by remember { mutableStateOf<EpubBookmark?>(null) }
+    // Host owns the model, so ordering/dedup of the projected rows happens here rather
+    // than in each platform's copy of this list.
+    val rows = remember(bookmarks) { bookmarks.map(rowOf).distinctBy { it.key }.sortedBy { it.key } }
+    var bookmarkMenuExpandedFor by remember { mutableStateOf<String?>(null) }
+    var showDeleteConfirmDialogFor by remember { mutableStateOf<T?>(null) }
+    var showRenameBookmarkDialog by remember { mutableStateOf<T?>(null) }
     val listState = rememberLazyListState()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -581,14 +631,15 @@ fun SharedAndroidEpubBookmarksList(
             modifier = Modifier.fillMaxSize().padding(end = 4.dp),
         ) {
             items(
-                items = bookmarks.distinctBy { it.cfi }.sortedBy { it.cfi },
-                key = { it.cfi },
-            ) { bookmark ->
+                items = rows,
+                key = { it.key },
+            ) { row ->
+                val host = bookmarks.first { rowOf(it).key == row.key }
                 ListItem(
+                    leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.Bookmark, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.Mark)) },
                     headlineContent = {
                         Text(
-                            text = bookmark.label?.takeIf { it.isNotBlank() }
-                                ?: bookmark.snippet.ifBlank { strings.defaultLabel },
+                            text = row.title.ifBlank { strings.defaultLabel },
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -598,15 +649,15 @@ fun SharedAndroidEpubBookmarksList(
                     supportingContent = {
                         Column {
                             Text(
-                                text = bookmark.chapterTitle,
+                                text = row.chapterTitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (bookmark.pageInChapter != null && bookmark.totalPagesInChapter != null) {
+                            row.pageOf?.let { pageOf ->
                                 Text(
-                                    text = strings.pageOf(bookmark.pageInChapter, bookmark.totalPagesInChapter),
+                                    text = pageOf,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -615,29 +666,29 @@ fun SharedAndroidEpubBookmarksList(
                     },
                     trailingContent = {
                         Box {
-                            IconButton(onClick = { bookmarkMenuExpandedFor = bookmark }) {
+                            IconButton(onClick = { bookmarkMenuExpandedFor = row.key }) {
                                 Icon(Icons.Default.MoreVert, contentDescription = strings.moreOptionsDescription)
                             }
-                            DropdownMenu(
-                                expanded = bookmarkMenuExpandedFor == bookmark,
+                            SharedDropdownMenu(
+                                expanded = bookmarkMenuExpandedFor == row.key,
                                 onDismissRequest = { bookmarkMenuExpandedFor = null },
                             ) {
                                 DropdownMenuItem(
                                     text = { Text(strings.renameAction) },
                                     onClick = {
-                                        showRenameBookmarkDialog = bookmark
+                                        showRenameBookmarkDialog = host
                                         bookmarkMenuExpandedFor = null
                                     }, icon = WbMenuIcons.Edit, role = MenuRole.Mark, opens = true)
                                 DropdownMenuItem(
                                     text = { Text(strings.deleteAction) },
                                     onClick = {
-                                        showDeleteConfirmDialogFor = bookmark
+                                        showDeleteConfirmDialogFor = host
                                         bookmarkMenuExpandedFor = null
                                     }, icon = WbMenuIcons.Delete, role = MenuRole.Delete)
                             }
                         }
                     },
-                    modifier = Modifier.clickable { onNavigateToBookmark(bookmark) },
+                    modifier = Modifier.clickable { onNavigateToBookmark(host) },
                 )
                 HorizontalDivider()
             }
@@ -646,7 +697,7 @@ fun SharedAndroidEpubBookmarksList(
     }
 
     showRenameBookmarkDialog?.let { bookmarkToRename ->
-        val currentName = bookmarkToRename.label?.takeIf { it.isNotBlank() } ?: bookmarkToRename.snippet
+        val currentName = rowOf(bookmarkToRename).title
         var newTitle by remember(bookmarkToRename) { mutableStateOf(currentName) }
         AlertDialog(
             onDismissRequest = { showRenameBookmarkDialog = null },
@@ -674,6 +725,7 @@ fun SharedAndroidEpubBookmarksList(
 
     showDeleteConfirmDialogFor?.let { bookmarkToDelete ->
         AlertDialog(
+            destructive = true,
             onDismissRequest = { showDeleteConfirmDialogFor = null },
             title = { Text(strings.deleteDialogTitle) },
             text = { Text(strings.deleteDialogDescription) },

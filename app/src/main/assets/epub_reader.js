@@ -455,6 +455,83 @@
         window.VIEWPORT_PADDING_BOTTOM = bottom || 0;
     };
 
+    // Applied separately from applyReaderTheme on purpose: the display profile is a device
+    // fact that changes far less often than the theme, and a colour panel must be able to
+    // shed these rules without touching the theme the reader chose.
+    window.applyReaderEInk = function (enabled, css, textHex, highlightHex) {
+        var styleId = "readerEInkStyle";
+        var eInkStyleElement = document.getElementById(styleId);
+        var root = document.documentElement;
+
+        if (enabled) {
+            root.classList.add("reader-eink");
+        } else {
+            root.classList.remove("reader-eink");
+            root.style.removeProperty("--reader-link");
+            root.style.removeProperty("--reader-link-decoration");
+            root.style.removeProperty("--reader-link-bg");
+            root.style.removeProperty("--reader-fg");
+            root.style.removeProperty("--reader-highlight");
+            // Highlights were repainted in the panel's tone while the mode was on. Their
+            // saved colour is kept beside the span, not thrown away, so switching the mode
+            // off puts the reader's own colours back without re-parsing the chapter.
+            var repainted = document.querySelectorAll('span[data-eink-fill-from]');
+            repainted.forEach(function (span) {
+                var stored = span.getAttribute("data-eink-fill-from") || "";
+                var spanStyle = span.getAttribute("data-highlight-style") || "background";
+                if (stored && spanStyle === "background") {
+                    span.style.setProperty("background-color", stored, "important");
+                } else if (stored) {
+                    span.style.setProperty("text-decoration-color", stored, "important");
+                }
+                span.removeAttribute("data-eink-fill-from");
+            });
+            if (eInkStyleElement && eInkStyleElement.parentNode) {
+                eInkStyleElement.parentNode.removeChild(eInkStyleElement);
+            }
+            return;
+        }
+
+        if (!eInkStyleElement) {
+            eInkStyleElement = document.createElement("style");
+            eInkStyleElement.setAttribute("id", styleId);
+            document.head.appendChild(eInkStyleElement);
+        }
+        eInkStyleElement.textContent = css || "";
+
+        // The shared rules read these; the theme applier owns --reader-bg/--reader-text.
+        if (textHex) root.style.setProperty("--reader-fg", textHex);
+        if (highlightHex) root.style.setProperty("--reader-highlight", highlightHex);
+
+        // Links are ink too. The theme applier paints them with a saturated accent, and its
+        // own rules out-specify a generic "a" rule in the content stylesheet, so the tokens
+        // are the only place this can be corrected without a specificity war. Inline values
+        // win over the theme's :root block and are removed again when the mode is off.
+        if (textHex) {
+            root.style.setProperty("--reader-link", textHex);
+            root.style.setProperty("--reader-link-decoration", textHex);
+            root.style.setProperty("--reader-link-bg", "transparent");
+        }
+
+        // Same repaint in the other direction: a chapter that was already on screen keeps its
+        // highlights in the colours the reader chose, so they are moved to the panel tone here
+        // and their stored colour is set aside — the mirror of the restore in the disable branch.
+        document.querySelectorAll('span[class*="user-highlight-"]').forEach(function (span) {
+            if (span.getAttribute("data-eink-fill-from") !== null) return;
+            var spanStyle = span.getAttribute("data-highlight-style") || "background";
+            var stored = spanStyle === "background"
+                ? span.style.getPropertyValue("background-color")
+                : span.style.getPropertyValue("text-decoration-color");
+            if (!stored) return;
+            span.setAttribute("data-eink-fill-from", stored.trim());
+            if (spanStyle === "background") {
+                span.style.setProperty("background-color", "var(--reader-highlight, #DDDDDD)", "important");
+            } else {
+                span.style.setProperty("text-decoration-color", "var(--reader-fg, #000000)", "important");
+            }
+        });
+    };
+
     window.applyReaderTheme = function (isDark, bgHex, textHex, textureBase64, textureAlpha) {
         // 白い熊 UI: the bottom-line mask paints in the page background colour, and
         // black ornaments swap to their yellow variant on dark backgrounds.
@@ -1905,6 +1982,8 @@
         rememberReaderImageAnchors();
 
         var fontCss = "";
+        // Every override below is keyed off a value the reader actually chose: at the
+        // neutral value the publication's own typography is left untouched.
         if (fontFamily && fontFamily !== "Original" && fontFamily !== "") {
             var fallback = "sans-serif";
             if (fontFamily === "Merriweather" || fontFamily === "Lora") {
@@ -1955,6 +2034,21 @@
             }
             `;
         }
+
+        // 白い熊 UI: a raised or lowered run (a footnote number) must not make its line
+        // taller. A <sup> — and the link inside it — otherwise carries the full line
+        // height on a shifted baseline, so its box pokes out of the line box and the
+        // line gains a gap above it, most visibly at tight line heights. With no line
+        // height of its own the run still draws in the space the line already has.
+        // Always on, and after the rule above (and with the ID-prefixed selectors, for
+        // the vertical-writing pitch rule) so that it wins.
+        lineHeightCss += `
+            sup, sub, sup *, sub *,
+            #content-container sup, #content-container sub,
+            #content-container sup *, #content-container sub * {
+                line-height: 0 !important;
+            }
+        `;
 
         var typographyDeclarations = [];
         if (newFontWeight > 0) {
@@ -2128,6 +2222,15 @@
         dynamicStyleElement.innerHTML = [sizeCss, lineHeightCss, typographyOverrideCss, fontCss, alignCss, gapCss, viewportContainmentCss, imageCss, horizontalMarginCss, hideImagesCss].join("\n");
         applyReaderImageAnchors();
         setTimeout(applyReaderImageAnchors, 80);
+        // The stylesheet above is what collapses author-fixed-layout image wrappers, so a
+        // style change can break an image that was already laid out. Re-run the recovery
+        // once the new rules have been parsed instead of waiting for a reload.
+        if (window.recoverCollapsedReaderImages) {
+            window.recoverCollapsedReaderImages();
+            setTimeout(function () {
+                if (window.recoverCollapsedReaderImages) window.recoverCollapsedReaderImages();
+            }, 120);
+        }
         logVerticalJitter(
             "jsStyleApply scrollY=" +
                 scrollYBeforeStyle +
@@ -2166,6 +2269,8 @@
         } else if (window.reportScrollState) {
             setTimeout(window.reportScrollState, 60);
         }
+        // Type size, line height and margins all move the text the marks are pinned to.
+        if (window.readerScheduleNoteBadgeUpdate) window.readerScheduleNoteBadgeUpdate();
         // 白い熊 UI: styles just reflowed the text without any scroll event — the
         // bottom-line mask must be re-evaluated against the new line positions.
         if (window.whiteBearUpdateBottomMask) {
@@ -2452,16 +2557,33 @@
     };
 
     window.scrollToChapterStart = function () {
+        // Cancel a running auto-scroll first: its transform is what makes the WebView
+        // visually stay put even after window.scrollTo(0, 0).
+        if (window.autoScroll && typeof window.autoScroll.stop === "function") {
+            window.autoScroll.stop();
+        }
+
+        var container = document.getElementById("content-container");
+        if (container) {
+            container.style.transform = "none";
+        }
+
         requestAnimationFrame(function () {
             window.scrollTo(0, 0);
 
-            setTimeout(
-                function () {
-                    window.reportScrollState();
-                },
+            // Re-apply once the layout/transform reset has settled. Large chapters
+            // can otherwise clamp the first scroll against a stale scroll height.
+            requestAnimationFrame(function () {
+                window.scrollTo(0, 0);
 
-                100,
-            );
+                setTimeout(
+                    function () {
+                        window.reportScrollState();
+                    },
+
+                    100,
+                );
+            });
         });
     };
 
@@ -2541,71 +2663,358 @@
         return "JS: Search highlights cleared.";
     };
 
+    // ---- Reader search: one matcher, shared with Kotlin -------------------
+    // The results list, the paginated locator and this painter must agree on
+    // *which* occurrence a hit is, and they only agree when they flatten a
+    // chapter the same way and apply the same rule. Both live in shared/
+    // (ReaderSearchMatching.kt): text in document order, whitespace runs
+    // collapsed to one space, one space at every block boundary, and a match
+    // must start a word. Superscript footnote/endnote markup is exactly where a
+    // per-node substring scan used to disagree with the Kotlin scan, which
+    // shifted every later occurrence by one.
+    var READER_SEARCH_BLOCK_BOUNDARY_TAGS = {
+        address: 1, article: 1, aside: 1, blockquote: 1, br: 1, caption: 1, dd: 1,
+        div: 1, dl: 1, dt: 1, figcaption: 1, figure: 1, footer: 1, h1: 1, h2: 1,
+        h3: 1, h4: 1, h5: 1, h6: 1, header: 1, hr: 1, li: 1, main: 1, nav: 1,
+        ol: 1, p: 1, pre: 1, section: 1, table: 1, td: 1, th: 1, tr: 1, ul: 1
+    };
+    var READER_SEARCH_SKIPPED_TAGS = { script: 1, style: 1, noscript: 1, template: 1 };
+    var READER_SEARCH_WORD_CHAR = /[\p{L}\p{N}]/u;
+
+    /**
+     * Flattens one search root the way the shared scanner does, keeping, for
+     * every emitted character, the text node and offset it came from so matches
+     * can be painted without guessing. Boundary spaces carry no node.
+     */
+    function readerSearchTextIndex(root) {
+        var chars = [];
+        var nodes = [];
+        var offsets = [];
+        var lastWasSpace = true;
+
+        function appendSpace() {
+            if (!chars.length || lastWasSpace) {
+                lastWasSpace = true;
+                return;
+            }
+            chars.push(" ");
+            nodes.push(null);
+            offsets.push(-1);
+            lastWasSpace = true;
+        }
+
+        function visit(node) {
+            if (!node) return;
+            if (node.nodeType === 3) {
+                var value = node.nodeValue || "";
+                for (var i = 0; i < value.length; i++) {
+                    var char = value.charAt(i);
+                    if (/\s/.test(char)) {
+                        appendSpace();
+                        continue;
+                    }
+                    chars.push(char);
+                    nodes.push(node);
+                    offsets.push(i);
+                    lastWasSpace = false;
+                }
+                return;
+            }
+            if (node.nodeType === 1) {
+                var tag = (node.tagName || "").toLowerCase();
+                if (READER_SEARCH_SKIPPED_TAGS[tag]) return;
+                if (tag === "br") {
+                    appendSpace();
+                    return;
+                }
+                var children = node.childNodes;
+                for (var c = 0; c < children.length; c++) visit(children[c]);
+                if (READER_SEARCH_BLOCK_BOUNDARY_TAGS[tag]) appendSpace();
+                return;
+            }
+            var kids = node.childNodes || [];
+            for (var k = 0; k < kids.length; k++) visit(kids[k]);
+        }
+
+        visit(root);
+        return { text: chars.join(""), nodes: nodes, offsets: offsets };
+    }
+
+    /** Word-start match offsets in a [readerSearchTextIndex] text. */
+    function readerSearchMatchOffsets(index, query) {
+        var needle = (query || "").trim().toLowerCase();
+        if (!needle) return [];
+        var haystack = index.text.toLowerCase();
+        var out = [];
+        var lastStart = haystack.length - needle.length;
+        var from = 0;
+        while (from <= lastStart) {
+            var found = haystack.indexOf(needle, from);
+            if (found < 0) break;
+            if (found === 0 || !READER_SEARCH_WORD_CHAR.test(index.text.charAt(found - 1))) {
+                out.push(found);
+            }
+            from = found + 1;
+        }
+        return out;
+    }
+
+    /** Match offsets of a whitespace-insensitive quote, as a prefix hint. */
+    function readerSearchQuoteOffsets(text, quote) {
+        var needle = String(quote || "").toLowerCase().replace(/\s+/g, "");
+        if (!needle) return [];
+        var compact = "";
+        var compactToSource = [];
+        for (var i = 0; i < text.length; i++) {
+            var char = text.charAt(i);
+            if (/\s/.test(char)) continue;
+            compactToSource.push(i);
+            compact += char.toLowerCase();
+        }
+        var out = [];
+        var from = 0;
+        while (from <= compact.length - needle.length) {
+            var found = compact.indexOf(needle, from);
+            if (found < 0) break;
+            out.push(compactToSource[found]);
+            from = found + needle.length;
+        }
+        return out;
+    }
+
+    /**
+     * Which match a hit is. The ordinal is exact while the searched text and
+     * this text are identical; the quote is what keeps a divergent chapter on
+     * the intended occurrence, so prefer the match inside the quoted context
+     * that is nearest the expected ordinal.
+     */
+    function readerSearchTargetOrdinal(starts, indexText, quote, fallbackOrdinal) {
+        if (!starts.length) return -1;
+        if (quote) {
+            var quoteOffsets = readerSearchQuoteOffsets(indexText, quote);
+            var quoteSpan = String(quote).toLowerCase().replace(/\s+/g, "").length;
+            var best = -1;
+            var bestDistance = Number.MAX_VALUE;
+            for (var q = 0; q < quoteOffsets.length; q++) {
+                var quoteStart = quoteOffsets[q];
+                var quoteEnd = quoteStart + quoteSpan;
+                for (var m = 0; m < starts.length; m++) {
+                    if (starts[m] < quoteStart) continue;
+                    if (starts[m] > quoteEnd) break;
+                    var distance = Math.abs(m - fallbackOrdinal);
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = m;
+                    }
+                }
+            }
+            if (best >= 0) return best;
+        }
+        if (fallbackOrdinal >= 0 && fallbackOrdinal < starts.length) return fallbackOrdinal;
+        return starts.length - 1;
+    }
+
+    /** Unwraps this root's marks so a repaint never nests or double-counts. */
+    function readerSearchClearRoot(root) {
+        var stale = root && root.querySelectorAll ? root.querySelectorAll("mark.search-highlight") : [];
+        for (var s = 0; s < stale.length; s++) {
+            var el = stale[s], parent = el.parentNode;
+            if (!parent) continue;
+            while (el.firstChild) parent.insertBefore(el.firstChild, el);
+            parent.removeChild(el);
+            parent.normalize();
+        }
+    }
+
+    /** Wraps every match of [query] inside [root]; returns the match count. */
+    function readerSearchPaintRoot(root, query, quote, fallbackOrdinal) {
+        readerSearchClearRoot(root);
+        var index = readerSearchTextIndex(root);
+        var starts = readerSearchMatchOffsets(index, query);
+        if (!starts.length) return { painted: 0, target: null };
+
+        var covered = [];
+        starts.forEach(function (start, ordinal) {
+            var end = start + query.trim().length;
+            var groups = [];
+            for (var i = start; i < end && i < index.nodes.length; i++) {
+                var node = index.nodes[i];
+                if (!node) continue;
+                var group = groups[groups.length - 1];
+                if (group && group.node === node) {
+                    group.end = index.offsets[i] + 1;
+                } else {
+                    groups.push({ node: node, start: index.offsets[i], end: index.offsets[i] + 1 });
+                }
+            }
+            // A match that starts or ends on an inserted boundary space has no
+            // paintable run; it also keeps its own ordinal.
+            if (groups.length) covered.push({ ordinal: ordinal, groups: groups });
+        });
+
+        var byNode = new Map();
+        covered.forEach(function (match) {
+            match.groups.forEach(function (range) {
+                var list = byNode.get(range.node) || [];
+                list.push({ start: range.start, end: range.end, ordinal: match.ordinal });
+                byNode.set(range.node, list);
+            });
+        });
+
+        var painted = 0;
+        byNode.forEach(function (ranges, node) {
+            // Descending within a node: each split shifts only later offsets.
+            if (!node || !node.parentNode) return;
+            ranges.sort(function (a, b) { return b.start - a.start; });
+            for (var r = 0; r < ranges.length; r++) {
+                var range = ranges[r];
+                var value = node.nodeValue || "";
+                var start = Math.max(0, Math.min(range.start, value.length));
+                var end = Math.max(start, Math.min(range.end, value.length));
+                if (end <= start) continue;
+                var after = node.splitText(start);
+                after.splitText(end - start);
+                var mark = document.createElement("mark");
+                mark.className = "search-highlight";
+                mark.setAttribute("data-reader-search-match", String(range.ordinal));
+                after.parentNode.replaceChild(mark, after);
+                mark.appendChild(after);
+                painted++;
+            }
+        });
+
+        var ordinal = readerSearchTargetOrdinal(starts, index.text, quote, fallbackOrdinal);
+        var target = ordinal >= 0 ? root.querySelector('[data-reader-search-match="' + ordinal + '"]') : null;
+        return { painted: painted, target: target };
+    }
+
     window.highlightAllOccurrences = function (query) {
         window.clearSearchHighlights();
         window.CURRENT_SEARCH_QUERY = query;
 
-        if (!query || query.length < 2) return "JS: Query too short for highlighting.";
+        if (!query || query.trim().length < 2) return "JS: Query too short for highlighting.";
 
-        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
-        var nodesToModify =[];
-
-        while ((node = walker.nextNode())) {
-            if (node.nodeValue.toLowerCase().includes(query.toLowerCase())) {
-                nodesToModify.push(node);
-            }
-        }
-
-        var regex = new RegExp("(" + query.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&") + ")", "gi");
-
-        nodesToModify.forEach(function (textNode) {
-            if (textNode.parentNode && textNode.parentNode.tagName !== "SCRIPT" && textNode.parentNode.tagName !== "STYLE") {
-                var tempDiv = document.createElement("div");
-                tempDiv.innerHTML = textNode.nodeValue.replace(regex, '<mark class="search-highlight">$1</mark>');
-
-                var parent = textNode.parentNode;
-                while (tempDiv.firstChild) {
-                    parent.insertBefore(tempDiv.firstChild, textNode);
-                }
-                parent.removeChild(textNode);
-            }
+        // Per chunk, not per document: the Kotlin scanner windows one chunk at a
+        // time, so matching per chunk keeps the ordinals identical on both sides.
+        var roots = Array.prototype.slice.call(document.querySelectorAll(".chunk-container"));
+        if (!roots.length) roots = [document.body];
+        var painted = 0;
+        roots.forEach(function (root) {
+            painted += readerSearchPaintRoot(root, query, "", -1).painted;
         });
 
-        return "JS: Highlighted " + document.querySelectorAll("mark.search-highlight").length + " occurrences.";
+        return "JS: Highlighted " + painted + " occurrences.";
     };
 
-    window.scrollToChunkOccurrence = function (chunkIndex, relativeIndex) {
+    window.scrollToChunkOccurrence = function (chunkIndex, relativeIndex, quote) {
         console.log("NavDiag: scrollToChunkOccurrence chunk=" + chunkIndex + ", relativeIdx=" + relativeIndex);
         var chunkDiv = document.querySelector(`.chunk-container[data-chunk-index='${chunkIndex}']`);
 
-        if (chunkDiv) {
-            let wasEmpty = false;
+        if (!chunkDiv) return "JS: Chunk " + chunkIndex + " not found.";
 
-            if (chunkDiv.innerHTML === "" && window.virtualization && window.virtualization.chunksData[chunkIndex]) {
-                console.log("NavDiag: Chunk was empty, restoring content before scrolling.");
-                chunkDiv.innerHTML = window.virtualization.chunksData[chunkIndex];
-                chunkDiv.style.height = "";
-                wasEmpty = true;
-            }
-
-            var highlights = chunkDiv.querySelectorAll("mark.search-highlight");
-
-            if ((wasEmpty || highlights.length === 0) && window.CURRENT_SEARCH_QUERY) {
-                window.highlightAllOccurrences(window.CURRENT_SEARCH_QUERY);
-                highlights = chunkDiv.querySelectorAll("mark.search-highlight");
-            }
-
-            if (highlights && highlights.length > 0) {
-                var targetIdx = (relativeIndex >= 0 && relativeIndex < highlights.length) ? relativeIndex : 0;
-                highlights[targetIdx].scrollIntoView({ behavior: "auto", block: "center", inline: "nearest" });
-                return "JS: Scrolled to relative occurrence " + targetIdx + " in chunk " + chunkIndex;
-            } else {
-                chunkDiv.scrollIntoView({ behavior: "auto", block: "center" });
-                return "JS: No highlights in chunk, scrolled to chunk center.";
-            }
+        if (chunkDiv.innerHTML === "" && window.virtualization && window.virtualization.chunksData[chunkIndex]) {
+            console.log("NavDiag: Chunk was empty, restoring content before scrolling.");
+            chunkDiv.innerHTML = window.virtualization.chunksData[chunkIndex];
+            chunkDiv.style.height = "";
         }
-        return "JS: Chunk " + chunkIndex + " not found.";
+
+        var target = null;
+        var painted = 0;
+        if (window.CURRENT_SEARCH_QUERY) {
+            // Repaint this chunk first: marks may be missing (fresh chunk) or
+            // stale (query changed), and the quote lookup needs this chunk's own
+            // matches to pick from.
+            var result = readerSearchPaintRoot(chunkDiv, window.CURRENT_SEARCH_QUERY, quote || "", relativeIndex);
+            target = result.target;
+            painted = result.painted;
+        }
+
+        if (target) {
+            target.scrollIntoView({ behavior: "auto", block: "center", inline: "nearest" });
+            return "JS: Scrolled to quoted occurrence in chunk " + chunkIndex;
+        }
+
+        var highlights = chunkDiv.querySelectorAll("mark.search-highlight");
+        if (highlights.length > 0) {
+            var targetIdx = (relativeIndex >= 0 && relativeIndex < highlights.length) ? relativeIndex : 0;
+            highlights[targetIdx].scrollIntoView({ behavior: "auto", block: "center", inline: "nearest" });
+            return "JS: Scrolled to relative occurrence " + targetIdx + " in chunk " + chunkIndex;
+        }
+
+        chunkDiv.scrollIntoView({ behavior: "auto", block: "center" });
+        return "JS: No highlights in chunk (" + painted + " painted), scrolled to chunk center.";
     };
+
+    /**
+     * The raw character position [node]:[offset] occupies inside [root].
+     *
+     * This is the walker's own coordinate system: it counts every character between elements,
+     * whitespace included. It is only ever a hint — the reader stores offsets in the text
+     * pagination produced, which is not this space.
+     */
+    function readerTtsRawOffsetForPosition(root, node, offset) {
+        if (!root || !node) return -1;
+        const nodes = readerTtsBlockTextNodes(root);
+        let raw = 0;
+        for (let i = 0; i < nodes.length; i++) {
+            if (nodes[i] === node) return raw + offset;
+            raw += (nodes[i].nodeValue || '').length;
+        }
+        return -1;
+    }
+
+    /**
+     * The range [text] occupies inside [root], or null when the text is not there.
+     *
+     * Whitespace is the one thing two coordinate systems disagree about: a stored offset is
+     * measured in the text pagination produced, while a DOM walk counts the raw characters between
+     * elements, so every whitespace run and every line break moves them apart. Comparing with
+     * whitespace removed lets either space find the same words, and [hintOffset] - the raw position
+     * the stored offset points at - keeps a repeated sentence on the occurrence the reader is
+     * actually reading rather than on the first one in the block.
+     */
+    function readerTtsRangeForText(root, text, hintOffset) {
+        if (!root || !text) return null;
+        const target = text.replace(/\s+/g, '');
+        if (!target) return null;
+
+        const nodes = readerTtsBlockTextNodes(root);
+        let flat = '';
+        const positions = [];
+        let rawCursor = 0;
+        for (let i = 0; i < nodes.length; i++) {
+            const value = nodes[i].nodeValue || '';
+            for (let j = 0; j < value.length; j++) {
+                if (/\s/.test(value.charAt(j))) continue;
+                flat += value.charAt(j);
+                positions.push({ node: nodes[i], offset: j, raw: rawCursor + j });
+            }
+            rawCursor += value.length;
+        }
+
+        let best = null;
+        let bestDistance = 0;
+        let from = 0;
+        for (;;) {
+            const found = flat.indexOf(target, from);
+            if (found < 0) break;
+            const start = positions[found];
+            const end = positions[found + target.length - 1];
+            if (start && end) {
+                const distance = hintOffset < 0 ? 0 : Math.abs(start.raw - hintOffset);
+                if (!best || distance < bestDistance) {
+                    const range = document.createRange();
+                    range.setStart(start.node, start.offset);
+                    range.setEnd(end.node, end.offset + 1);
+                    best = range;
+                    bestDistance = distance;
+                }
+            }
+            if (best && hintOffset < 0) break;
+            from = found + 1;
+        }
+        return best;
+    }
 
     window.removeHighlight = function () {
         var highlightNode;
@@ -2716,6 +3125,29 @@
 
             const baseNode = location.node;
             const highlightRoot = getTtsHighlightBlock(baseNode);
+
+            // 1. Find the range to highlight.
+            //
+            // The stored offset lands the range in the block but cannot place it exactly: it is
+            // measured in the text pagination produced, and a text-node walk counts raw
+            // characters, so the two drift by every whitespace run and <br> in between. The spoken
+            // text is present in the very same block, so it places the range itself, and the
+            // offset only chooses between repeated occurrences.
+            const hintOffset = readerTtsRawOffsetForPosition(highlightRoot, baseNode, startOffset);
+            let range = readerTtsRangeForText(highlightRoot, textToHighlight, hintOffset);
+            let remainingTextLength = 0;
+
+            if (range) {
+                console.log(`$ {
+                    TTS_HIGHLIGHT_LOG_TAG
+                }
+
+                : Spoken text located directly. rawHint=$ {
+                    hintOffset
+                }
+
+                `);
+            } else {
             let remainingOffset = startOffset;
 
             const treeWalker = document.createTreeWalker(highlightRoot, NodeFilter.SHOW_TEXT, null, false);
@@ -2754,11 +3186,11 @@
 
             `);
 
-            const range = document.createRange();
+            range = document.createRange();
             range.setStart(currentNode, remainingOffset);
 
             // 2. Find the ending text node and character position
-            let remainingTextLength = textToHighlight.length;
+            remainingTextLength = textToHighlight.length;
             let endNode = currentNode;
             let endOffset = remainingOffset;
             let sanityCheck = 0;
@@ -2821,6 +3253,7 @@
             } else {
                 range.setEnd(endNode, endOffset);
             }
+            }
 
             const highlightSpan = document.createElement("span");
             highlightSpan.className = "tts-highlight";
@@ -2874,6 +3307,242 @@
         }
     };
 
+    // --- EPUB media overlays: the publisher's own narration -------------------------------------
+    //
+    // Kept apart from the read-aloud highlight above on purpose. An overlay anchor is an element id
+    // resolved from the same parse that produced the text, so `getElementById` is exact and no CFI
+    // resolution or quote matching is involved. Painting by class on the element is also the only
+    // way the publisher's `media:active-class` can be honoured: the document here really is styled
+    // by the book's own stylesheet.
+    window.readerMediaOverlay = (function () {
+        var activeElement = null;
+        var publishedClass = null;
+        var FALLBACK_CLASS = "reader-media-overlay-active";
+        var STYLE_ID = "reader-media-overlay-style";
+
+        function ensureStyle() {
+            if (document.getElementById(STYLE_ID)) {
+                return;
+            }
+            var style = document.createElement("style");
+            style.id = STYLE_ID;
+            // A translucent fill that reads on paper and on a dark theme alike. The publisher's own
+            // class is applied in addition, and wins wherever the book declares a rule for it.
+            style.textContent = "." + FALLBACK_CLASS + " { background-color: rgba(255, 226, 102, 0.45); }";
+            (document.head || document.documentElement).appendChild(style);
+        }
+
+        /**
+         * True when the narrated line has left the viewport.
+         *
+         * A clip is a line and advances every couple of seconds, so this only has to guarantee the
+         * line is on screen at all — following on "not comfortably visible" would re-centre the
+         * page continuously.
+         */
+        function needsScroll(element) {
+            var rect = element.getBoundingClientRect();
+            if (!rect || (rect.top === 0 && rect.bottom === 0 && rect.height === 0)) {
+                return true;
+            }
+            var viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+            if (!viewportHeight) {
+                return true;
+            }
+            return rect.bottom <= 0 || rect.top >= viewportHeight;
+        }
+
+        function clear() {
+            if (!activeElement) {
+                return;
+            }
+            activeElement.classList.remove(FALLBACK_CLASS);
+            if (publishedClass) {
+                activeElement.classList.remove(publishedClass);
+            }
+            activeElement = null;
+            publishedClass = null;
+        }
+
+        /**
+         * Marks the narrated element. The follow flag asks for a scroll, and it only happens when
+         * the line is off screen — scrollIntoView with block: nearest never re-centres, which is
+         * what keeps a line-level clip from moving the page on every advance.
+         */
+        function show(elementId, activeClass, follow) {
+            try {
+                clear();
+                if (!elementId) {
+                    return "JS: no media overlay id";
+                }
+                var element = document.getElementById(elementId);
+                if (!element) {
+                    return "JS: no element for media overlay id " + elementId;
+                }
+                ensureStyle();
+                element.classList.add(FALLBACK_CLASS);
+                if (activeClass) {
+                    element.classList.add(activeClass);
+                    publishedClass = activeClass;
+                }
+                activeElement = element;
+                if (follow && needsScroll(element)) {
+                    element.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+                }
+                return "JS: media overlay fragment shown";
+            } catch (error) {
+                return "JS: media overlay show failed: " + (error && error.message ? error.message : error);
+            }
+        }
+
+        return { show: show, clear: clear };
+    })();
+
+    /**
+     * The text nodes of a block, in reading order.
+     */
+    function readerTtsBlockTextNodes(block) {
+        const nodes = [];
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false);
+        let node;
+        while ((node = walker.nextNode()) !== null) {
+            if (node.nodeValue && node.nodeValue.length > 0) nodes.push(node);
+        }
+        return nodes;
+    }
+
+    /**
+     * The first line box that reaches past [readingTop].
+     *
+     * A block owns the viewport top once it starts there, but where inside the block the reading
+     * position is depends on the line, not the block: a chapter whose prose is a single element
+     * (fan-fiction and one-paragraph chapters are common) would otherwise always start from the
+     * chapter's first word, however far the reader had scrolled. Line boxes come back in reading
+     * order, so the first one reaching the top of the reading area is the line the reader is
+     * looking at, whether it straddles that top or starts below it.
+     */
+    function readerTtsFirstVisibleLineRect(nodes, readingTop) {
+        for (let i = 0; i < nodes.length; i++) {
+            const range = document.createRange();
+            range.selectNodeContents(nodes[i]);
+            const rects = range.getClientRects();
+            range.detach && range.detach();
+            for (let r = 0; r < rects.length; r++) {
+                const rect = rects[r];
+                // A zero-sized rect is collapsed or unrendered content and carries no line.
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                if (rect.bottom <= readingTop) continue;
+                return rect;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A collapsed caret position at the start of [lineRect].
+     *
+     * The point is placed at the line's leading edge, which snaps the caret to the first character
+     * of that line rather than to wherever the line's middle happens to be.
+     */
+    function readerTtsCaretAtLineStart(lineRect, block) {
+        let direction = 'ltr';
+        try {
+            direction = window.getComputedStyle(block).direction || 'ltr';
+        } catch (error) {}
+        const x = direction === 'rtl'
+            ? Math.max(0, lineRect.right - 1)
+            : Math.max(0, lineRect.left + 1);
+        const y = (lineRect.top + lineRect.bottom) / 2;
+        if (document.caretRangeFromPoint) {
+            return document.caretRangeFromPoint(x, y);
+        }
+        if (document.caretPositionFromPoint) {
+            const position = document.caretPositionFromPoint(x, y);
+            if (position && position.offsetNode) {
+                const range = document.createRange();
+                range.setStart(position.offsetNode, position.offset);
+                range.collapse(true);
+                return range;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Where [node]:[offset] sits in the block's rendered text.
+     *
+     * innerText collapses the whitespace a raw text-node walk counts and writes a newline for every
+     * line break element, so a DOM position cannot index the extracted text directly. Rendering the
+     * prefix and reading it back is the only way to measure it in the same coordinate system as the
+     * text being sliced, which is the coordinate system pagination stores offsets in.
+     */
+    function readerTtsRenderedTextOffset(block, node, offset) {
+        try {
+            const range = document.createRange();
+            range.setStart(block, 0);
+            range.setEnd(node, offset);
+            const holder = document.createElement('div');
+            // Rendered: innerText is a layout-dependent property, and an unrendered element
+            // answers with its raw text instead of the whitespace layout decided.
+            holder.setAttribute('style', 'position:fixed;top:0;left:0;opacity:0;pointer-events:none;');
+            holder.style.whiteSpace = window.getComputedStyle(block).whiteSpace || 'normal';
+            holder.appendChild(range.cloneContents());
+            document.body.appendChild(holder);
+            let prefixLength = 0;
+            try {
+                prefixLength = (holder.innerText || '').length;
+            } finally {
+                document.body.removeChild(holder);
+            }
+            // A rendered prefix keeps none of the whitespace that separates it from what follows,
+            // so stepping over it lands on the first character of the line that was found.
+            const fullText = (block.innerText || '').trim();
+            let index = Math.max(0, Math.min(prefixLength, fullText.length));
+            while (index < fullText.length && /\s/.test(fullText.charAt(index))) index++;
+            return index;
+        } catch (error) {
+            return 0;
+        }
+    }
+
+    /**
+     * The offset in the block's own text where its first visible line begins, or 0 when the block
+     * starts at the top of the reading area. [readingTop] is where the reading area begins.
+     */
+    function topVisibleOffsetWithinBlock(block, readingTop) {
+        if (!Number.isFinite(readingTop)) {
+            readingTop = typeof window.VIEWPORT_PADDING_TOP === 'number' ? window.VIEWPORT_PADDING_TOP : 0;
+        }
+        const nodes = readerTtsBlockTextNodes(block);
+        if (!nodes.length) return 0;
+
+        const lineRect = readerTtsFirstVisibleLineRect(nodes, readingTop);
+        if (!lineRect) return 0;
+
+        const caret = readerTtsCaretAtLineStart(lineRect, block);
+        if (caret && caret.startContainer && block.contains(caret.startContainer)) {
+            const offset = readerTtsRenderedTextOffset(block, caret.startContainer, caret.startOffset);
+            if (offset > 0) {
+                console.log("TTS_CHAPTER_CHANGE_DIAG: Top visible line resolved at text offset " + offset);
+                return offset;
+            }
+        }
+
+        // Without a caret position the line's first text node is the closest answer there is.
+        for (let i = 0; i < nodes.length; i++) {
+            const range = document.createRange();
+            range.selectNodeContents(nodes[i]);
+            const rects = range.getClientRects();
+            range.detach && range.detach();
+            for (let r = 0; r < rects.length; r++) {
+                const rect = rects[r];
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                if (rect.bottom <= lineRect.top + 0.5 || rect.top >= lineRect.bottom - 0.5) continue;
+                return readerTtsRenderedTextOffset(block, nodes[i], 0);
+            }
+        }
+        return 0;
+    }
+
     window.extractTextWithCfiFromTop = function () {
         console.log("TTS_CHAPTER_CHANGE_DIAG: Starting extractTextWithCfiFromTop");
         try {
@@ -2883,21 +3552,24 @@
 
             console.log("TTS_CHAPTER_CHANGE_DIAG: Total nodes found: " + allContentNodes.length);
 
-            let startBlock = null;
+            // The reading area starts below the content's top padding, and the reading position is
+            // the first line that reaches past that point: a line straddling the top of the reading
+            // area is the line the reader is looking at, so it is chosen rather than the next one
+            // down. Block and line must use the same top, because a block rejected here is never
+            // searched for a visible line.
+            const viewportTop = typeof window.VIEWPORT_PADDING_TOP === 'number' ? window.VIEWPORT_PADDING_TOP : 0;
             let startIndex = -1;
 
             for (let i = 0; i < allContentNodes.length; i++) {
-                const node = allContentNodes[i];
-                const rect = node.getBoundingClientRect();
+                const rect = allContentNodes[i].getBoundingClientRect();
 
-                if (rect.bottom > (window.VIEWPORT_PADDING_TOP + 10)) {
-                    startBlock = node;
+                if (rect.bottom > viewportTop) {
                     startIndex = i;
                     break;
                 }
             }
 
-            if (!startBlock) {
+            if (startIndex === -1) {
                 console.log("TTS_CHAPTER_CHANGE_DIAG: No visible start block found in viewport.");
                 return window.extractTextWithCfi();
             }
@@ -2907,16 +3579,27 @@
             const nodesToProcess = allContentNodes.slice(startIndex);
             const results =[];
 
-            nodesToProcess.forEach((node) => {
+            nodesToProcess.forEach((node, index) => {
                 const text = node.innerText ? node.innerText.trim() : "";
-                if (text.length > 0 && node.offsetParent !== null) {
-                    try {
-                        const cfiObj = getCfiPathForElement(node, 0);
-                        if (cfiObj && cfiObj.cfi) {
-                            results.push({ cfi: cfiObj, text: text });
+                if (text.length === 0 || node.offsetParent === null) return;
+                try {
+                    const cfiObj = getCfiPathForElement(node, 0);
+                    if (!cfiObj || !cfiObj.cfi) return;
+                    // The block the viewport starts in is sliced at its first visible line, so a
+                    // chapter of one long element still begins reading where the reader is looking
+                    // rather than at the chapter's first word.
+                    if (index === 0) {
+                        const lineOffset = topVisibleOffsetWithinBlock(node, viewportTop);
+                        if (lineOffset > 0) {
+                            const sliced = text.substring(lineOffset);
+                            if (sliced.trim().length > 0) {
+                                results.push({ cfi: cfiObj, text: sliced, startOffset: lineOffset });
+                                return;
+                            }
                         }
-                    } catch (e) {}
-                }
+                    }
+                    results.push({ cfi: cfiObj, text: text });
+                } catch (e) {}
             });
 
             return JSON.stringify(results);
@@ -3103,6 +3786,131 @@
         },
     };
 
+    function readerUsableContentWidth() {
+        var host = document.getElementById("content-container") || document.body;
+        var width = host && host.clientWidth ? host.clientWidth : 0;
+        if (!width) width = document.documentElement.clientWidth || window.innerWidth || 0;
+        return Math.max(1, Math.round(width - 32));
+    }
+
+    function readerImageScaleFactor() {
+        try {
+            var raw = parseFloat(
+                window.getComputedStyle(document.documentElement).getPropertyValue("--reader-image-size"),
+            );
+            if (!isNaN(raw) && raw > 0) return raw;
+        } catch (e) {}
+        return 1;
+    }
+
+    /**
+     * Releases degenerate wrappers between a decoded image and the content box.
+     *
+     * Fixed-layout publications (Calibre/Kobo comics and manga) wrap every page in
+     * position:absolute divs sized in absolute px. The reader's containment rule
+     * (max-width:100%!important on every descendant) plus width:auto on images
+     * makes those wrappers shrink-to-fit against a percentage that resolves through the
+     * image itself, so the whole chain collapses to 0x0 while the bitmap decodes fine.
+     * The direct wrapper always loses its author height cap (a figure with
+     * max-height:60% resolves against a figure that has no height yet); anything
+     * further up is only touched when it measured 0 wide, so reflowable chapters keep
+     * their authored geometry.
+     */
+    function releaseDegenerateReaderAncestors(img) {
+        var boundary = document.getElementById("content-container") || document.body;
+        var direct = img.parentElement;
+        var released = 0;
+
+        if (direct) {
+            direct.style.setProperty("height", "auto", "important");
+            direct.style.setProperty("max-height", "none", "important");
+            released++;
+        }
+
+        var node = direct;
+        while (node && node !== boundary && node !== document.body && node !== document.documentElement) {
+            var style = window.getComputedStyle(node);
+            var positioned = style.position === "absolute" || style.position === "fixed";
+            if (node.clientWidth === 0 && positioned) {
+                node.style.setProperty("width", "auto", "important");
+                node.style.setProperty("max-width", "100%", "important");
+                node.style.setProperty("min-width", "0", "important");
+                node.style.setProperty("height", "auto", "important");
+                node.style.setProperty("max-height", "none", "important");
+                node.style.setProperty("overflow", "visible", "important");
+                released++;
+            }
+            node = node.parentElement;
+        }
+        return released;
+    }
+
+    /**
+     * Gives a decoded-but-unlaid-out image an explicit box.
+     *
+     * Every size has to be pinned: the imageCss block caps the image with
+     * max-width:min(100%,..) which resolves against the (0 wide) author wrapper and
+     * re-clamps any width we set, so width/height plus their max/min counterparts are all
+     * written inline with !important. Inline !important outranks the injected stylesheet,
+     * which is what makes this stick.
+     */
+    function recoverCollapsedReaderImage(img) {
+        if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return false;
+
+        // A width the browser already laid out is authoritative: only the height is missing.
+        var heightOnly = img.clientWidth > 0 && img.clientHeight === 0;
+        if (!heightOnly && (img.clientWidth !== 0 || img.clientHeight !== 0)) return false;
+
+        var contentWidth = readerUsableContentWidth();
+        var scale = readerImageScaleFactor();
+        var width = heightOnly
+            ? img.clientWidth
+            : Math.max(1, Math.min(img.naturalWidth, Math.round(contentWidth * scale)));
+        var height = Math.round((width * img.naturalHeight) / img.naturalWidth);
+
+        // Cap to the viewport so a full-page scan never blows out the scroll range, then
+        // re-derive the width so the recovered box keeps the author's aspect ratio.
+        var viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+        if (viewportHeight > 0 && height > Math.round(viewportHeight * 0.92)) {
+            height = Math.round(viewportHeight * 0.92);
+            width = Math.max(1, Math.round((height * img.naturalWidth) / img.naturalHeight));
+        }
+
+        var released = releaseDegenerateReaderAncestors(img);
+        img.style.setProperty("width", width + "px", "important");
+        img.style.setProperty("max-width", width + "px", "important");
+        img.style.setProperty("min-width", width + "px", "important");
+        img.style.setProperty("height", height + "px", "important");
+        img.style.setProperty("max-height", height + "px", "important");
+        img.style.setProperty("min-height", height + "px", "important");
+
+        try {
+            console.log(
+                "EpubBlankDiag: event=android_img_recovered src=" +
+                    ((img.getAttribute("src") || "").split("/").pop() || "").slice(-40) +
+                    " nat=" + img.naturalWidth + "x" + img.naturalHeight +
+                    " box=" + width + "x" + height +
+                    " releasedAncestors=" + released,
+            );
+        } catch (e) {}
+        return true;
+    }
+
+    window.recoverCollapsedReaderImages = function () {
+        var recovered = 0;
+        var candidates = document.querySelectorAll("img, image");
+        for (var i = 0; i < candidates.length; i++) {
+            if (recoverCollapsedReaderImage(candidates[i])) recovered++;
+        }
+        if (recovered > 0) {
+            if (window.reportScrollState) window.reportScrollState();
+            setTimeout(function () {
+                if (window.reportScrollState) window.reportScrollState();
+            }, 150);
+        }
+        return recovered;
+    };
+
     window.checkImagesForDiagnosis = function () {
         const images = document.querySelectorAll("img, image"); // 'image' for SVG images
         const logTag = "ImageDiagnosis";
@@ -3132,85 +3940,11 @@
                         "'",
                 );
 
-                // FIX: If height has collapsed, manually calculate and set it forcefully.
-                // Covers both the historical clientWidth>0/height==0 case and the
-                // Standard Ebooks figure collapse where the image is fully 0x0 while
-                // the bitmap decoded (naturalWidth>0). Parent-relative max-height
-                // (100%/60% in local.css) resolving against a 0-height figure is the
-                // usual cause; the imageCss cap (none then the JS-measured px cap) plus
-                // this band-aid recovers paint even if a publication rule still wins.
-                var collapsedHeightOnly = img.complete && img.naturalWidth > 0 && img.clientWidth > 0 && img.clientHeight === 0;
-                var collapsedFully = img.complete && img.naturalWidth > 0 && img.naturalHeight > 0 && img.clientWidth === 0 && img.clientHeight === 0;
-                if (collapsedHeightOnly || collapsedFully) {
-                    console.log(logTag + ": CORRECTING GEOMETRY for Image #" + index + " mode=" + (collapsedFully ? "fully-collapsed-0x0" : "height-only"));
-                    try { console.log("EpubBlankDiag: event=android_img_correct idx=" + index + " mode=" + (collapsedFully ? "0x0" : "h0") + " nat=" + img.naturalWidth + "x" + img.naturalHeight + " client=" + img.clientWidth + "x" + img.clientHeight + " src=" + ((img.getAttribute('src') || '').split('/').pop() || '').slice(-40)); } catch (e) {}
-                    const parent = img.parentElement;
-
-                    if (parent) {
-                        const parentStyle = window.getComputedStyle(parent);
-                        console.log(
-                            logTag +
-                                ": Parent <" +
-                                parent.tagName +
-                                "> computed height: " +
-                                parentStyle.height +
-                                ", overflow: " +
-                                parentStyle.overflow,
-                        );
-                        // Force the parent's height to be determined by its content. This is crucial.
-                        parent.style.setProperty("height", "auto", "important");
-                        parent.style.setProperty("max-height", "none", "important");
-                        if (collapsedFully && parent.tagName === "FIGURE") {
-                            parent.style.setProperty("width", "auto", "important");
-                            parent.style.setProperty("max-width", "100%", "important");
-                            parent.style.setProperty("overflow", "visible", "important");
-                        }
-                    }
-
-                    // Remove the conflicting max-height property first; on 0x0 images
-                    // clientWidth is 0 so derive width from the figure/content width.
-                    img.style.setProperty("max-height", "none", "important");
-                    var targetWidth = img.clientWidth;
-                    if (!targetWidth) {
-                        try {
-                            var host = img.closest ? (img.closest("figure") || img.parentElement) : img.parentElement;
-                            targetWidth = host ? host.clientWidth : 0;
-                        } catch (e) { targetWidth = 0; }
-                    }
-                    if (!targetWidth) {
-                        try { targetWidth = Math.min(img.naturalWidth, (document.documentElement.clientWidth || window.innerWidth || 0) - 32); } catch (e) {}
-                    }
-                    if (targetWidth && targetWidth > 0) {
-                        var aspect = img.naturalHeight / img.naturalWidth;
-                        var h = Math.round(targetWidth * aspect);
-                        // Cap to viewport so portrait scans never blow out scroll range.
-                        try {
-                            var vh = window.innerHeight || document.documentElement.clientHeight || 0;
-                            if (vh > 0 && h > Math.round(vh * 0.92)) h = Math.round(vh * 0.92);
-                        } catch (e) {}
-                        img.style.setProperty("width", targetWidth + "px", "important");
-                        img.style.setProperty("height", h + "px", "important");
-                    } else {
-                        var aspectOnly = img.naturalHeight / img.naturalWidth;
-                        var fallbackW = img.clientWidth || 0;
-                        var correctH = fallbackW * aspectOnly;
-                        img.style.setProperty("height", correctH + "px", "important");
-                    }
-
-                    console.log(logTag + ": Corrective styles applied to Image #" + index + ". Verifying height after a short delay for reflow...");
-
-                    // After applying styles, wait a moment for the browser to reflow the layout
-                    // before reporting the new height and updating the scroll state.
-                    setTimeout(
-                        function () {
-                            console.log(logTag + ": Verified height for Image #" + index + ": " + img.clientHeight + "px");
-                            try { console.log("EpubBlankDiag: event=android_img_corrected idx=" + index + " now=" + img.clientWidth + "x" + img.clientHeight); } catch (e) {}
-                            if (window.reportScrollState) window.reportScrollState(); // Update scroll metrics now that the image has height
-                        },
-
-                        150,
-                    );
-                }
+                // A decoded bitmap with no layout box is unambiguously broken, whatever the
+                // publication CSS did. Covers the historical clientWidth>0/height==0 case, the
+                // Standard Ebooks figure collapse (parent-relative max-height resolving against
+                // a 0-height figure) and the fixed-layout comic/manga chain collapse.
+                recoverCollapsedReaderImage(img);
 
                 img.onerror = function () {
                     console.log(logTag + ": ERROR: Image #" + index + " FAILED to load. Src was: '" + src + "'");
@@ -3382,6 +4116,10 @@
             if (!resolvedNode) return null;
 
             let currentNode = resolvedNode;
+            // The element the path names, kept alongside the first text node it is reduced to: a
+            // structural CFI points at a block, not at characters, and callers that need to find a
+            // passage *inside* that block (rather than at its start) need the block itself.
+            const elementNode = resolvedNode;
 
             if (currentNode.nodeType === Node.ELEMENT_NODE) {
                 const treeWalker = document.createTreeWalker(currentNode, NodeFilter.SHOW_TEXT, null, false);
@@ -3391,7 +4129,7 @@
                 }
             }
 
-            return { node: currentNode, offset: charOffset };
+            return { node: currentNode, offset: charOffset, element: elementNode };
         } catch (e) {
             return null;
         }
@@ -4359,6 +5097,19 @@
 
         applyHighlightVisualStyle: function (span, colorCss, highlightStyle) {
             var style = highlightStyle || "background";
+            // On an e-ink panel the fill is the panel's one highlight tone, not the
+            // saved colour: the photo has no hue, so four highlight colours are four
+            // indistinguishable dithers. This runs after every create, recolour and
+            // restore, and it writes inline !important styles, so it is also the only
+            // place a stylesheet could never correct.
+            var eInk = document.documentElement.classList.contains("reader-eink");
+            var fillCss = eInk ? "var(--reader-highlight, #DDDDDD)" : colorCss;
+            var lineCss = eInk ? "var(--reader-fg, #000000)" : colorCss;
+            if (eInk) {
+                span.setAttribute("data-eink-fill-from", colorCss || "");
+            } else {
+                span.removeAttribute("data-eink-fill-from");
+            }
             span.setAttribute("data-highlight-style", style);
             span.setAttribute("data-reader-highlight-style", style);
             span.style.removeProperty("background-color");
@@ -4371,17 +5122,17 @@
                 span.style.setProperty("background-color", "transparent", "important");
                 span.style.setProperty("text-decoration-line", "underline", "important");
                 span.style.setProperty("text-decoration-style", style === "wavy_underline" ? "wavy" : "solid", "important");
-                if (colorCss) span.style.setProperty("text-decoration-color", colorCss, "important");
+                if (colorCss) span.style.setProperty("text-decoration-color", lineCss, "important");
                 span.style.setProperty("text-decoration-thickness", "0.12em", "important");
                 span.style.setProperty("text-underline-offset", "0.18em", "important");
             } else if (style === "strikethrough") {
                 span.style.setProperty("background-color", "transparent", "important");
                 span.style.setProperty("text-decoration-line", "line-through", "important");
                 span.style.setProperty("text-decoration-style", "solid", "important");
-                if (colorCss) span.style.setProperty("text-decoration-color", colorCss, "important");
+                if (colorCss) span.style.setProperty("text-decoration-color", lineCss, "important");
                 span.style.setProperty("text-decoration-thickness", "0.12em", "important");
             } else if (colorCss) {
-                span.style.setProperty("background-color", colorCss, "important");
+                span.style.setProperty("background-color", fillCss, "important");
             }
         },
 
@@ -4514,24 +5265,29 @@
 
             nodes.forEach((node) => {
                 var parent = node.parentNode;
+                var existingCfiList = parent && parent.tagName === "SPAN" && parent.classList.contains(className)
+                    ? (parent.getAttribute("data-cfi") || "").split(";;")
+                    : null;
 
-                if (parent && parent.tagName === "SPAN" && parent.classList.contains(className)) {
-                    var currentCfi = parent.getAttribute("data-cfi") || "";
-                    var cfiList = currentCfi.split(";;");
-
-                    if (!cfiList.includes(newCfi)) {
-                        parent.setAttribute("data-cfi", currentCfi ? (currentCfi + ";;" + newCfi) : newCfi);
-                    }
+                if (existingCfiList && existingCfiList.includes(newCfi)) {
+                    // The same highlight being restored or repainted. Keep it on the existing span so
+                    // the DOM matches the stored list instead of growing a duplicate span per pass.
                     this.applyHighlightVisualStyle(parent, colorCss, highlightStyle);
-                } else {
-                    if (node.nodeValue.trim().length === 0) return;
-                    var span = document.createElement("span");
-                    span.className = className;
-                    span.setAttribute("data-cfi", newCfi);
-                    this.applyHighlightVisualStyle(span, colorCss, highlightStyle);
-                    node.parentNode.insertBefore(span, node);
-                    span.appendChild(node);
+                    return;
                 }
+
+                if (node.nodeValue.trim().length === 0) return;
+
+                // A different highlight lands on text that is already highlighted. Wrap it in its own
+                // span rather than folding it into the existing one: a shared span has a single CSS
+                // class and a single inline colour, so merging made the second highlight overwrite the
+                // first's colour and made deleting one of them hide the other.
+                var span = document.createElement("span");
+                span.className = className;
+                span.setAttribute("data-cfi", newCfi);
+                this.applyHighlightVisualStyle(span, colorCss, highlightStyle);
+                node.parentNode.insertBefore(span, node);
+                span.appendChild(node);
             });
         },
 
@@ -4637,23 +5393,12 @@
                                 }).`);
                         span.setAttribute("data-cfi", newCfiList.join(";;"));
 
-                        if (optionalCssClass) {
-                            console.log(`$ {
-                                    HL_LOG_TAG
-                                }
-
-                                : -> Removing CSS class: $ {
-                                    optionalCssClass
-                                }
-
-                                `);
+                        // The span's styling is deliberately left alone. It is shared by every CFI
+                        // still on it, and removing the CSS class made a surviving highlight go
+                        // invisible while it remained in the stored list. Newly created highlights no
+                        // longer share a span; this path only runs for spans written by an older build.
+                        if (optionalCssClass && newCfiList.length === 0) {
                             span.classList.remove(optionalCssClass);
-                        } else {
-                            console.log(`$ {
-                                    HL_LOG_TAG
-                                }
-
-                                : -> Warning: No CSS class provided to remove. Visual style might persist if classes are mixed.`);
                         }
 
                         updatedCount++;
@@ -4716,6 +5461,10 @@
                 highlights.forEach(function (h) {
                     self.applyHighlightObject(h);
                 });
+                // Which highlights carry a note travels with this payload, so the marks are rebuilt
+                // here rather than tracked separately: a note added, edited or cleared arrives as a
+                // new payload and the marks follow without any other hook.
+                if (window.readerScheduleNoteBadgeUpdate) window.readerScheduleNoteBadgeUpdate();
             } catch (e) {
                 hlRenderLog("webview_restore_error error=" + hlRenderPreview(e && e.message ? e.message : e, 160));
                 console.log(
@@ -4738,6 +5487,9 @@
                 hlRenderLocatorLabel(highlight.locator || {})
             );
             this.applyHighlight(highlight.cfi, highlight.text, highlight.cssClass, highlight.locator || null, highlight.colorCss || null, highlight.style || "background");
+            // A highlight can arrive one at a time on some paths, so the marks are refreshed here too
+            // rather than only when the whole list is restored.
+            if (window.readerScheduleNoteBadgeUpdate) window.readerScheduleNoteBadgeUpdate();
         },
 
         highlightTextRoot: function () {
@@ -4887,6 +5639,61 @@
             return this.rangeFromTextOffsets(root, best, best + expected.length);
         },
 
+        /**
+         * Locates [text] inside the element a CFI resolved to, across that element's text nodes.
+         *
+         * Search is scoped to the element on purpose: the CFI is what says *where* the highlight is,
+         * and the text only says which characters inside that place. Searching the whole document
+         * instead would let a repeated sentence pull the highlight to another paragraph.
+         */
+        locateTextInsideCfiElement: function (startNode, text) {
+            if (!startNode || !text) return null;
+            var element = startNode.nodeType === Node.TEXT_NODE ? startNode.parentElement : startNode;
+            if (!element) return null;
+            var nodes = [];
+            var flattened = "";
+            try {
+                var walker = document.createTreeWalker(
+                    element,
+                    NodeFilter.SHOW_TEXT,
+                    {
+                        acceptNode: function (node) {
+                            var parent = node.parentElement;
+                            if (!parent) return NodeFilter.FILTER_REJECT;
+                            if (parent.closest && parent.closest("script, style, noscript")) {
+                                return NodeFilter.FILTER_REJECT;
+                            }
+                            return NodeFilter.FILTER_ACCEPT;
+                        }
+                    },
+                    false
+                );
+                var current;
+                while ((current = walker.nextNode())) {
+                    nodes.push({ node: current, start: flattened.length });
+                    flattened += current.nodeValue || "";
+                }
+            } catch (error) {
+                return null;
+            }
+            if (!nodes.length) return null;
+            var index = flattened.indexOf(text);
+            if (index === -1) {
+                var partial = text.substring(0, Math.min(text.length, 20));
+                if (partial.length < 4) return null;
+                index = flattened.indexOf(partial);
+                if (index === -1) return null;
+            }
+            for (var i = 0; i < nodes.length; i++) {
+                var entry = nodes[i];
+                var length = (entry.node.nodeValue || "").length;
+                if (index >= entry.start && index <= entry.start + length) {
+                    return { node: entry.node, offset: index - entry.start };
+                }
+            }
+            return null;
+        },
+
         rangeFromLocator: function (locator, text) {
             if (!locator) {
                 hlRenderLog("webview_locator_skip reason=missing_locator");
@@ -4982,6 +5789,22 @@
                                 " newStartOffset=" + partialIndex + " cfi=" + hlRenderPreview(cfi, 120)
                             );
                             startOffset = partialIndex;
+                        } else {
+                            // The passage is inside the element this CFI names but not inside one text
+                            // node: publisher markup splits a paragraph into several, and a selection
+                            // crossing an inline tag starts elsewhere than the block's first node. The
+                            // CFI still bounds the search — it is the element that says which
+                            // paragraph this is — so the text is located across that element's text
+                            // and the answer mapped back to a node and offset.
+                            const scoped = this.locateTextInsideCfiElement(location.element || startNode, text);
+                            if (scoped) {
+                                hlRenderLog(
+                                    "webview_cfi_text_adjust reason=element_scoped cfi=" +
+                                    hlRenderPreview(cfi, 120) + " nodeOffset=" + scoped.offset
+                                );
+                                startNode = scoped.node;
+                                startOffset = scoped.offset;
+                            }
                         }
                     }
                 }
@@ -5066,19 +5889,37 @@
                     " hasPreciseLocator=" + !!hasPreciseLocator + " " +
                     hlRenderLocatorLabel(locator)
                 );
+                // Every source is a guess until the text under it is checked. A locator or CFI that
+                // resolves to *some* range is not placement: a structural CFI written by another
+                // surface resolves against this DOM to an arbitrary node, and a range over the wrong
+                // characters paints a highlight a reader cannot see — the span exists, covers nothing
+                // of the passage, and looks exactly like a lost highlight. Only a range whose text is
+                // the highlight's own is accepted.
                 var rangeSource = "locator";
                 var sourceCfi = (locator && locator.cfi) || cfi;
                 var hasSourceCfi = sourceCfi && String(sourceCfi).charAt(0) === "/";
-                var range = hasSourceCfi ? null : this.rangeFromLocator(locator, text);
-                if (!range && hasSourceCfi) {
+                var range = null;
+                if (hasSourceCfi) {
                     rangeSource = "cfi";
                     range = this.rangeFromCfi(sourceCfi, text || "");
+                    if (range && !this.rangeMatchesText(range, text)) {
+                        hlRenderLog(
+                            "webview_cfi_text_mismatch_range cfi=" + hlRenderPreview(sourceCfi, 120) +
+                            " rangeText='" + hlRenderPreview(range.toString(), 80) + "' " +
+                            "expected='" + hlRenderPreview(text || "", 80) + "'"
+                        );
+                        range = null;
+                    }
                 }
                 if (!range) {
                     rangeSource = "locator";
                     range = this.rangeFromLocator(locator, text);
                 }
                 if (!range && !hasPreciseLocator && !hasSourceCfi) {
+                    // Only for a highlight that has no position at all (a WebView selection whose
+                    // CFI is a legacy DOM path, before it has been anchored). Anything with a CFI is
+                    // placed by that CFI: searching the document for the text can land on an
+                    // identical sentence elsewhere, which is a silent misplacement.
                     rangeSource = "text_search";
                     range = this.rangeFromVisibleTextSearch(text || "", locator);
                 }
@@ -5090,11 +5931,16 @@
                     return;
                 }
                 var normalizedRange = this.normalizeRangeBoundaries(range);
+                // Read before painting: wrapping moves the range's boundary nodes into new spans, and a
+                // range whose boundaries were re-parented can report empty text afterwards even though
+                // the right words were painted. The old order made a correct highlight look like a
+                // highlight over nothing.
+                var renderedText = normalizedRange.toString();
                 this.highlightRangeSafe(normalizedRange, cssClass, cfi, colorCss, highlightStyle);
                 hlRenderLog(
                     "webview_apply_result applied=true cfi=" + hlRenderPreview(cfi || "", 120) +
                     " source=" + rangeSource +
-                    " renderedText='" + hlRenderPreview(normalizedRange.toString(), 80) + "'"
+                    " renderedText='" + hlRenderPreview(renderedText, 80) + "'"
                 );
             } catch (e) {
                 hlRenderLog("webview_apply_error error=" + hlRenderPreview(e && e.message ? e.message : e, 160));
@@ -5193,4 +6039,309 @@
             this.animationId = requestAnimationFrame(this.loop.bind(this));
         },
     };
+})();
+
+/**
+ * Note marks.
+ *
+ * A highlight that carries a note gets the sticky-note glyph pinned to its end. The mark is a DOM
+ * overlay and never an element inside the text: wrapping text perturbs justified line breaking (that
+ * is what the HIGHLIGHT_SHIFT logging exists for), so the mark is positioned from the highlight's own
+ * client rects and only ever moves.
+ *
+ * Placement is the same rule the Compose surfaces use
+ * (shared/src/commonMain/kotlin/com/aryan/reader/shared/pdf/HighlightNoteBadge.kt): right-aligned
+ * with the highlight's last line, most of the glyph inside the highlight's fill and the rest in the
+ * leading above that line — never more leading than the line actually has, so it cannot touch the
+ * line above, and it never needs a slot of its own beside the text.
+ */
+(function () {
+    var LAYER_ID = "reader-note-badge-layer";
+    var BADGE_CLASS = "reader-note-badge";
+    var SVG_NS = "http://www.w3.org/2000/svg";
+    // A page with a folded corner, drawn as a solid plate: the same path data the Compose surfaces
+    // draw (com.aryan.reader.shared.ui.SHARED_NOTE_MARK_BODY_PATH_DATA). Solid rather than outlined
+    // because at thirteen pixels an outlined glyph loses its interior strokes.
+    var NOTE_BODY_PATH = "M5,3 H19 A2,2 0 0 1 21,5 V15 L15,21 H5 A2,2 0 0 1 3,19 V5 A2,2 0 0 1 5,3 Z";
+    var NOTE_FOLD_PATH = "M15,15 L21,15 L15,21 Z";
+    var VIEWPORT = 24;
+    // The mark's own colour, not the highlight's: a mark that inherits the highlight's colour is the
+    // one colour it cannot be seen against, and at this size the difference is not legible anyway.
+    // The same constants the canvas surfaces draw with
+    // (shared/src/commonMain/kotlin/com/aryan/reader/shared/ui/SharedHighlightNoteBadge.kt).
+    var MARK_FILL = "#FFB400";
+    var MARK_FOLD = "#8A5A00";
+    var MARK_OUTLINE = "rgba(58,38,0,0.6)";
+    var MARK_OUTLINE_WIDTH = 1.4;
+    var MARK_FOLD_OUTLINE_WIDTH = 1.1;
+    // Geometry comes from the shared constants, injected by the host before this script runs
+    // (ChapterWebView.getJsToInject), so tuning the mark is one edit in HighlightNoteBadge.kt and
+    // not a number to keep in step by hand. The literals below only cover a page that was somehow
+    // injected without that config. All are fractions of the line, not px, so the mark keeps its
+    // relationship to the type when the reader changes size.
+    var NOTE_BADGE = window.__readerNoteBadgeConfig || {};
+    var SIZE_FRACTION = NOTE_BADGE.sizeFraction || 0.56;
+    var PROTRUSION_FRACTION = NOTE_BADGE.protrusionFraction || 0.6;
+    var END_OVERHANG_FRACTION = NOTE_BADGE.overhangFraction || 0.45;
+    var LIFT_FRACTION = NOTE_BADGE.liftFraction || 0.3;
+
+    var badges = {};
+    var updateHandle = null;
+
+    function highlightList() {
+        var raw = window.CURRENT_HIGHLIGHTS;
+        if (!raw) return [];
+        var parsed = raw;
+        if (typeof raw === "string") {
+            try {
+                parsed = JSON.parse(raw);
+            } catch (error) {
+                return [];
+            }
+        }
+        return Array.isArray(parsed) ? parsed : [];
+    }
+
+    function cfiOf(highlight) {
+        if (!highlight) return "";
+        return (highlight.locator && highlight.locator.cfi) || highlight.cfi || "";
+    }
+
+    function noteHighlights() {
+        return highlightList().filter(function (highlight) {
+            return highlight && highlight.hasNote === true && cfiOf(highlight);
+        });
+    }
+
+    /**
+     * Inline "!important", so page CSS cannot re-size what this layer draws.
+     *
+     * The reader's own stylesheet caps every body svg at "max-width: 100% !important" with
+     * "height: auto !important", and publisher CSS can add more of the same. Those rules beat a plain
+     * inline style, and a mark whose containing block is 0 wide then resolves to 0x0: present in the
+     * DOM, painted as nothing. The highlight markers are pinned the same way for the same reason.
+     */
+    function setImportant(element, property, value) {
+        try {
+            element.style.setProperty(property, value, "important");
+        } catch (error) {
+            element.style[property] = value;
+        }
+    }
+
+    function layer() {
+        var existing = document.getElementById(LAYER_ID);
+        if (existing) return existing;
+        var element = document.createElement("div");
+        element.id = LAYER_ID;
+        // Fixed to the viewport: a mark keeps its place through scrolling and pagination without
+        // ever joining the chapter's layout. The layer ignores pointer events; the marks themselves
+        // opt back in so they can be tapped. Above the text, but low enough that the reader's own
+        // floating chrome (selection menu and handles) still paints over a mark.
+        //
+        // Full viewport rather than 0x0: percentage constraints ("max-width: 100%") resolve against
+        // the containing block, and against a 0-wide layer they collapse every mark to nothing.
+        setImportant(element, "position", "fixed");
+        setImportant(element, "left", "0");
+        setImportant(element, "top", "0");
+        setImportant(element, "width", "100%");
+        setImportant(element, "height", "100%");
+        setImportant(element, "overflow", "visible");
+        setImportant(element, "pointer-events", "none");
+        setImportant(element, "z-index", "9000");
+        document.body.appendChild(element);
+        return element;
+    }
+
+    function createBadge(highlight) {
+        var badge = document.createElementNS(SVG_NS, "svg");
+        badge.setAttribute("viewBox", "0 0 " + VIEWPORT + " " + VIEWPORT);
+        badge.setAttribute("class", BADGE_CLASS);
+        badge.setAttribute("data-reader-note-highlight-id", highlight.id || cfiOf(highlight));
+        badge.setAttribute("aria-hidden", "true");
+        setImportant(badge, "position", "absolute");
+        setImportant(badge, "left", "0");
+        setImportant(badge, "top", "0");
+        setImportant(badge, "display", "none");
+        // Zero-sized until the geometry pass sizes it. The reader's own `body svg` rule insists on
+        // `display: block`, and an svg with a viewBox and no width renders at the full viewport width
+        // — a freshly created mark would cover the page for as long as it took to position it.
+        setImportant(badge, "width", "0");
+        setImportant(badge, "height", "0");
+        setImportant(badge, "overflow", "visible");
+        setImportant(badge, "pointer-events", "auto");
+        setImportant(badge, "margin", "0");
+        setImportant(badge, "min-width", "0");
+        setImportant(badge, "min-height", "0");
+        setImportant(badge, "max-width", "none");
+        setImportant(badge, "max-height", "none");
+        // Body then fold: a gold plate with a darker corner and a hairline outline. The outline is
+        // what separates the mark from a highlight of a similar hue at thirteen pixels.
+        var body = document.createElementNS(SVG_NS, "path");
+        body.setAttribute("d", NOTE_BODY_PATH);
+        body.setAttribute("fill", MARK_FILL);
+        body.setAttribute("stroke", MARK_OUTLINE);
+        body.setAttribute("stroke-width", String(MARK_OUTLINE_WIDTH));
+        body.setAttribute("stroke-linejoin", "round");
+        badge.appendChild(body);
+        var fold = document.createElementNS(SVG_NS, "path");
+        fold.setAttribute("d", NOTE_FOLD_PATH);
+        fold.setAttribute("fill", MARK_FOLD);
+        fold.setAttribute("stroke", MARK_OUTLINE);
+        fold.setAttribute("stroke-width", String(MARK_FOLD_OUTLINE_WIDTH));
+        fold.setAttribute("stroke-linejoin", "round");
+        badge.appendChild(fold);
+        badge.__readerNoteHighlight = highlight;
+        // Same bridge call a tap on the highlight itself makes, so the annotation sheet opens in the
+        // same state it would from the highlight.
+        badge.addEventListener("click", function (event) {
+            var current = badge.__readerNoteHighlight;
+            if (!current) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (window.getSelection) window.getSelection().removeAllRanges();
+            var rect = badge.getBoundingClientRect();
+            try {
+                if (window.HighlightBridge && window.HighlightBridge.onHighlightClicked) {
+                    window.HighlightBridge.onHighlightClicked(
+                        cfiOf(current),
+                        current.text || "",
+                        Math.round(rect.left),
+                        Math.round(rect.top),
+                        Math.round(rect.right),
+                        Math.round(rect.bottom)
+                    );
+                }
+            } catch (error) {}
+        }, true);
+        layer().appendChild(badge);
+        return badge;
+    }
+
+    function badgeFor(highlight) {
+        var key = highlight.id || cfiOf(highlight);
+        var badge = badges[key];
+        if (!badge) {
+            badge = createBadge(highlight);
+            badges[key] = badge;
+        }
+        badge.__readerNoteHighlight = highlight;
+        return badge;
+    }
+
+    // The highlight's last line: the last client rect of the last marker carrying its cfi.
+    function anchorFor(highlight) {
+        var cfi = cfiOf(highlight);
+        if (!cfi) return null;
+        var spans = document.querySelectorAll("span[data-cfi]");
+        var target = null;
+        for (var i = 0; i < spans.length; i++) {
+            var raw = spans[i].getAttribute("data-cfi") || "";
+            if (!raw) continue;
+            if (raw === cfi || raw.split(";;").indexOf(cfi) !== -1) target = spans[i];
+        }
+        if (!target) return null;
+        var rects = target.getClientRects ? target.getClientRects() : null;
+        if (!rects || rects.length === 0) {
+            var whole = target.getBoundingClientRect();
+            return whole && whole.height > 0 ? { rect: whole, span: target } : null;
+        }
+        var best = rects[0];
+        for (var r = 1; r < rects.length; r++) {
+            var candidate = rects[r];
+            var lower = candidate.top > best.top + 0.5;
+            var sameLineFurtherRight =
+                Math.abs(candidate.top - best.top) <= 0.5 && candidate.right > best.right;
+            if (lower || sameLineFurtherRight) best = candidate;
+        }
+        return { rect: best, span: target };
+    }
+
+    function update() {
+        updateHandle = null;
+        if (!document.body) return;
+        var viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+        var viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+        var seen = {};
+
+        noteHighlights().forEach(function (highlight) {
+            var key = highlight.id || cfiOf(highlight);
+            seen[key] = true;
+            var badge = badgeFor(highlight);
+            var anchor = anchorFor(highlight);
+            if (!anchor) {
+                setImportant(badge, "display", "none");
+                return;
+            }
+            var rect = anchor.rect;
+            if (!rect || !(rect.height > 0) || !(rect.width > 0)) {
+                setImportant(badge, "display", "none");
+                return;
+            }
+            var lineHeight = NaN;
+            try {
+                lineHeight = parseFloat(window.getComputedStyle(anchor.span).lineHeight);
+            } catch (error) {}
+            if (!isFinite(lineHeight) || lineHeight <= 0) lineHeight = rect.height * 1.3;
+
+            // Only the leading that exists. An inline background box is shorter than the line box, so
+            // the difference is the room above the text, and the mark never takes more than that.
+            var leadingAbove = Math.max(0, (lineHeight - rect.height) / 2);
+            // Sized from the line, not from the inline box, so the mark keeps its weight against the
+            // type instead of shrinking with the highlight's own padding. Same basis as the shared
+            // geometry the canvas surfaces use.
+            var size = lineHeight * SIZE_FRACTION;
+            if (!isFinite(size) || size < 4) {
+                setImportant(badge, "display", "none");
+                return;
+            }
+            // The leading the line actually has, plus a sliver of descender space in the line box
+            // above: that sliver is what lifts the mark clear of the ascenders it sits on.
+            var protrusion = Math.min(
+                size * PROTRUSION_FRACTION,
+                leadingAbove + size * LIFT_FRACTION
+            );
+            // Hangs past the end rather than sitting flush on the last character's shoulder: it sits
+            // on the passage's edge and leaves the last letter legible.
+            var markRight = rect.right + size * END_OVERHANG_FRACTION;
+            var left = markRight - size;
+            var top = rect.top - protrusion;
+            if (viewportWidth > 0 && (left + size < 0 || left > viewportWidth)) {
+                setImportant(badge, "display", "none");
+                return;
+            }
+            if (viewportHeight > 0 && (top + size < 0 || top > viewportHeight)) {
+                setImportant(badge, "display", "none");
+                return;
+            }
+            setImportant(badge, "display", "block");
+            setImportant(badge, "width", size + "px");
+            setImportant(badge, "height", size + "px");
+            setImportant(badge, "transform", "translate(" + left + "px," + top + "px)");
+        });
+
+        // A highlight whose note was cleared, or that the document no longer has, loses its mark.
+        Object.keys(badges).forEach(function (key) {
+            if (seen[key]) return;
+            var stale = badges[key];
+            if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+            delete badges[key];
+        });
+    }
+
+    function schedule() {
+        // setTimeout rather than requestAnimationFrame: the frame callback does not run while the
+        // WebView is hidden, which would leave the guard set and stop every later update.
+        if (updateHandle !== null) return;
+        updateHandle = window.setTimeout(update, 0);
+    }
+
+    window.readerScheduleNoteBadgeUpdate = schedule;
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule, { passive: true });
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", schedule, { once: true });
+    } else {
+        schedule();
+    }
 })();

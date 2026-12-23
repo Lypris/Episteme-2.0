@@ -10,7 +10,10 @@ fun androidSettingsHubInput(
     isOssBuild: Boolean = BuildConfig.FLAVOR == "oss",
     isOfflineBuild: Boolean = BuildConfig.IS_OFFLINE,
     isDebugBuild: Boolean = BuildConfig.DEBUG,
-    hideReaderAi: Boolean = false
+    hideReaderAi: Boolean = false,
+    fpsOverlayEnabled: Boolean = false,
+    debugMarketingThemeEnabled: Boolean = false,
+    agentAccessEnabled: Boolean = false,
 ): SharedSettingsHubInput {
     val supportsSync = !isOssBuild && !isOfflineBuild
     // AI keys and models ship on every online build (iOS parity): OSS
@@ -28,6 +31,8 @@ fun androidSettingsHubInput(
         platform = SharedSettingsPlatform.ANDROID,
         featurePolicy = featurePolicy,
         isDebugBuild = isDebugBuild,
+        includeAgentAccessToggle = isDebugBuild,
+        agentAccessEnabled = agentAccessEnabled,
         isSignedIn = uiState.currentUser != null,
         isProUser = uiState.isProUser,
         accountAvailable = supportsSync,
@@ -45,7 +50,6 @@ fun androidSettingsHubInput(
         includeLanguage = true,
         includeScreenCaptureProtection = true,
         includeExternalFileBehavior = true,
-        includeRecentLimit = true,
         includeCustomFonts = true,
         includeStrictFileFilter = true,
         includePdfFileNameDisplayName = true,
@@ -58,6 +62,10 @@ fun androidSettingsHubInput(
         useStrictFileFilter = uiState.useStrictFileFilter,
         usePdfFileNameAsDisplayName = uiState.usePdfFileNameAsDisplayName,
         isScreenCaptureProtectionEnabled = uiState.isScreenCaptureProtectionEnabled,
-        hideReaderAi = hideReaderAi
+        hideReaderAi = hideReaderAi,
+        includeFpsOverlayToggle = isDebugBuild,
+        fpsOverlayEnabled = fpsOverlayEnabled,
+        includeDebugMarketingThemeToggle = isDebugBuild,
+        debugMarketingThemeEnabled = debugMarketingThemeEnabled,
     )
 }

@@ -42,11 +42,39 @@ jobs:
               set -euo pipefail
               source /etc/profile.d/bsenv.sh
               cd /home/vagrant/build/com.aryan.reader.oss
+
+              # The F-Droid buildserver image ships no C compiler either, and cargo
+              # compiles every proc-macro/build script (proc-macro2, serde, quote, …)
+              # for the build host, where rustc links through `cc`.
+              if ! command -v cc >/dev/null 2>&1; then
+                apt-get update
+                apt-get install -y --no-install-recommends gcc libc6-dev
+              fi
+
+              # The F-Droid buildserver image ships no Rust toolchain, but the APK
+              # build compiles rust/office-oxide-bridge with cargo (:app:buildOfficeOxide*).
+              # rustup follows rust/office-oxide-bridge/rust-toolchain.toml, so the
+              # pinned channel and its Android targets install on first cargo run.
+              export PATH="$HOME/.cargo/bin:$PATH"
+              if ! command -v cargo >/dev/null 2>&1; then
+                curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
+                  | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+              fi
+              ( cd rust/office-oxide-bridge && cargo --version )
+
+              # The image ships an empty /opt/android-sdk/ndk. AGP would install the
+              # NDK lazily during the build, but the cargo target linker is resolved at
+              # configuration time, before that, so cargo would fall back to the host
+              # cc and fail with "Relocations in generic ELF (EM: 183)". Install the
+              # NDK declared in app/build.gradle.kts up front and point the build at it.
+              ndk_version=$(sed -n "s/.*androidNdkVersion *= *\"\([0-9.]*\)\".*/\1/p" app/build.gradle.kts | head -1)
+              test -n "$ndk_version"
+              sdkmanager --install "ndk;$ndk_version"
+              export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ndk_version"
+
               sed -i -e "/jogamp/d" -e "/https.jitpack/d" settings.gradle.kts
               ./gradlew :app:assembleOssRelease --no-build-cache --max-workers=1 -Pkotlin.daemon.jvmargs=-Xmx4g
-              ./gradlew :app:assembleOssReleaseOffline --no-build-cache --max-workers=1 -Pkotlin.daemon.jvmargs=-Xmx4g
               cp app/build/outputs/renamed-apk/ossRelease/*.apk /release-assets/
-              cp app/build/outputs/renamed-apk/ossReleaseOffline/*.apk /release-assets/
             '
           sudo chown -R "$(id -u):$(id -g)" release-assets
 

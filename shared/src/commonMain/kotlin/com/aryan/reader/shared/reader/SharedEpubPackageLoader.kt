@@ -18,8 +18,7 @@ interface SharedEpubArchive {
     fun readText(path: String): String? = readBytes(path)?.decodeToString()
 }
 
-private class ParsedMobileEpubPackage(
-    private val archive: SharedEpubArchive,
+internal class ParsedMobileEpubPackage(
     val entryPaths: List<String>,
     val packageRoot: SharedXmlDocumentNode,
     val metadata: SharedXmlDocumentNode,
@@ -27,16 +26,12 @@ private class ParsedMobileEpubPackage(
     val spineNode: SharedXmlDocumentNode,
     val spineIds: List<String>
 ) {
-    private val entryPathSet = entryPaths.toSet()
+    val entryPathSet = entryPaths.toSet()
 
     fun actualPath(path: String): String? {
         val safe = safeEpubPathOrNull(path) ?: return null
         return safe.takeIf { it in entryPathSet }
     }
-
-    fun text(path: String): String? = actualPath(path)?.let(archive::readText)
-
-    fun bytes(path: String): ByteArray? = actualPath(path)?.let(archive::readBytes)
 }
 
 private fun parseMobileEpubPackage(archive: SharedEpubArchive): ParsedMobileEpubPackage {
@@ -71,7 +66,9 @@ private fun parseMobileEpubPackage(archive: SharedEpubArchive): ParsedMobileEpub
                 id = id,
                 absPath = resolveMobileEpubPackagePath(opfPath, href),
                 mediaType = item.attribute("media-type").orEmpty(),
-                properties = item.attribute("properties").orEmpty()
+                properties = item.attribute("properties").orEmpty(),
+                mediaOverlay = item.attributeByLocalName("media-overlay")
+                    ?.trim()?.takeIf(String::isNotEmpty)
             )
         }
         .toMap()
@@ -81,7 +78,6 @@ private fun parseMobileEpubPackage(archive: SharedEpubArchive): ParsedMobileEpub
             .map { it.attribute("idref") }
     )
     return ParsedMobileEpubPackage(
-        archive = archive,
         entryPaths = entryPaths,
         packageRoot = packageRoot,
         metadata = metadata,
@@ -92,21 +88,69 @@ private fun parseMobileEpubPackage(archive: SharedEpubArchive): ParsedMobileEpub
 }
 
 object SharedEpubPackageLoader {
+    /**
+     * Parses container.xml + the OPF package document without reading a chapter.
+     * Callers on a ZIP archive can run this once after the archive is opened,
+     * then hand the result to [loadPrepared] to avoid a second OPF pass.
+     */
+    internal fun prepare(archive: SharedEpubArchive): ParsedMobileEpubPackage {
+        val mark = sharedEpubOpenTraceMark()
+        val parsed = parseMobileEpubPackage(archive)
+        sharedEpubOpenTrace {
+            "packageLoad archiveIndexPrepared ms=${sharedEpubOpenTraceMs(sharedEpubOpenTraceElapsedMs(mark))} " +
+                "spineItems=${parsed.spineIds.size} manifestItems=${parsed.manifest.size}"
+        }
+        return parsed
+    }
+
     fun load(
         archive: SharedEpubArchive,
         sourceId: String,
         fileName: String,
-        shouldUseToc: Boolean = true
+        shouldUseToc: Boolean = true,
+    ): SharedEpubBook = loadWithPreparedPackage(
+        archive = archive,
+        sourceId = sourceId,
+        fileName = fileName,
+        shouldUseToc = shouldUseToc,
+        preparedPackage = null,
+    )
+
+    /**
+     * Load path for callers that already parsed the same [archive] with [prepare].
+     * The package must come from the same archive instance.
+     */
+    internal fun loadPrepared(
+        archive: SharedEpubArchive,
+        sourceId: String,
+        fileName: String,
+        preparedPackage: ParsedMobileEpubPackage,
+        shouldUseToc: Boolean = true,
+    ): SharedEpubBook = loadWithPreparedPackage(
+        archive = archive,
+        sourceId = sourceId,
+        fileName = fileName,
+        shouldUseToc = shouldUseToc,
+        preparedPackage = preparedPackage,
+    )
+
+    private fun loadWithPreparedPackage(
+        archive: SharedEpubArchive,
+        sourceId: String,
+        fileName: String,
+        shouldUseToc: Boolean,
+        preparedPackage: ParsedMobileEpubPackage?,
     ): SharedEpubBook {
         val loadMark = sharedEpubOpenTraceMark()
         sharedEpubOpenTrace { "packageLoad start sourceId=$sourceId fileName=$fileName entries=${archive.entryPaths.size}" }
         val parseStart = sharedEpubOpenTraceMark()
-        val parsedPackage = parseMobileEpubPackage(archive)
+        val parsedPackage = preparedPackage ?: parseMobileEpubPackage(archive)
         sharedEpubOpenTrace { "packageLoad containerParsedAndOpfParsed ms=${sharedEpubOpenTraceMs(sharedEpubOpenTraceElapsedMs(parseStart))} spineItems=${parsedPackage.spineIds.size} manifestItems=${parsedPackage.manifest.size}" }
         val normalizedEntries = parsedPackage.entryPaths
-        val normalizedEntrySet = normalizedEntries.toSet()
-        fun text(path: String): String? = parsedPackage.text(path)
-        fun bytes(path: String): ByteArray? = parsedPackage.bytes(path)
+        val normalizedEntrySet = parsedPackage.entryPathSet
+
+        fun text(path: String): String? = parsedPackage.actualPath(path)?.let(archive::readText)
+        fun bytes(path: String): ByteArray? = parsedPackage.actualPath(path)?.let(archive::readBytes)
         val packageRoot = parsedPackage.packageRoot
         val metadata = parsedPackage.metadata
         val manifest = parsedPackage.manifest
@@ -209,6 +253,41 @@ object SharedEpubPackageLoader {
         val spineIds = parsedPackage.spineIds
         val chapterItems = spineIds.mapNotNull(manifest::get)
 
+        // Embedded `<style>` blocks are collected up front (in spine order, so
+        // the cascade stays deterministic): the chapter loop below needs them
+        // already merged when it builds CSS-styled semantic blocks, and it
+        // re-runs the same idempotent collection for the WebView pass. Raw
+        // chapter HTML is reused from the pre-pass so the archive is read once.
+        val preloadedChapterHtml = mutableMapOf<String, String>()
+        fun cacheEmbeddedChapterCss(absPath: String) {
+            val raw = preloadedChapterHtml[absPath] ?: text(absPath)?.also { preloadedChapterHtml[absPath] = it } ?: return
+            raw.extractEpubStyleBlocks().takeIf(String::isNotBlank)?.let { embeddedCss ->
+                processedCss["$absPath#embedded-style"] = embeddedCss.sanitizeEpubCss().rewriteEpubCssUrls(absPath) { resourcePath ->
+                    if (isSharedEpubSchemeServableResource(resourcePath)) {
+                        sharedEpubResourceUrl(sourceId, resourcePath)
+                    } else {
+                        resourceBytes(resourcePath)?.toEpubDataUri(resourceMimeType(resourcePath))
+                    }
+                }
+            }
+        }
+        val embeddedCssMark = sharedEpubOpenTraceMark()
+        chapterItems.forEach { item ->
+            if (item.isHtml) cacheEmbeddedChapterCss(item.absPath)
+        }
+        sharedEpubOpenTrace { "packageLoad embeddedCssPass ms=${sharedEpubOpenTraceMs(sharedEpubOpenTraceElapsedMs(embeddedCssMark))}" }
+
+        // Android benchmark parity: the paginated native model is styled with
+        // the merged book CSS (user-agent + all stylesheets + embedded
+        // blocks), parsed once per load with the nominal baseline. The
+        // WebView keeps using the raw CSS text untouched.
+        val semanticCssMark = sharedEpubOpenTraceMark()
+        val semanticCss = parseSharedSemanticCss(processedCss.toMap())
+        sharedEpubOpenTrace {
+            "packageLoad semanticCss ms=${sharedEpubOpenTraceMs(sharedEpubOpenTraceElapsedMs(semanticCssMark))} " +
+                "rules=${semanticCss.rules.toFlatList().size} fontFaces=${semanticCss.fontFaces.size}"
+        }
+
         fun dataUri(path: String): String? {
             val safe = safeEpubPathOrNull(path) ?: return null
             if (isSharedEpubSchemeServableResource(safe)) {
@@ -227,7 +306,8 @@ object SharedEpubPackageLoader {
             parseEpubNavigation(
                 archiveText = ::text,
                 spineNode = spineNode,
-                manifest = manifest
+                manifest = manifest,
+                archivePaths = normalizedEntrySet
             )
         } else {
             ParsedEpubNavigation()
@@ -281,17 +361,10 @@ object SharedEpubPackageLoader {
                 )))
             }
             spineHtmlCount++
-            val raw = text(item.absPath) ?: return@flatMapIndexed finishChapter(emptyList())
+            val raw = preloadedChapterHtml.remove(item.absPath) ?: text(item.absPath)
+                ?: return@flatMapIndexed finishChapter(emptyList())
             val styleMark = sharedEpubOpenTraceMark()
-            raw.extractEpubStyleBlocks().takeIf(String::isNotBlank)?.let { embeddedCss ->
-                processedCss["${item.absPath}#embedded-style"] = embeddedCss.sanitizeEpubCss().rewriteEpubCssUrls(item.absPath) { resourcePath ->
-                    if (isSharedEpubSchemeServableResource(resourcePath)) {
-                        sharedEpubResourceUrl(sourceId, resourcePath)
-                    } else {
-                        resourceBytes(resourcePath)?.toEpubDataUri(resourceMimeType(resourcePath))
-                    }
-                }
-            }
+            cacheEmbeddedChapterCss(item.absPath)
             val styleMs = sharedEpubOpenTraceElapsedMs(styleMark)
             styleBlockTotalMs += styleMs
             val sanitizeMark = sharedEpubOpenTraceMark()
@@ -318,11 +391,15 @@ object SharedEpubPackageLoader {
             val plainTextMs = sharedEpubOpenTraceElapsedMs(plainTextMark)
             plainTextTotalMs += plainTextMs
             val semanticMark = sharedEpubOpenTraceMark()
-            val semanticBlocks = sharedEpubHtmlToSemanticBlocks(body)
+            val semanticBlocks = sharedEpubHtmlToSemanticBlocks(body, semanticCss)
             val semanticMs = sharedEpubOpenTraceElapsedMs(semanticMark)
             semanticBlocksTotalMs += semanticMs
             val fallbackTitle = resolveMobileEpubSpineChapterTitle(raw.firstEpubHeading(), index)
+            // A section the publisher keeps out of the TOC still reads in order, but the
+            // drawer must not offer a row for it.
+            val unlisted = bodyOnly.isMobileEpubUnlistedSection()
             val navigation = resolveMobileEpubChapterNavigation(item.absPath, fallbackTitle, navigationMetadata)
+            val isInToc = navigation.isInToc && !unlisted
             val sectionsMark = sharedEpubOpenTraceMark()
             val sections = materializeEpubTocSections(
                 body = body,
@@ -347,7 +424,7 @@ object SharedEpubPackageLoader {
                         htmlContent = body,
                         baseHref = item.absPath,
                         depth = navigation.depth,
-                        isInToc = navigation.isInToc
+                        isInToc = isInToc
                     )
                 )
             } else {
@@ -356,7 +433,7 @@ object SharedEpubPackageLoader {
                     val sectionText = section.html.epubHtmlToText().ifBlank { fallbackTitle }
                     plainTextTotalMs += sharedEpubOpenTraceElapsedMs(sectionMark)
                     val sectionSemanticMark = sharedEpubOpenTraceMark()
-                    val sectionSemantic = sharedEpubHtmlToSemanticBlocks(section.html)
+                    val sectionSemantic = sharedEpubHtmlToSemanticBlocks(section.html, semanticCss)
                     semanticBlocksTotalMs += sharedEpubOpenTraceElapsedMs(sectionSemanticMark)
                     SharedEpubChapter(
                         id = "${item.id.ifBlank { "chapter_$index" }}#${section.fragmentId}",
@@ -367,7 +444,7 @@ object SharedEpubPackageLoader {
                         baseHref = item.absPath,
                         fragmentId = section.fragmentId,
                         depth = section.entry.depth,
-                        isInToc = true
+                        isInToc = isInToc
                     )
                 }
             })
@@ -380,7 +457,15 @@ object SharedEpubPackageLoader {
                 "tocSections=${sharedEpubOpenTraceMs(tocSectionsTotalMs)} slowest=$slowestChapterHref (${sharedEpubOpenTraceMs(slowestChapterMs)}ms)"
         }
         val titleResolveMark = sharedEpubOpenTraceMark()
-        val resolvedToc = parsedToc
+        // A publisher-hidden row must not survive as a position in the drawer even though the
+        // chapter itself stays readable, and its children are re-based instead of orphaned.
+        val hiddenChapterPaths = parsedChapters.filterNot { it.isInToc }.mapNotNull { it.baseHref }.toSet()
+        val resolvedToc = filteredMobileEpubTocRows(
+            entries = parsedToc.map {
+                MobileEpubTocEntry(label = it.label, absolutePath = it.href, fragmentId = it.fragmentId, depth = it.depth)
+            },
+            hiddenChapterPaths = hiddenChapterPaths
+        ).map { SharedEpubTocEntry(label = it.label, href = it.absolutePath, fragmentId = it.fragmentId, depth = it.depth) }
         val chapters = parsedChapters.map { chapter ->
             val tocTitle = resolvedToc.firstOrNull {
                 it.href == chapter.baseHref &&
@@ -390,6 +475,15 @@ object SharedEpubPackageLoader {
             if (tocTitle == null) chapter else chapter.copy(title = tocTitle)
         }
         sharedEpubOpenTrace { "packageLoad tocTitleResolve ms=${sharedEpubOpenTraceMs(sharedEpubOpenTraceElapsedMs(titleResolveMark))} chapters=${chapters.size} tocEntries=${resolvedToc.size}" }
+
+        // Built from the OPF alone -- no SMIL body is read here. See SharedEpubMediaOverlay: bodies
+        // are parsed per chapter on demand because a well-produced book has one clip per line.
+        val mediaOverlayIndex = sharedMediaOverlayIndex(
+            manifest = manifest,
+            spineIds = spineIds,
+            metaElements = metadata.androidMetadataChildren("meta", "opf:meta")
+                .map(SharedXmlDocumentNode::toMobileEpubMetaElement)
+        )
 
         return SharedEpubBook(
             id = sourceId,
@@ -405,7 +499,8 @@ object SharedEpubPackageLoader {
             language = resolvedMetadata.language,
             seriesName = resolvedMetadata.seriesName,
             seriesIndex = resolvedMetadata.seriesIndex,
-            description = resolvedMetadata.description
+            description = resolvedMetadata.description,
+            mediaOverlays = mediaOverlayIndex
         ).also { book ->
             sharedEpubOpenTrace {
                 "packageLoad done ms=${sharedEpubOpenTraceMs(sharedEpubOpenTraceElapsedMs(loadMark))} chapters=${book.chapters.size} " +
@@ -594,7 +689,140 @@ private data class ParsedEpubNavigation(
     val chapterMetadata: Map<String, MobileEpubNcxChapterMetadata> = emptyMap()
 )
 
+/** The navigation a platform reader renders: drawer rows, page targets and chapter metadata. */
+data class MobileEpubParsedNavigation(
+    val tableOfContents: List<MobileEpubTocEntry> = emptyList(),
+    val pageList: List<MobileEpubPageTarget> = emptyList(),
+    val chapterMetadata: Map<String, MobileEpubNcxChapterMetadata> = emptyMap()
+)
+
+/**
+ * The package navigation for a platform that parses the OPF itself (Android). Shares one resolver
+ * with [SharedEpubPackageLoader] so the nav-preference and its usability gate can never drift
+ * between platforms: a book must not lose its TOC on one and keep it on the other.
+ */
+fun parseMobileEpubNavigation(
+    archiveText: (String) -> String?,
+    manifest: List<MobileEpubManifestItem>,
+    spineTocId: String?,
+    archivePaths: Set<String>
+): MobileEpubParsedNavigation {
+    val navigation = parseEpubNavigation(
+        archiveText = archiveText,
+        spineNode = SharedXmlDocumentNode(
+            name = "spine",
+            attributes = buildMap { spineTocId?.let { put("toc", it) } },
+            // Only `toc` and `idref` are read from the spine; the NCX media-type/extension
+            // fallbacks live in the manifest.
+            children = manifest.mapTo(mutableListOf()) { SharedXmlDocumentNode("itemref", mapOf("idref" to it.id)) }
+        ),
+        manifest = manifest.associateBy(MobileEpubManifestItem::id),
+        archivePaths = archivePaths
+    )
+    return MobileEpubParsedNavigation(
+        tableOfContents = navigation.tableOfContents.map {
+            MobileEpubTocEntry(it.label, it.href, it.fragmentId, it.depth)
+        },
+        pageList = navigation.pageList,
+        chapterMetadata = navigation.chapterMetadata
+    )
+}
+
+/**
+ * Resolves the book TOC, preferring the EPUB 3 navigation document and falling back to NCX.
+ *
+ * The nav wins only when it is *usable*: it must yield at least one row and half of its rows must
+ * resolve to files that exist in the archive. Anything less (malformed markup, hrefs into the void,
+ * a `nav` with no `toc` list) falls through to NCX untouched, so a junk nav can never cost a book
+ * the TOC that NCX would have supplied. A legacy package that declares no nav item never reaches
+ * the nav branch at all.
+ */
 private fun parseEpubNavigation(
+    archiveText: (String) -> String?,
+    spineNode: SharedXmlDocumentNode,
+    manifest: Map<String, MobileEpubManifestItem>,
+    archivePaths: Set<String> = emptySet()
+): ParsedEpubNavigation {
+    // A nav whose files are simply not extracted yet is rejected by the same gate, so the archive
+    // layout is part of the decision rather than an optimisation.
+    if (archivePaths.isNotEmpty()) {
+        parseEpubNavigationDocument(archiveText, manifest, archivePaths)?.let { return it }
+    }
+    return parseNcxNavigation(archiveText, spineNode, manifest)
+}
+
+/** Deepest `ol` nesting accepted from a nav: real TOCs stop well above this, and the archive is untrusted. */
+private const val MaximumNavigationDepth = 5
+
+/**
+ * Walks `ol > li` into the NCX navigation tree the rest of the loader already understands, so nav
+ * books inherit NCX section splitting, drawer filtering and the title override unchanged.
+ *
+ * A row's target is its direct `<a href>`; a group header carries only a `<span>`, which keeps its
+ * label for its children but contributes no row (the flattener skips target-less nodes).
+ */
+private fun parseNavigationList(
+    list: SharedXmlDocumentNode,
+    navPath: String,
+    depth: Int = 0
+): List<MobileEpubNcxNavigationNode> {
+    if (depth >= MaximumNavigationDepth) return emptyList()
+    return list.children.filter { it.localName == "li" }.mapNotNull { item ->
+        val children = item.children.filter { it.localName == "ol" }
+            .flatMap { parseNavigationList(it, navPath, depth + 1) }
+        val anchor = item.children.firstOrNull { it.localName == "a" }
+        val href = anchor?.attribute("href")?.trim()?.takeIf(String::isNotBlank)
+        // A nav label is one source line's worth of text: prettified markup and `<br/>` both leave
+        // whitespace runs that must read as a single space, never as a newline inside a drawer row.
+        val label = (anchor ?: item.children.firstOrNull { it.localName == "span" })
+            ?.textContent()?.decodeEpubEntities()?.replace(Regex("\\s+"), " ")?.trim()
+            ?.takeIf(String::isNotBlank)
+        if (href == null && label == null) return@mapNotNull null
+        MobileEpubNcxNavigationNode(
+            label = label,
+            absolutePath = href?.let { resolveMobileEpubPackagePath(navPath, it) },
+            fragmentId = href?.substringAfter('#', missingDelimiterValue = "")
+                ?.substringBefore('?')?.let(::decodeMobileEpubUrl)?.takeIf(String::isNotBlank),
+            children = children
+        )
+    }
+}
+
+/**
+ * Parses the EPUB 3 navigation document (`manifest/item` carrying the `nav` property token) into
+ * the same node tree the NCX path builds, so drawer rows, title override and section splitting all
+ * come for free. Rows nested under a target-less group header are emitted with that header's
+ * children, which keeps them indented under the row the group belongs to.
+ */
+private fun parseEpubNavigationDocument(
+    archiveText: (String) -> String?,
+    manifest: Map<String, MobileEpubManifestItem>,
+    archivePaths: Set<String>
+): ParsedEpubNavigation? {
+    val navItem = manifest.values.firstOrNull { mobileEpubHasPropertyToken(it.properties, "nav") }
+        ?: return null
+    val root = archiveText(navItem.absPath)?.let(::parseSharedXmlDocument) ?: return null
+    // `epub:type` is bound to the OPS namespace through whichever prefix the book chose, so only
+    // the attribute's local name is reliable.
+    val tocNav = root.descendants("nav").firstOrNull {
+        mobileEpubHasPropertyToken(it.attributeByLocalName("type"), "toc")
+    } ?: return null
+    val list = tocNav.children.firstOrNull { it.localName == "ol" } ?: return null
+
+    val nodes = parseNavigationList(list, navItem.absPath)
+    val tableOfContents = flattenMobileEpubNcxNavigation(nodes).map { entry ->
+        SharedEpubTocEntry(entry.label, entry.absolutePath, entry.fragmentId, entry.depth)
+    }
+    if (tableOfContents.isEmpty()) return null
+    val resolvable = tableOfContents.count { it.href in archivePaths }
+    if (resolvable * 2 < tableOfContents.size) return null
+    return ParsedEpubNavigation(
+        tableOfContents = tableOfContents,
+        chapterMetadata = mobileEpubNcxChapterMetadata(nodes)
+    )
+}
+
+private fun parseNcxNavigation(
     archiveText: (String) -> String?,
     spineNode: SharedXmlDocumentNode,
     manifest: Map<String, MobileEpubManifestItem>
@@ -853,7 +1081,14 @@ private fun resolveEpubPath(ownerPath: String, reference: String): String {
 private fun resolveMobileEpubPackagePath(ownerPath: String, reference: String): String =
     resolveMobileEpubReference(ownerPath, decodeMobileEpubUrl(reference).substringBefore('#').substringBefore('?'))
 
-private fun safeEpubPathOrNull(path: String): String? {
+/**
+ * Normalizes an archive-relative path, rejecting traversal and absolute paths.
+ *
+ * `internal` rather than private because media-overlay `src` resolution needs the same guarantee:
+ * a `../..` in an overlay's `src` must not escape the container, and re-deriving the check in a
+ * second file is how one of them ends up missing.
+ */
+internal fun safeEpubPathOrNull(path: String): String? {
     if (path.startsWith('/')) return null
     val parts = ArrayDeque<String>()
     path.replace('\\', '/').split('/').forEach { part ->
@@ -869,7 +1104,8 @@ private fun safeEpubPathOrNull(path: String): String? {
     return parts.joinToString("/").takeIf(String::isNotBlank)
 }
 
-private fun String.percentDecodeEpubPath(): String {
+/** `internal` so media-overlay path resolution decodes exactly like the loader's does. */
+internal fun String.percentDecodeEpubPath(): String {
     val output = ArrayList<Byte>(length)
     var index = 0
     while (index < length) {
@@ -1015,7 +1251,30 @@ data class SharedEpubTtsChapter(
     val id: String,
     val title: String,
     val plainText: String,
+    /** Spine item index this chapter was read from; -1 when unknown. */
+    val spineIndex: Int = -1,
+    /** Archive path of the spine document, for media overlay chapter mapping. */
+    val contentPath: String = "",
 )
+
+/**
+ * Package-level media overlay facts without a full book load.
+ *
+ * Reads the OPF alone — one XML pass, no SMIL bodies — so Listen can answer
+ * "does this book have publisher narration" when preparing a book. Surfaces
+ * without a parsed package (library rows) stay unaware rather than paying
+ * per-book I/O at list time.
+ */
+fun loadSharedEpubMediaOverlayIndex(archive: SharedEpubArchive): SharedMediaOverlayIndex {
+    val parsedPackage = parseMobileEpubPackage(archive)
+    val metaElements = parsedPackage.metadata.androidMetadataChildren("meta", "opf:meta")
+        .map(SharedXmlDocumentNode::toMobileEpubMetaElement)
+    return sharedMediaOverlayIndex(
+        manifest = parsedPackage.manifest,
+        spineIds = parsedPackage.spineIds,
+        metaElements = metaElements,
+    )
+}
 
 /**
  * Lightweight text-only EPUB extraction for text-to-speech. Mirrors the chapter
@@ -1028,11 +1287,10 @@ fun loadSharedEpubTtsChapters(
     fileName: String,
 ): List<SharedEpubTtsChapter> {
     val parsedPackage = parseMobileEpubPackage(archive)
-    fun text(path: String): String? = parsedPackage.text(path)
+    fun text(path: String): String? = parsedPackage.actualPath(path)?.let(archive::readText)
     val manifest = parsedPackage.manifest
     val spineNode = parsedPackage.spineNode
     val spineIds = parsedPackage.spineIds
-    val chapterItems = spineIds.mapNotNull(manifest::get)
 
     val tocByPath = parseEpubNavigation(
         archiveText = ::text,
@@ -1042,11 +1300,12 @@ fun loadSharedEpubTtsChapters(
         .filter { !it.fragmentId.isNullOrBlank() }
         .groupBy(SharedEpubTocEntry::href)
 
-    val chapters = chapterItems.flatMapIndexed { index, item ->
+    val chapters = spineIds.flatMapIndexed { spineIndex, spineId ->
+        val item = manifest[spineId] ?: return@flatMapIndexed emptyList()
         if (!item.isHtml) return@flatMapIndexed emptyList()
         val raw = text(item.absPath) ?: return@flatMapIndexed emptyList()
         val body = raw.extractEpubBodyOrSelf()
-        val fallbackTitle = resolveMobileEpubSpineChapterTitle(raw.firstEpubHeading(), index)
+        val fallbackTitle = resolveMobileEpubSpineChapterTitle(raw.firstEpubHeading(), spineIndex)
         val sections = materializeEpubTocSections(
             body = body,
             entries = tocByPath[item.absPath].orEmpty()
@@ -1056,9 +1315,11 @@ fun loadSharedEpubTtsChapters(
             if (plainText.isBlank()) return@flatMapIndexed emptyList()
             listOf(
                 SharedEpubTtsChapter(
-                    id = item.id.ifBlank { "chapter_$index" },
+                    id = item.id.ifBlank { "chapter_$spineIndex" },
                     title = fallbackTitle,
                     plainText = plainText,
+                    spineIndex = spineIndex,
+                    contentPath = item.absPath,
                 )
             )
         } else {
@@ -1066,9 +1327,11 @@ fun loadSharedEpubTtsChapters(
                 val plainText = sharedHtmlToPlainText(section.html)
                 if (plainText.isBlank()) return@mapIndexedNotNull null
                 SharedEpubTtsChapter(
-                    id = "${item.id.ifBlank { "chapter_$index" }}#${section.fragmentId}",
+                    id = "${item.id.ifBlank { "chapter_$spineIndex" }}#${section.fragmentId}",
                     title = section.entry.label.ifBlank { fallbackTitle },
                     plainText = plainText,
+                    spineIndex = spineIndex,
+                    contentPath = item.absPath,
                 )
             }
         }

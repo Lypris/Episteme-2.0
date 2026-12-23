@@ -7,6 +7,7 @@ package com.aryan.reader.pdf
 import com.aryan.reader.shared.ReaderTheme
 import com.aryan.reader.shared.pdf.PDF_MAX_ZOOM_SCALE
 import com.aryan.reader.shared.pdf.pdfDoubleTapTargetScale
+import com.aryan.reader.shared.pdf.pdfPaginatedViewerBackgroundColor
 import com.aryan.reader.shared.pdf.pdfZoomRenderScale
 
 import android.graphics.Bitmap
@@ -107,6 +108,13 @@ import com.aryan.reader.shared.pdf.PdfReverseColorMode
 import com.aryan.reader.shared.pdf.PdfSelectionGeometry
 import com.aryan.reader.shared.pdf.PdfTextSelectionEngine
 import com.aryan.reader.shared.pdf.PdfTextSelectionRange
+import com.aryan.reader.shared.pdf.sharedPdfInkSamplesForChange
+import com.aryan.reader.shared.pdf.sharedPdfInkEventTimeOrigin
+import com.aryan.reader.shared.pdf.sharedPdfIsEraserOverride
+import com.aryan.reader.shared.pdf.SHARED_PDF_INK_MIN_SAMPLE_DISTANCE_PX
+import com.aryan.reader.shared.pdf.SharedPdfInkSample
+import com.aryan.reader.shared.sharedPdfStylusBarrelPressed
+import com.aryan.reader.shared.ui.launchScrollPhysics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -132,10 +140,148 @@ import kotlin.math.roundToInt
 enum class Handle {
     START, END
 }
+
+internal data class PdfDragSelectionUpdate(
+    val activeHandle: Handle,
+    val range: Pair<Int, Int>,
+    val screenRects: List<Rect>
+)
+
+private data class PdfLongPressSelection(
+    val range: Pair<Int, Int>,
+    val screenRects: List<Rect>,
+    val text: String?
+)
+
+/**
+ * Maps the character range to device rectangles. Runs inside one PDFium lock
+ * acquisition; callers that already hold it (drag events, long-press) re-enter
+ * without contending on the global mutex.
+ */
+internal suspend fun computePdfSelectionScreenRects(
+    page: ReaderPage,
+    textPage: ReaderTextPage,
+    charRange: Pair<Int, Int>,
+    bitmapWidth: Int,
+    bitmapHeight: Int,
+    rotation: Int
+): List<Rect> {
+    val (startIndex, endIndex) = charRange
+    if (startIndex >= endIndex || bitmapWidth <= 0 || bitmapHeight <= 0) return emptyList()
+    return PdfiumEngineProvider.withPdfium {
+        val pdfRects = textPage.textPageGetRectsForRanges(
+            intArrayOf(startIndex, endIndex - startIndex)
+        )?.map { it.rect } ?: emptyList()
+        pdfRects.mapNotNull { pdfRectF ->
+            val screenRect = page.mapRectToDevice(
+                startX = 0,
+                startY = 0,
+                sizeX = bitmapWidth,
+                sizeY = bitmapHeight,
+                rotate = rotation,
+                coords = pdfRectF
+            )
+            if (screenRect.width() > 0 && screenRect.height() > 0) screenRect
+            else {
+                Timber.d("updateSelectionVisuals: Filtering out invalid screen rect: $screenRect")
+                null
+            }
+        }
+    }
+}
+
+/**
+ * Resolves one drag sample into the next selection state, including the
+ * wide-search fallback and the mapped screen rects. Returns null when the
+ * sample hits no character or leaves the selection unchanged.
+ */
+internal suspend fun resolvePdfiumDragSelectionUpdate(
+    page: ReaderPage,
+    textPage: ReaderTextPage,
+    touchInContent: Offset,
+    pageCharCount: Int,
+    currentRange: Pair<Int, Int>,
+    activeHandle: Handle,
+    bitmapWidth: Int,
+    bitmapHeight: Int,
+    rotation: Int
+): PdfDragSelectionUpdate? {
+    val charTolerance = 10.0
+    val pdfCoords = page.mapDeviceCoordsToPage(
+        startX = 0,
+        startY = 0,
+        sizeX = bitmapWidth,
+        sizeY = bitmapHeight,
+        rotate = rotation,
+        deviceX = touchInContent.x.toInt(),
+        deviceY = touchInContent.y.toInt()
+    )
+    var charIndexForUpdate = textPage.textPageGetCharIndexAtPos(
+        x = pdfCoords.x.toDouble(),
+        y = pdfCoords.y.toDouble(),
+        xTolerance = charTolerance,
+        yTolerance = charTolerance
+    )
+
+    if (charIndexForUpdate == -1) {
+        val pageWidthPdfUnits = page.getPageWidthPoint()
+        val wideSearchXTolerance = pageWidthPdfUnits.toDouble()
+        var ySearchCoordinate = pdfCoords.y.toDouble()
+        if (pageCharCount > 0) {
+            val anchorCharIndex = if (activeHandle == Handle.START) {
+                currentRange.first
+            } else {
+                (currentRange.second - 1).coerceAtLeast(0)
+            }
+            if (anchorCharIndex in 0 until pageCharCount) {
+                val anchorCharBox = textPage.textPageGetCharBox(anchorCharIndex)
+                if (anchorCharBox != null) {
+                    ySearchCoordinate = (anchorCharBox.top + anchorCharBox.bottom) / 2.0
+                }
+            }
+        }
+        if (wideSearchXTolerance > 0) {
+            charIndexForUpdate = textPage.textPageGetCharIndexAtPos(
+                x = pdfCoords.x.toDouble(),
+                y = ySearchCoordinate,
+                xTolerance = wideSearchXTolerance,
+                yTolerance = charTolerance * 1.5
+            )
+        }
+    }
+    if (charIndexForUpdate == -1) return null
+
+    val sharedHandle = when (activeHandle) {
+        Handle.START -> PdfSelectionHandle.START
+        Handle.END -> PdfSelectionHandle.END
+    }
+    val update = PdfTextSelectionEngine.extendRange(
+        pageCharCount = pageCharCount,
+        current = PdfTextSelectionRange(currentRange.first, currentRange.second),
+        activeHandle = sharedHandle,
+        newCharIndex = charIndexForUpdate
+    )
+    val newHandle = when (update.activeHandle) {
+        PdfSelectionHandle.START -> Handle.START
+        PdfSelectionHandle.END -> Handle.END
+    }
+    val newRange = update.range.start to update.range.end
+    if (newHandle == activeHandle && newRange == currentRange) return null
+
+    val screenRects = computePdfSelectionScreenRects(
+        page = page,
+        textPage = textPage,
+        charRange = newRange,
+        bitmapWidth = bitmapWidth,
+        bitmapHeight = bitmapHeight,
+        rotation = rotation
+    )
+    return PdfDragSelectionUpdate(newHandle, newRange, screenRects)
+}
 private fun Throwable.readablePdfErrorDetail(): String {
     return localizedMessage?.takeIf { it.isNotBlank() }
         ?: javaClass.simpleName.takeIf { it.isNotBlank() }
-        ?: "Unknown error"
+        ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_unknown_error)
 }
 
 private const val PDF_TILE_SIZE_DP = 256
@@ -155,6 +301,17 @@ private const val PDF_TILE_STROKE_RESUME_DELAY_MS = 150L
 private const val PDF_TILE_RENDER_IDLE_COOLDOWN_MS = 220L
 private const val PDF_PAGINATION_PAN_FLING_MIN_VELOCITY = 600f
 private const val PDF_PAGINATION_PAN_FLING_MULTIPLIER = 0.72f
+
+/**
+ * Pixels added to every edge of a PDF-space highlight rect after mapping it to bitmap space.
+ *
+ * `mapRectToDevice` returns an `android.graphics.Rect`, so each edge is truncated toward zero and can
+ * drop up to a pixel of the final glyph. One pixel of growth is imperceptible at text sizes and keeps
+ * the highlight from ending just short of its last character. iOS keeps float bounds and needs no
+ * equivalent.
+ */
+private const val PDF_HIGHLIGHT_RECT_TRUNCATION_COMPENSATION_PX = 1
+
 private val pdfHighResTileRenderMutex = Mutex()
 
 @Stable
@@ -207,6 +364,21 @@ data class PageSelectionData(
     val customHighlightColors: StableHolder<Map<PdfHighlightColor, Color>>
 )
 
+/**
+ * The viewport that decides whether a page's zoom must be discarded.
+ *
+ * Paginated pages are measured as the aspect-fitted page-turn sheet at fit
+ * zoom and as the full pager slot while zoomed. Their own bounds therefore
+ * change as a consequence of zooming and cannot be used as the reader
+ * viewport: doing so resets the zoom that caused the layout swap. Hosts pass
+ * their stable viewport (the pager slot); page-local bounds remain the fallback
+ * for the vertical reader and previews.
+ */
+internal fun resolvePdfPageZoomResetViewport(
+    stableHostViewport: Pair<Dp, Dp>?,
+    pageViewport: Pair<Dp, Dp>,
+): Pair<Dp, Dp> = stableHostViewport ?: pageViewport
+
 @OptIn(FlowPreview::class)
 @Suppress("unused")
 @Composable
@@ -227,6 +399,11 @@ internal fun PdfPageComposable(
     ocrHoverHighlights: StableHolder<List<RectF>> = StableHolder(emptyList()),
     onPreSingleTap: ((Offset) -> Boolean)? = null,
     onSingleTap: (Offset?) -> Unit,
+    // Cross-page text selection state (vertical/scrolled readers): while any page shows a
+    // selection/menu, a tap on another page must only dismiss that selection.
+    isSelectionActiveElsewhere: () -> Boolean = { false },
+    onDismissSelectionElsewhere: () -> Unit = {},
+    onSelectionStateChanged: (Boolean) -> Unit = {},
     // Page rich-text cursor placement (native vertical reader): invoked with
     // bitmap-space coords when a tap lands inside page content. Return true
     // to consume (bars stay put while editing). Null everywhere else.
@@ -246,6 +423,13 @@ internal fun PdfPageComposable(
     onTwoFingerSwipe: (direction: Int) -> Unit = {},
     placeholderBitmap: Bitmap? = null,
     isZoomEnabled: Boolean = true,
+    // Host viewport that governs zoom-reset decisions. Pages in the paginated
+    // reader shrink to an aspect-fitted page-turn sheet at fit zoom and grow to
+    // the full slot while zoomed, so their own bounds are a layout detail, not
+    // a reader viewport change. Passing the pager slot keeps that layout swap
+    // from resetting an in-progress zoom. Null falls back to this page's bounds
+    // (vertical reader, previews).
+    zoomResetViewport: Pair<Dp, Dp>? = null,
     // Shared spread zoom camera (2-page paginated mode): the zoom transform
     // lives on the spread Row's graphicsLayer, so the per-page scale/offset
     // state cannot describe the visible region. When set, the high-res tile
@@ -385,6 +569,8 @@ internal fun PdfPageComposable(
     val currentOnSingleTap by rememberUpdatedState(onSingleTap)
     val currentOnRichTextTap by rememberUpdatedState(onRichTextTap)
     val currentOnPreSingleTap by rememberUpdatedState(onPreSingleTap)
+    val latestIsSelectionActiveElsewhere by rememberUpdatedState(isSelectionActiveElsewhere)
+    val latestOnDismissSelectionElsewhere by rememberUpdatedState(onDismissSelectionElsewhere)
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     val currentOnDoubleTapDragZoomStart by rememberUpdatedState(onDoubleTapDragZoomStart)
     val currentOnDoubleTapDragZoom by rememberUpdatedState(onDoubleTapDragZoom)
@@ -397,14 +583,6 @@ internal fun PdfPageComposable(
     val latestOffset by rememberUpdatedState(offset)
 
     var eraserPosition by remember { mutableStateOf<Offset?>(null) }
-
-    SideEffect {
-        if (drawingState?.currentAnnotation?.pageIndex == pageIndex) {
-            Timber.tag("PdfDrawPerf").v(
-                "PAGE EFFECTIVE SCALE: Page $pageIndex = $effectiveScale (ZoomEnabled=$isZoomEnabled)"
-            )
-        }
-    }
 
     val isPdfPage = virtualPage == null || virtualPage is VirtualPage.PdfPage
     val pdfPageIndex = (virtualPage as? VirtualPage.PdfPage)?.pdfIndex ?: pageIndex
@@ -539,12 +717,10 @@ internal fun PdfPageComposable(
     }
 
     val backgroundColor = remember(activeTheme, isVerticalScroll) {
-        if (activeTheme.id == "no_theme" || activeTheme.id == "system") {
-            if (isVerticalScroll) Color.White else Color.Black
-        } else if (activeTheme.id == "reverse") {
-            if (isVerticalScroll) Color.Black else Color.White
+        if (isVerticalScroll) {
+            resolvePdfVerticalPageBackgroundColor(activeTheme)
         } else {
-            activeTheme.backgroundColor
+            pdfPaginatedViewerBackgroundColor(activeTheme)
         }
     }
     val textureBitmap = remember(activeTheme.textureId) {
@@ -579,19 +755,35 @@ internal fun PdfPageComposable(
     val latestInputScale by rememberUpdatedState(inputScale)
 
     val screenToContentCoordinates: (Offset) -> Offset = { screenOffset ->
-        val screenCenter = Offset(canvasWidthPx.floatValue / 2f, canvasHeightPx.floatValue / 2f)
-        val pCanvas = ((screenOffset - inputOffset - screenCenter) / inputScale) + screenCenter
-        val contentOffset = pCanvas - Offset(centeringOffsetX, centeringOffsetY)
-        contentOffset
+        pdfPageScreenToContentPoint(
+            screen = screenOffset,
+            canvasWidth = canvasWidthPx.floatValue,
+            canvasHeight = canvasHeightPx.floatValue,
+            pageCentering = Offset(centeringOffsetX, centeringOffsetY),
+            cameraScale = inputScale,
+            cameraOffset = inputOffset,
+        )
     }
 
     val contentToScreenCoordinates: (Offset) -> Offset = { contentOffset ->
-        val pCanvas = contentOffset + Offset(centeringOffsetX, centeringOffsetY)
-        val screenCenter = Offset(canvasWidthPx.floatValue / 2f, canvasHeightPx.floatValue / 2f)
-        val screenOffset = (pCanvas - screenCenter) * inputScale + screenCenter + inputOffset
-        screenOffset
+        pdfPageContentToScreenPoint(
+            content = contentOffset,
+            canvasWidth = canvasWidthPx.floatValue,
+            canvasHeight = canvasHeightPx.floatValue,
+            pageCentering = Offset(centeringOffsetX, centeringOffsetY),
+            cameraScale = inputScale,
+            cameraOffset = inputOffset,
+        )
     }
+    // Call the delegate inside the gesture loop. Copying it into a local first
+    // freezes the camera at detector start and makes zoomed pagination ink land
+    // under an old scale/offset.
     val latestScreenToContentCoordinates by rememberUpdatedState(screenToContentCoordinates)
+    // Live mirrors for the ink gesture detector. It must not be keyed on these:
+    // a restart mid-stroke (the page bitmap settling on a large document, the
+    // scroll flag flipping) would drop the tail of the stroke in flight.
+    val latestBitmapWidthPx by rememberUpdatedState(actualBitmapWidthPx)
+    val latestBitmapHeightPx by rememberUpdatedState(actualBitmapHeightPx)
     var isOneHandZooming by remember(targetPageId) { mutableStateOf(false) }
     val latestIsOneHandZooming by rememberUpdatedState(isOneHandZooming)
 
@@ -600,6 +792,9 @@ internal fun PdfPageComposable(
     var animatingBubbleIndex by remember(targetPageId) { mutableIntStateOf(-1) }
     val bubbleExpansionProgress = remember(targetPageId) { Animatable(0f) }
     var isDetectingBubbles by remember(targetPageId) { mutableStateOf(false) }
+    // Last bubble-zoom mode seen by the detection effect. Editing it must never
+    // recompose: it only feeds the on -> off transition check in that effect.
+    var bubbleZoomWasModeActive by remember(targetPageId) { mutableStateOf(false) }
     var expandedBubbleRender by remember(targetPageId) { mutableStateOf<ExpandedBubbleRender?>(null) }
     val currentDetectedBubbles by rememberUpdatedState(detectedBubbles)
     val currentExpandedBubbleIndex by rememberUpdatedState(expandedBubbleIndex)
@@ -630,16 +825,26 @@ internal fun PdfPageComposable(
     ) {
         Timber.tag("BubbleZoom").d("LaunchedEffect triggered. modeActive=$isBubbleZoomModeActive, activePage=$isActivePage, hasBitmap=${bitmapState != null}, dims=${actualBitmapWidthPx}x${actualBitmapHeightPx}")
 
-        if (isBubbleZoomModeActive && isActivePage && isPdfPage && bitmapState != null && actualBitmapWidthPx > 0 && actualBitmapHeightPx > 0) {
+        // The cleanup below may only run on an on -> off transition of bubble zoom.
+        // This effect also re-runs whenever the page re-renders (bitmap refit, tile
+        // swap, permission grant); resetting the camera on those runs silently undid
+        // a live pinch/double-tap zoom. Tracked outside the effect so the transition
+        // survives the key churn, and kept off Compose state because nothing in
+        // composition reads it.
+        val wasBubbleZoomModeActive = bubbleZoomWasModeActive
+        bubbleZoomWasModeActive = isBubbleZoomModeActive
+
+        val bubbleBitmap = bitmapState
+        if (isBubbleZoomModeActive && isActivePage && isPdfPage && bubbleBitmap != null && actualBitmapWidthPx > 0 && actualBitmapHeightPx > 0) {
             Timber.tag("BubbleZoom").d("Conditions met. Starting detection...")
             isDetectingBubbles = true
             try {
-                val rawBubbles = onDetectBubbles(pdfPageIndex, bitmapState!!)
+                val rawBubbles = onDetectBubbles(pdfPageIndex, bubbleBitmap)
                 Timber.tag("BubbleZoom").d("Detection complete. Found ${rawBubbles.size} raw bubbles.")
 
                 // NEW: Scale bubbles down from render bitmap space to logical screen space
-                val scaleX = actualBitmapWidthPx.toFloat() / bitmapState!!.width.toFloat()
-                val scaleY = actualBitmapHeightPx.toFloat() / bitmapState!!.height.toFloat()
+                val scaleX = actualBitmapWidthPx.toFloat() / bubbleBitmap.width.toFloat()
+                val scaleY = actualBitmapHeightPx.toFloat() / bubbleBitmap.height.toFloat()
 
                 val logicalBubbles = rawBubbles.map { b ->
                     b.copy(bounds = android.graphics.RectF(
@@ -669,6 +874,7 @@ internal fun PdfPageComposable(
             if (
                 shouldResetPdfZoomAfterBubbleZoomCleanup(
                     isBubbleZoomModeActive = isBubbleZoomModeActive,
+                    wasBubbleZoomModeActive = wasBubbleZoomModeActive,
                     scale = scale,
                     isVerticalScroll = isVerticalScroll,
                     isZoomEnabled = isZoomEnabled,
@@ -748,6 +954,20 @@ internal fun PdfPageComposable(
     var selectionMethodUsed by remember { mutableStateOf(PdfSelectionMethod.PDFIUM) }
     var ocrSelectionSymbolIndices by remember(targetPageId) { mutableStateOf<Pair<Int, Int>?>(null) }
     var allOcrSymbolsForSelection by remember(targetPageId) { mutableStateOf<List<OcrSymbolInfo>>(emptyList()) }
+    val hasActiveSelectionUi by remember(targetPageId, selectionCharRange, ocrSelectionSymbolIndices) {
+        derivedStateOf {
+            customMenuState != null ||
+                selectionCharRange.value != null ||
+                ocrSelectionSymbolIndices != null
+        }
+    }
+    val latestOnSelectionStateChanged by rememberUpdatedState(onSelectionStateChanged)
+    LaunchedEffect(hasActiveSelectionUi) {
+        latestOnSelectionStateChanged(hasActiveSelectionUi)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnSelectionStateChanged(false) }
+    }
 
     var highlightedTextScreenRects by remember(targetPageId) { mutableStateOf<List<Rect>>(emptyList()) }
     val ttsHighlightColor = Color(0xFFFFECB3).copy(alpha = 0.4f)
@@ -799,8 +1019,13 @@ internal fun PdfPageComposable(
         withContext(Dispatchers.IO) {
             try {
                 pdfDocumentItem.openPage(pdfPageIndex)?.use { page ->
+                    val growth = PDF_HIGHLIGHT_RECT_TRUNCATION_COMPENSATION_PX
                     val mapped = userHighlights.map { highlight ->
-                        val screenRects = highlight.bounds.mapNotNull { pdfRectF ->
+                        val screenRects = highlight.bounds.map { pdfRectF ->
+                            // mapRectToDevice returns an android.graphics.Rect, so each edge is
+                            // truncated toward zero and can lose up to 1px of the last glyph. Grow
+                            // by a pixel so the highlight always covers its full range instead of
+                            // stopping just short of the final character.
                             page.mapRectToDevice(
                                 startX = 0,
                                 startY = 0,
@@ -808,7 +1033,14 @@ internal fun PdfPageComposable(
                                 sizeY = actualBitmapHeightPx,
                                 rotate = currentPageRotation,
                                 coords = pdfRectF
-                            ).takeIf { it.width() > 0 && it.height() > 0 }
+                            ).let { mapped ->
+                                Rect(
+                                    mapped.left - growth,
+                                    mapped.top - growth,
+                                    mapped.right + growth,
+                                    mapped.bottom + growth,
+                                )
+                            }
                         }
                         highlight to screenRects
                     }
@@ -1383,6 +1615,7 @@ internal fun PdfPageComposable(
                             tilesToRenderIds.forEach { tileId ->
                                 if (!isActive) return@forEach
 
+                                PdfiumEngineProvider.awaitBackgroundPdfiumTurn()
                                 yield()
 
                                 val row = tileId / cols
@@ -1720,97 +1953,41 @@ internal fun PdfPageComposable(
         withContext(Dispatchers.IO) {
             var localPage: ReaderPage? = null
             var localTextPage: ReaderTextPage? = null
+            val mappedScreenRects = try {
+                PdfiumEngineProvider.withPdfium {
+                    val pageToUse: ReaderPage
+                    val textPageToUse: ReaderTextPage
 
-            try {
-                val pageToUse: ReaderPage
-                val textPageToUse: ReaderTextPage
-
-                if (providedPage != null && providedTextPage != null) {
-                    pageToUse = providedPage
-                    textPageToUse = providedTextPage
-                } else {
-                    localPage = doc.openPage(pageIdx)
-                    localTextPage = localPage?.openTextPage()
-                    if (localPage == null || localTextPage == null) {
-                        withContext(Dispatchers.Main) {
-                            selectedWordScreenRects = emptyList()
-                            startHandleContentPosition.value = null
-                            endHandleContentPosition.value = null
+                    if (providedPage != null && providedTextPage != null) {
+                        pageToUse = providedPage
+                        textPageToUse = providedTextPage
+                    } else {
+                        val openedPage = doc.openPage(pageIdx)
+                        localPage = openedPage
+                        val openedTextPage = openedPage?.openTextPage()
+                        localTextPage = openedTextPage
+                        if (openedPage == null || openedTextPage == null) {
+                            return@withPdfium emptyList()
                         }
-                        return@withContext
-                    }
-                    pageToUse = localPage
-                    textPageToUse = localTextPage
-                }
-
-                val (startIndex, endIndex) = charRange
-                if (startIndex >= endIndex) {
-                    withContext(Dispatchers.Main) {
-                        selectedWordScreenRects = emptyList()
-                        startHandleContentPosition.value = null
-                        endHandleContentPosition.value = null
-                    }
-                    return@withContext
-                }
-
-                val length = endIndex - startIndex
-                val wordPdfRectsF =
-                    textPageToUse.textPageGetRectsForRanges(intArrayOf(startIndex, length))?.map {
-                        it.rect
-                    } ?: emptyList()
-
-                if (wordPdfRectsF.isNotEmpty()) {
-                    val mappedScreenRects = wordPdfRectsF.mapNotNull { pdfRectF ->
-                        val screenRect = pageToUse.mapRectToDevice(
-                            startX = 0,
-                            startY = 0,
-                            sizeX = currentBitmapWidth,
-                            sizeY = currentBitmapHeight,
-                            rotate = rotation,
-                            coords = pdfRectF
-                        )
-                        if (screenRect.width() > 0 && screenRect.height() > 0) screenRect
-                        else {
-                            Timber.d(
-                                "updateSelectionVisuals: Filtering out invalid screen rect: $screenRect"
-                            )
-                            null
-                        }
+                        pageToUse = openedPage
+                        textPageToUse = openedTextPage
                     }
 
-                    withContext(Dispatchers.Main) {
-                        selectedWordScreenRects = mappedScreenRects
-
-                        if (mappedScreenRects.isNotEmpty()) {
-                            val firstRect = mappedScreenRects.first()
-                            val lastRect = mappedScreenRects.last()
-
-                            startHandleContentPosition.value =
-                                Offset(firstRect.left.toFloat(), firstRect.bottom.toFloat())
-                            endHandleContentPosition.value =
-                                Offset(lastRect.right.toFloat(), lastRect.bottom.toFloat())
-                        } else {
-                            selectedWordScreenRects = emptyList()
-                            startHandleContentPosition.value = null
-                            endHandleContentPosition.value = null
-                        }
-                    }
-                } else {
-                    withContext(Dispatchers.Main) {
-                        selectedWordScreenRects = emptyList()
-                        startHandleContentPosition.value = null
-                        endHandleContentPosition.value = null
-                    }
+                    computePdfSelectionScreenRects(
+                        page = pageToUse,
+                        textPage = textPageToUse,
+                        charRange = charRange,
+                        bitmapWidth = currentBitmapWidth,
+                        bitmapHeight = currentBitmapHeight,
+                        rotation = rotation
+                    )
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Timber.e(e, "Error updating selection visuals for page $pageIdx, range $charRange: $e")
-                withContext(Dispatchers.Main) {
-                    selectedWordScreenRects = emptyList()
-                    startHandleContentPosition.value = null
-                    endHandleContentPosition.value = null
-                }
+                emptyList()
             } finally {
-                if (providedPage == null && providedTextPage == null) {
+                if (localTextPage != null || localPage != null) {
                     withContext(NonCancellable) {
                         try {
                             localTextPage?.close()
@@ -1821,6 +1998,21 @@ internal fun PdfPageComposable(
                         } catch (_: Exception) {
                         }
                     }
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                selectedWordScreenRects = mappedScreenRects
+                if (mappedScreenRects.isNotEmpty()) {
+                    val firstRect = mappedScreenRects.first()
+                    val lastRect = mappedScreenRects.last()
+                    startHandleContentPosition.value =
+                        Offset(firstRect.left.toFloat(), firstRect.bottom.toFloat())
+                    endHandleContentPosition.value =
+                        Offset(lastRect.right.toFloat(), lastRect.bottom.toFloat())
+                } else {
+                    startHandleContentPosition.value = null
+                    endHandleContentPosition.value = null
                 }
             }
         }
@@ -1985,14 +2177,16 @@ internal fun PdfPageComposable(
                         val dragWorker = coroutineScope.launch(Dispatchers.IO) {
                             var pageForDrag: ReaderPage? = null
                             var textPageForDrag: ReaderTextPage? = null
+                            var pageCharCountForDrag = 0
 
+                            PdfiumEngineProvider.beginForegroundInteraction()
                             try {
-                                if (selectionMethodUsed == PdfSelectionMethod.PDFIUM) {
-                                    if (isPdfPage) {
-                                        pageForDrag = pdfDocumentItem.openPage(
-                                            pdfPageIndex
-                                        )
+                                if (selectionMethodUsed == PdfSelectionMethod.PDFIUM && isPdfPage) {
+                                    PdfiumEngineProvider.withPdfium {
+                                        pageForDrag = pdfDocumentItem.openPage(pdfPageIndex)
                                         textPageForDrag = pageForDrag?.openTextPage()
+                                        pageCharCountForDrag =
+                                            textPageForDrag?.textPageCountChars() ?: 0
                                     }
                                 }
 
@@ -2075,150 +2269,65 @@ internal fun PdfPageComposable(
                                             // PDFIUM Logic
                                             val pDrag = pageForDrag
                                             val tDrag = textPageForDrag
-                                            if (pDrag != null && tDrag != null) {
+                                            val dragHandle = activeDraggingHandle
+                                            val currentRange = selectionCharRange.value
+                                            if (pDrag != null && tDrag != null &&
+                                                dragHandle != null && currentRange != null
+                                            ) {
                                                 val touchInContentCoords =
-                                                    screenToContentCoordinates(
-                                                        dragPosition
+                                                    screenToContentCoordinates(dragPosition)
+                                                val update = PdfiumEngineProvider.withPdfium {
+                                                    resolvePdfiumDragSelectionUpdate(
+                                                        page = pDrag,
+                                                        textPage = tDrag,
+                                                        touchInContent = touchInContentCoords,
+                                                        pageCharCount = pageCharCountForDrag,
+                                                        currentRange = currentRange,
+                                                        activeHandle = dragHandle,
+                                                        bitmapWidth = actualBitmapWidthPx,
+                                                        bitmapHeight = actualBitmapHeightPx,
+                                                        rotation = currentPageRotation
                                                     )
-
-                                                val pdfCoords = pDrag.mapDeviceCoordsToPage(
-                                                    startX = 0,
-                                                    startY = 0,
-                                                    sizeX = actualBitmapWidthPx,
-                                                    sizeY = actualBitmapHeightPx,
-                                                    rotate = currentPageRotation,
-                                                    deviceX = touchInContentCoords.x.toInt(),
-                                                    deviceY = touchInContentCoords.y.toInt()
-                                                )
-                                                val charTolerance = 10.0
-
-                                                var charIndexForUpdate =
-                                                    tDrag.textPageGetCharIndexAtPos(
-                                                        x = pdfCoords.x.toDouble(),
-                                                        y = pdfCoords.y.toDouble(),
-                                                        xTolerance = charTolerance,
-                                                        yTolerance = charTolerance
-                                                    )
-
-                                                if (charIndexForUpdate == -1 && activeDraggingHandle != null) {
-                                                    val pageWidthPdfUnits =
-                                                        pDrag.getPageWidthPoint()
-                                                    val wideSearchXTolerance =
-                                                        pageWidthPdfUnits.toDouble()
-                                                    var ySearchCoordinate = pdfCoords.y.toDouble()
-
-                                                    val currentRange = selectionCharRange.value
-                                                    if (currentRange != null) {
-                                                        val pageTotalChars =
-                                                            tDrag.textPageCountChars()
-                                                        if (pageTotalChars > 0) {
-                                                            val anchorCharIndex =
-                                                                if (activeDraggingHandle == Handle.START) {
-                                                                    currentRange.first
-                                                                } else {
-                                                                    (currentRange.second - 1).coerceAtLeast(
-                                                                        0
-                                                                    )
-                                                                }
-                                                            if (anchorCharIndex in 0..<pageTotalChars) {
-                                                                val anchorCharBox =
-                                                                    tDrag.textPageGetCharBox(
-                                                                        anchorCharIndex
-                                                                    )
-                                                                if (anchorCharBox != null) {
-                                                                    ySearchCoordinate =
-                                                                        ((anchorCharBox.top + anchorCharBox.bottom) / 2.0)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    val wideSearchYTolerance = charTolerance * 1.5
-                                                    if (wideSearchXTolerance > 0) {
-                                                        charIndexForUpdate =
-                                                            tDrag.textPageGetCharIndexAtPos(
-                                                                x = pdfCoords.x.toDouble(),
-                                                                y = ySearchCoordinate,
-                                                                xTolerance = wideSearchXTolerance,
-                                                                yTolerance = wideSearchYTolerance
-                                                            )
-                                                    }
                                                 }
-
-                                                if (charIndexForUpdate != -1) {
-                                                    val pageCharCount =
-                                                        tDrag.textPageCountChars()
-
-                                                    val currentRange = selectionCharRange.value
-                                                    if (currentRange != null) {
-                                                        val sharedHandle = when (val activeHandle = activeDraggingHandle) {
-                                                            Handle.START -> PdfSelectionHandle.START
-                                                            Handle.END -> PdfSelectionHandle.END
-                                                            null -> null
-                                                        }
-                                                        val update = sharedHandle?.let {
-                                                            PdfTextSelectionEngine.extendRange(
-                                                                pageCharCount = pageCharCount,
-                                                                current = PdfTextSelectionRange(
-                                                                    currentRange.first,
-                                                                    currentRange.second
-                                                                ),
-                                                                activeHandle = it,
-                                                                newCharIndex = charIndexForUpdate
-                                                            )
-                                                        }
-                                                        val newHandle = when (update?.activeHandle) {
-                                                            PdfSelectionHandle.START -> Handle.START
-                                                            PdfSelectionHandle.END -> Handle.END
-                                                            null -> activeDraggingHandle
-                                                        }
-                                                        val newRange = update?.range?.let { it.start to it.end }
-
-                                                        withContext(
-                                                            Dispatchers.Main
-                                                        ) {
-                                                            if (newHandle != null) activeDraggingHandle =
-                                                                newHandle
-                                                            if (newRange != null) selectionCharRange.value =
-                                                                newRange
-
-                                                            updateSelectionVisuals(
-                                                                pdfDocumentItem,
-                                                                pageIndex,
-                                                                selectionCharRange.value,
-                                                                actualBitmapWidthPx,
-                                                                actualBitmapHeightPx,
-                                                                currentPageRotation,
-                                                                providedPage = pageForDrag,
-                                                                providedTextPage = textPageForDrag
-                                                            )
-
-                                                            // Magnifier update
-                                                            val currentActiveHandleForMagnifier =
-                                                                activeDraggingHandle
-                                                            val rects = selectedWordScreenRects
-                                                            if (rects.isNotEmpty()) {
-                                                                val relevantRect =
-                                                                    when (currentActiveHandleForMagnifier) {
-                                                                        Handle.START -> rects.first()
-                                                                        Handle.END -> rects.last()
-                                                                        null -> null
-                                                                    }
-                                                                val handleContentPosToFollow =
-                                                                    when (currentActiveHandleForMagnifier) {
-                                                                        Handle.START -> startHandleContentPosition.value
-                                                                        Handle.END -> endHandleContentPosition.value
-                                                                        null -> null
-                                                                    }
-
-                                                                if (relevantRect != null && handleContentPosToFollow != null) {
-                                                                    magnifierBitmapCenterTarget =
-                                                                        Offset(
-                                                                            x = handleContentPosToFollow.x,
-                                                                            y = relevantRect.exactCenterY()
-                                                                        )
+                                                if (update != null) {
+                                                    withContext(Dispatchers.Main) {
+                                                        activeDraggingHandle = update.activeHandle
+                                                        selectionCharRange.value = update.range
+                                                        selectedWordScreenRects = update.screenRects
+                                                        if (update.screenRects.isNotEmpty()) {
+                                                            val firstRect = update.screenRects.first()
+                                                            val lastRect = update.screenRects.last()
+                                                            startHandleContentPosition.value =
+                                                                Offset(
+                                                                    firstRect.left.toFloat(),
+                                                                    firstRect.bottom.toFloat()
+                                                                )
+                                                            endHandleContentPosition.value =
+                                                                Offset(
+                                                                    lastRect.right.toFloat(),
+                                                                    lastRect.bottom.toFloat()
+                                                                )
+                                                            val relevantRect =
+                                                                when (activeDraggingHandle) {
+                                                                    Handle.START -> firstRect
+                                                                    Handle.END -> lastRect
+                                                                    null -> null
                                                                 }
+                                                            val handleContentPos =
+                                                                when (activeDraggingHandle) {
+                                                                    Handle.START -> startHandleContentPosition.value
+                                                                    Handle.END -> endHandleContentPosition.value
+                                                                    null -> null
+                                                                }
+                                                            if (relevantRect != null && handleContentPos != null) {
+                                                                magnifierBitmapCenterTarget = Offset(
+                                                                    x = handleContentPos.x,
+                                                                    y = relevantRect.exactCenterY()
+                                                                )
                                                             }
+                                                        } else {
+                                                            startHandleContentPosition.value = null
+                                                            endHandleContentPosition.value = null
                                                         }
                                                     }
                                                 }
@@ -2227,11 +2336,21 @@ internal fun PdfPageComposable(
                                     }
                                 }
                             } catch (e: Exception) {
+                                if (e is CancellationException) throw e
                                 Timber.e(e, "Error during handle drag worker")
                             } finally {
-                                withContext(Dispatchers.IO) {
-                                    textPageForDrag?.close()
-                                    pageForDrag?.close()
+                                PdfiumEngineProvider.endForegroundInteraction()
+                                withContext(NonCancellable) {
+                                    withContext(Dispatchers.IO) {
+                                        try {
+                                            textPageForDrag?.close()
+                                        } catch (_: Exception) {
+                                        }
+                                        try {
+                                            pageForDrag?.close()
+                                        } catch (_: Exception) {
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2253,12 +2372,16 @@ internal fun PdfPageComposable(
                                         var textPageForMenu: ReaderTextPage? = null
                                         try {
                                             val text = withContext(Dispatchers.IO) {
-                                                pageForMenu = pdfDocumentItem.openPage(pdfPageIndex)
-                                                textPageForMenu = pageForMenu?.openTextPage()
-                                                textPageForMenu?.textPageGetText(
-                                                    currentRange.first,
-                                                    currentRange.second - currentRange.first
-                                                )
+                                                PdfiumEngineProvider.withPdfiumForegroundInteraction {
+                                                    PdfiumEngineProvider.withPdfium {
+                                                        pageForMenu = pdfDocumentItem.openPage(pdfPageIndex)
+                                                        textPageForMenu = pageForMenu?.openTextPage()
+                                                        textPageForMenu?.textPageGetText(
+                                                            currentRange.first,
+                                                            currentRange.second - currentRange.first
+                                                        )
+                                                    }
+                                                }
                                             }
                                             if (!text.isNullOrBlank()) {
                                                 val combinedRect = Rect(selectedWordScreenRects.first())
@@ -2381,77 +2504,94 @@ internal fun PdfPageComposable(
                                     }
 
                                     var pdfiumSelectionSuccessful = false
-                                    withContext(Dispatchers.IO) {
-                                        tempPage = pdfDocumentItem.openPage(pdfPageIndex)
-                                        tempTextPage = tempPage?.openTextPage()
-
-                                        val tPage = tempPage
-                                        val tTextPage = tempTextPage
-                                        if (tPage != null && tTextPage != null) {
-                                            val pdfCoords = tPage.mapDeviceCoordsToPage(
-                                                startX = 0,
-                                                startY = 0,
-                                                sizeX = actualBitmapWidthPx,
-                                                sizeY = actualBitmapHeightPx,
-                                                rotate = currentPageRotation,
-                                                deviceX = touchInContentCoords.x.toInt(),
-                                                deviceY = touchInContentCoords.y.toInt()
-                                            )
-                                            val charTolerance = 5.0
-                                            val charIndex = tTextPage.textPageGetCharIndexAtPos(
-                                                x = pdfCoords.x.toDouble(),
-                                                y = pdfCoords.y.toDouble(),
-                                                xTolerance = charTolerance,
-                                                yTolerance = charTolerance
-                                            )
-
-                                            if (charIndex != -1) {
-                                                val pageCharCount = tTextPage.textPageCountChars()
-                                                val wordBoundaries = findWordBoundaries(
-                                                    tTextPage, charIndex, pageCharCount
-                                                )
-
-                                                if (wordBoundaries != null) {
-                                                    withContext(Dispatchers.Main) {
-                                                        selectionMethodUsed = PdfSelectionMethod.PDFIUM
-                                                        selectionCharRange.value = wordBoundaries
-                                                    }
-                                                    updateSelectionVisuals(
-                                                        pdfDocumentItem,
-                                                        pdfPageIndex,
-                                                        wordBoundaries,
-                                                        actualBitmapWidthPx,
-                                                        actualBitmapHeightPx,
-                                                        currentPageRotation,
-                                                        providedPage = tPage,
-                                                        providedTextPage = tTextPage
-                                                    )
-                                                    withContext(Dispatchers.Main) {
-                                                        if (selectionCharRange.value != null && selectedWordScreenRects.isNotEmpty()) {
-                                                            val currentRange = selectionCharRange.value!!
-                                                            val text = withContext(Dispatchers.IO) {
-                                                                tTextPage.textPageGetText(
-                                                                    currentRange.first,
-                                                                    currentRange.second - currentRange.first
-                                                                )
-                                                            }
-                                                            if (!text.isNullOrBlank()) {
-                                                                val combinedRect = Rect(selectedWordScreenRects.first())
-                                                                selectedWordScreenRects.forEach { combinedRect.union(it) }
-
-                                                                customMenuState = CustomPdfMenuState(
-                                                                    selectedText = text,
-                                                                    anchorRect = combinedRect,
-                                                                    charRange = currentRange
-                                                                )
-                                                                pdfiumSelectionSuccessful = true
-                                                                Timber.d(
-                                                                    "Long press: PDFIUM selection successful. Menu: ${customMenuState?.anchorRect}"
-                                                                )
-                                                            }
-                                                        }
-                                                    }
+                                    val pdfiumSelection = withContext(Dispatchers.IO) {
+                                        PdfiumEngineProvider.withPdfiumForegroundInteraction {
+                                            PdfiumEngineProvider.withPdfium {
+                                                val openedPage = pdfDocumentItem.openPage(pdfPageIndex)
+                                                tempPage = openedPage
+                                                val openedTextPage = openedPage?.openTextPage()
+                                                tempTextPage = openedTextPage
+                                                if (openedPage == null || openedTextPage == null) {
+                                                    return@withPdfium null
                                                 }
+
+                                                val pdfCoords = openedPage.mapDeviceCoordsToPage(
+                                                    startX = 0,
+                                                    startY = 0,
+                                                    sizeX = actualBitmapWidthPx,
+                                                    sizeY = actualBitmapHeightPx,
+                                                    rotate = currentPageRotation,
+                                                    deviceX = touchInContentCoords.x.toInt(),
+                                                    deviceY = touchInContentCoords.y.toInt()
+                                                )
+                                                val charTolerance = 5.0
+                                                val charIndex = openedTextPage.textPageGetCharIndexAtPos(
+                                                    x = pdfCoords.x.toDouble(),
+                                                    y = pdfCoords.y.toDouble(),
+                                                    xTolerance = charTolerance,
+                                                    yTolerance = charTolerance
+                                                )
+                                                if (charIndex == -1) return@withPdfium null
+
+                                                val pageCharCount = openedTextPage.textPageCountChars()
+                                                val wordBoundaries = findWordBoundaries(
+                                                    openedTextPage, charIndex, pageCharCount
+                                                ) ?: return@withPdfium null
+                                                val screenRects = computePdfSelectionScreenRects(
+                                                    page = openedPage,
+                                                    textPage = openedTextPage,
+                                                    charRange = wordBoundaries,
+                                                    bitmapWidth = actualBitmapWidthPx,
+                                                    bitmapHeight = actualBitmapHeightPx,
+                                                    rotation = currentPageRotation
+                                                )
+                                                val selectedText = if (screenRects.isNotEmpty()) {
+                                                    openedTextPage.textPageGetText(
+                                                        wordBoundaries.first,
+                                                        wordBoundaries.second - wordBoundaries.first
+                                                    )
+                                                } else {
+                                                    null
+                                                }
+                                                PdfLongPressSelection(
+                                                    range = wordBoundaries,
+                                                    screenRects = screenRects,
+                                                    text = selectedText
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (pdfiumSelection != null) {
+                                        val selection = pdfiumSelection
+                                        withContext(Dispatchers.Main) {
+                                            selectionMethodUsed = PdfSelectionMethod.PDFIUM
+                                            selectionCharRange.value = selection.range
+                                            selectedWordScreenRects = selection.screenRects
+                                            if (selection.screenRects.isNotEmpty()) {
+                                                val firstRect = selection.screenRects.first()
+                                                val lastRect = selection.screenRects.last()
+                                                startHandleContentPosition.value =
+                                                    Offset(firstRect.left.toFloat(), firstRect.bottom.toFloat())
+                                                endHandleContentPosition.value =
+                                                    Offset(lastRect.right.toFloat(), lastRect.bottom.toFloat())
+                                                val text = selection.text
+                                                if (!text.isNullOrBlank()) {
+                                                    val combinedRect = Rect(firstRect)
+                                                    selection.screenRects.forEach { combinedRect.union(it) }
+                                                    customMenuState = CustomPdfMenuState(
+                                                        selectedText = text,
+                                                        anchorRect = combinedRect,
+                                                        charRange = selection.range
+                                                    )
+                                                    pdfiumSelectionSuccessful = true
+                                                    Timber.d(
+                                                        "Long press: PDFIUM selection successful. Menu: ${customMenuState?.anchorRect}"
+                                                    )
+                                                }
+                                            } else {
+                                                startHandleContentPosition.value = null
+                                                endHandleContentPosition.value = null
                                             }
                                         }
                                     }
@@ -2638,7 +2778,6 @@ internal fun PdfPageComposable(
                 actualBitmapWidthPx,
                 actualBitmapHeightPx,
                 customMenuState,
-                selectionCharRange.value,
                 pageLinks,
                 centeringOffsetX,
                 centeringOffsetY,
@@ -2702,6 +2841,40 @@ internal fun PdfPageComposable(
                     Timber.tag(PDF_ONE_HAND_ZOOM_TRACE_TAG).d(
                         "page.onTap page=$pageIndex vertical=$isVerticalScroll offset=$tapOffset"
                     )
+                    val localSelectionActive = customMenuState != null ||
+                        selectionCharRange.value != null ||
+                        ocrSelectionSymbolIndices != null
+                    if (localSelectionActive) {
+                        // Android-benchmark selection menu dismissal: a tap outside the menu only
+                        // clears the selection/menu. It must not toggle the bars, turn the page or
+                        // activate links/highlights/annotations/text boxes under the finger.
+                        Timber.tag(PDF_ONE_HAND_ZOOM_TRACE_TAG).d(
+                            "page.onTap.clearSelectionOrMenu page=$pageIndex vertical=$isVerticalScroll"
+                        )
+                        customMenuState = null
+                        selectionCharRange.value = null
+                        ocrSelectionSymbolIndices = null
+                        coroutineScope.launch {
+                            updateSelectionVisuals(
+                                pdfDocumentItem,
+                                pdfPageIndex,
+                                null,
+                                actualBitmapWidthPx,
+                                actualBitmapHeightPx,
+                                currentPageRotation,
+                            )
+                        }
+                        return@tapDetector
+                    }
+                    if (latestIsSelectionActiveElsewhere()) {
+                        // A selection/menu is open on another page: this tap dismisses it instead
+                        // of performing its own tap action (bars toggle, page turn, link, ...).
+                        Timber.tag(PDF_ONE_HAND_ZOOM_TRACE_TAG).d(
+                            "page.onTap.dismissSelectionElsewhere page=$pageIndex vertical=$isVerticalScroll"
+                        )
+                        latestOnDismissSelectionElsewhere()
+                        return@tapDetector
+                    }
                     if (currentOnPreSingleTap?.invoke(tapOffset) == true) {
                         Timber.tag(PDF_ONE_HAND_ZOOM_TRACE_TAG).d(
                             "page.onTap.preSingleTapConsumed page=$pageIndex vertical=$isVerticalScroll"
@@ -2908,31 +3081,10 @@ internal fun PdfPageComposable(
                             return@launch
                         }
 
-                        val wasMenuVisible = customMenuState != null
-                        val wasSelectionVisible = selectionCharRange.value != null || ocrSelectionSymbolIndices != null
-
-                        if (wasMenuVisible || wasSelectionVisible) {
-                            Timber.tag(PDF_ONE_HAND_ZOOM_TRACE_TAG).d(
-                                "page.onTap.clearSelectionOrMenu page=$pageIndex vertical=$isVerticalScroll " +
-                                    "menu=$wasMenuVisible selection=$wasSelectionVisible"
-                            )
-                            customMenuState = null
-                            selectionCharRange.value = null
-                            ocrSelectionSymbolIndices = null
-                            updateSelectionVisuals(
-                                pdfDocumentItem,
-                                pdfPageIndex,
-                                null,
-                                actualBitmapWidthPx,
-                                actualBitmapHeightPx,
-                                currentPageRotation,
-                            )
-                        } else {
-                            Timber.tag(PDF_ONE_HAND_ZOOM_TRACE_TAG).d(
-                                "page.onTap.singleTap page=$pageIndex vertical=$isVerticalScroll"
-                            )
-                            currentOnSingleTap(tapOffset)
-                        }
+                        Timber.tag(PDF_ONE_HAND_ZOOM_TRACE_TAG).d(
+                            "page.onTap.singleTap page=$pageIndex vertical=$isVerticalScroll"
+                        )
+                        currentOnSingleTap(tapOffset)
                     }
                 },
                     onQuickDoubleTap = quickDoubleTap@{ tapOffset ->
@@ -3141,11 +3293,23 @@ internal fun PdfPageComposable(
                     var accumulatedPan = Offset.Zero
                     var swipeAccumulatorX = 0f
                     var velocityAccumulator = Offset.Zero
+                    // Once a stylus/eraser is part of this gesture it must never
+                    // become a two-finger page turn, even if the pen is lifted
+                    // before the gesture ends.
+                    var gestureHadStylus = down.type == PointerType.Stylus ||
+                        down.type == PointerType.Eraser
 
                     do {
                         val event = awaitPointerEvent()
                         val canceled = event.changes.any { it.isConsumed }
                         val pointerCount = event.changes.size
+                        val pressedPointers = event.changes.filter { it.pressed }
+                        if (pressedPointers.any {
+                                it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                            }
+                        ) {
+                            gestureHadStylus = true
+                        }
 
                         if (canceled) {
                             Timber.tag(PDF_ONE_HAND_ZOOM_TRACE_TAG).d(
@@ -3260,6 +3424,16 @@ internal fun PdfPageComposable(
                                     }
                                 }
                             } else {
+                                // Two-finger page turns are intentional, but only
+                                // for two actual touch contacts. An extra
+                                // stylus/palm pointer used to qualify too, and a
+                                // horizontal pen stroke then turned the page
+                                // under the user's pen.
+                                val pageTurnEligible =
+                                    sharedPdfPaginationTwoFingerPageTurnEligible(
+                                        pointerTypes = pressedPointers.map { it.type },
+                                        gestureHadStylus = gestureHadStylus,
+                                    )
                                 // scale == 1f: base fit. In landscape the page is fit-to-width and
                                 // overflows vertically, so allow a single-finger VERTICAL pan.
                                 // Horizontal drags stay unconsumed so the pager can turn pages.
@@ -3303,7 +3477,10 @@ internal fun PdfPageComposable(
                                         if (abs(accumulatedZoom - 1f) > 0.05f) {
                                             mode = 2
                                             isPaginationPageGestureActive = true
-                                        } else if (accumulatedPan.getDistance() > touchSlop) {
+                                        } else if (
+                                            pageTurnEligible &&
+                                            accumulatedPan.getDistance() > touchSlop
+                                        ) {
                                             if (abs(accumulatedPan.x) > abs(accumulatedPan.y) * 1.5f) {
                                                 mode = 3
                                                 isPaginationPageGestureActive = true
@@ -3349,15 +3526,22 @@ internal fun PdfPageComposable(
                                             if (it.positionChanged()) it.consume()
                                         }
                                     } else if (mode == 3) {
-                                        swipeAccumulatorX += panChange.x
-                                        if (abs(swipeAccumulatorX) > 70f) {
-                                            val direction = if (swipeAccumulatorX > 0) -1
-                                            else 1
-                                            currentOnTwoFingerSwipe(direction)
+                                        if (!pageTurnEligible) {
+                                            // A stylus arrived mid-gesture, or a
+                                            // pointer lifted/extra one touched:
+                                            // no page turn for this gesture.
                                             mode = 4
-                                        }
-                                        event.changes.forEach {
-                                            if (it.positionChanged()) it.consume()
+                                        } else {
+                                            swipeAccumulatorX += panChange.x
+                                            if (abs(swipeAccumulatorX) > 70f) {
+                                                val direction = if (swipeAccumulatorX > 0) -1
+                                                else 1
+                                                currentOnTwoFingerSwipe(direction)
+                                                mode = 4
+                                            }
+                                            event.changes.forEach {
+                                                if (it.positionChanged()) it.consume()
+                                            }
                                         }
                                     }
                                 }
@@ -3405,7 +3589,9 @@ internal fun PdfPageComposable(
                             )
                         } else {
                             val startOffset = offset
-                            paginationPanFlingJob = coroutineScope.launch {
+                            // Scroll physics outlives "Remove animations"; see
+                            // ScrollPhysicsMotionDurationScale.
+                            paginationPanFlingJob = coroutineScope.launchScrollPhysics {
                                 try {
                                     kotlinx.coroutines.coroutineScope {
                                         launch {
@@ -3440,25 +3626,59 @@ internal fun PdfPageComposable(
             }
             .pointerInput(
                 isEditMode,
-                actualBitmapWidthPx,
-                actualBitmapHeightPx,
-                scale,
-                offset,
-                isScrolling,
                 isVerticalScroll,
                 selectedTool,
                 isStylusOnlyMode,
                 isHighlighterSnapEnabled
             ) {
-                val canDraw = isEditMode && selectedTool != InkType.TEXT && selectedTool != InkType.SELECT && !isScrolling && !isVerticalScroll && actualBitmapWidthPx > 0 && actualBitmapHeightPx > 0
+                // Only gesture *identity* keys restart this detector. Everything
+                // else a stroke can race with is read live (see
+                // latestBitmapWidthPx / latestIsScrolling), because a restart
+                // here would drop the tail of the stroke that was in flight.
 
-                if (!canDraw) {
-                    return@pointerInput
+                val ownsDrawingTool = isEditMode &&
+                    selectedTool != InkType.TEXT &&
+                    selectedTool != InkType.SELECT &&
+                    !isVerticalScroll
+
+                // Tracked outside awaitEachGesture so the teardown handler below
+                // can cancel a stroke that never reached its up event.
+                var strokeInFlight = false
+
+                fun toPagePoint(screenOffset: Offset, timestamp: Long): PdfPoint? {
+                    val widthPx = latestBitmapWidthPx
+                    val heightPx = latestBitmapHeightPx
+                    if (widthPx <= 0 || heightPx <= 0) return null
+                    // Read the up-to-date state per sample, not when this
+                    // pointerInput block starts: after a zoom/pan the page is
+                    // drawn with the new camera while a captured lambda would
+                    // still map through the old one. The detector must not be
+                    // restarted here, or a stroke in flight loses its tail.
+                    val contentPos = latestScreenToContentCoordinates(screenOffset)
+                    return PdfPoint(
+                        x = (contentPos.x / widthPx).coerceIn(0f, 1f),
+                        y = (contentPos.y / heightPx).coerceIn(0f, 1f),
+                        timestamp = timestamp
+                    )
                 }
 
                 try {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+
+                        if (!ownsDrawingTool) {
+                            return@awaitEachGesture
+                        }
+
+                        // A pan owns the touch while it is scrolling, and there
+                        // is no bitmap to normalise against until the page has
+                        // rendered one.
+                        if (latestIsScrolling) {
+                            return@awaitEachGesture
+                        }
+                        if (latestBitmapWidthPx <= 0 || latestBitmapHeightPx <= 0) {
+                            return@awaitEachGesture
+                        }
 
                         Timber.tag("PointerTypeDebug").d("Page $pageIndex: Input Type detected: ${down.type}")
 
@@ -3477,13 +3697,41 @@ internal fun PdfPageComposable(
                             "Page $pageIndex | Type: ${down.type} | isPrimary: ${buttons.isPrimaryPressed} | isSecondary: ${buttons.isSecondaryPressed} | isTertiary: ${buttons.isTertiaryPressed} | buttonsString: $buttons"
                         )
 
-                        val isEraserOverride = down.type == PointerType.Eraser || (down.type == PointerType.Stylus && (currentEvent.buttons.isSecondaryPressed || currentEvent.buttons.isPrimaryPressed || stylusButtonHovering))
+                        var isEraserOverride = sharedPdfIsEraserOverride(
+                            pointerType = down.type,
+                            stylusButtonPressed = buttons.isSecondaryPressed ||
+                                buttons.isPrimaryPressed ||
+                                stylusButtonHovering
+                        )
                         isStylusEraserOverride = isEraserOverride
 
                         val dragPointerId = down.id
                         val startPos = down.position
                         var dragStarted = false
                         val touchSlop = viewConfiguration.touchSlop
+
+                        // Samples seen while the gesture is still inside the
+                        // touch slop. They belong to the stroke, so they are held
+                        // here and flushed the moment the slop trips instead of
+                        // being thrown away.
+                        val slopPendingSamples = mutableListOf<SharedPdfInkSample>()
+                        var lastEmittedPosition: Offset? = down.position
+                        val eventTimeOrigin = sharedPdfInkEventTimeOrigin(
+                            epochMillis = System.currentTimeMillis(),
+                            uptimeMillis = down.uptimeMillis
+                        )
+
+                        fun feedSample(sample: SharedPdfInkSample) {
+                            if (selectedTool == InkType.ERASER || isEraserOverride) {
+                                eraserPosition = sample.position
+                            }
+                            if (!strokeInFlight) return
+                            val point = toPagePoint(
+                                sample.position,
+                                eventTimeOrigin + sample.eventTimeMillis
+                            ) ?: return
+                            onDraw(point, isEraserOverride)
+                        }
 
                         if (selectedTool == InkType.ERASER || isEraserOverride) {
                             eraserPosition = down.position
@@ -3492,10 +3740,25 @@ internal fun PdfPageComposable(
                         while (true) {
                             val event = awaitPointerEvent()
 
+                            // A scroll that started mid-stroke means the gesture
+                            // became a pan; the partial ink is not a stroke the
+                            // reader should keep.
+                            if (latestIsScrolling) {
+                                if (dragStarted) {
+                                    drawingState?.onDrawCancel()
+                                    strokeInFlight = false
+                                }
+                                isDrawingStroke = false
+                                eraserPosition = null
+                                isStylusEraserOverride = false
+                                return@awaitEachGesture
+                            }
+
                             if (event.changes.size > 1) {
                                 if (dragStarted) {
                                     drawingState?.onDrawCancel()
                                 }
+                                strokeInFlight = false
                                 eraserPosition = null
                                 isStylusEraserOverride = false
                                 isDrawingStroke = false
@@ -3506,6 +3769,7 @@ internal fun PdfPageComposable(
                                 it.id == dragPointerId
                             }
                             if (change == null) {
+                                strokeInFlight = false
                                 isDrawingStroke = false
                                 return@awaitEachGesture
                             }
@@ -3513,17 +3777,14 @@ internal fun PdfPageComposable(
                             if (change.changedToUp()) {
                                 change.consume()
                                 if (!dragStarted) {
-                                    val contentPos = screenToContentCoordinates(startPos)
-                                    val normX =
-                                        (contentPos.x / actualBitmapWidthPx).coerceIn(0f, 1f)
-                                    val normY =
-                                        (contentPos.y / actualBitmapHeightPx).coerceIn(0f, 1f)
-
-                                    onDrawStart(PdfPoint(normX, normY), isEraserOverride)
-                                    onDrawEnd()
+                                    toPagePoint(startPos, eventTimeOrigin + down.uptimeMillis)?.let {
+                                        onDrawStart(it, isEraserOverride)
+                                        onDrawEnd()
+                                    }
                                 } else {
                                     onDrawEnd()
                                 }
+                                strokeInFlight = false
                                 eraserPosition = null
                                 isStylusEraserOverride = false
                                 // Resume tile rendering only after the post-stroke
@@ -3542,68 +3803,74 @@ internal fun PdfPageComposable(
                                 return@awaitEachGesture
                             }
 
-                            if (change.positionChanged()) {
-                                val dist = (change.position - startPos).getDistance()
-
-                                if (!dragStarted) {
-                                    if (dist > touchSlop) {
-                                        dragStarted = true
-
-                                        val startContentPos = screenToContentCoordinates(startPos)
-                                        val startNormX =
-                                            (startContentPos.x / actualBitmapWidthPx).coerceIn(
-                                                0f, 1f
-                                            )
-                                        val startNormY =
-                                            (startContentPos.y / actualBitmapHeightPx).coerceIn(
-                                                0f, 1f
-                                            )
-                                        onDrawStart(
-                                            PdfPoint(startNormX, startNormY), isEraserOverride
-                                        )
-
-                                        val currContentPos = screenToContentCoordinates(
-                                            change.position
-                                        )
-                                        val currNormX =
-                                            (currContentPos.x / actualBitmapWidthPx).coerceIn(
-                                                0f, 1f
-                                            )
-                                        val currNormY =
-                                            (currContentPos.y / actualBitmapHeightPx).coerceIn(
-                                                0f, 1f
-                                            )
-                                        onDraw(PdfPoint(currNormX, currNormY), isEraserOverride)
-
-                                        if (selectedTool == InkType.ERASER || isEraserOverride) {
-                                            eraserPosition = change.position
-                                        }
-                                        change.consume()
-                                    }
-                                } else {
-                                    val currContentPos = screenToContentCoordinates(
-                                        change.position
-                                    )
-                                    val currNormX =
-                                        (currContentPos.x / actualBitmapWidthPx).coerceIn(0f, 1f)
-                                    val currNormY =
-                                        (currContentPos.y / actualBitmapHeightPx).coerceIn(0f, 1f)
-                                    onDraw(PdfPoint(currNormX, currNormY), isEraserOverride)
-
-                                    if (selectedTool == InkType.ERASER || isEraserOverride) {
-                                        eraserPosition = change.position
-                                    }
-                                    change.consume()
-                                }
+                            // Shared parity (SharedMobilePdfRendering): the barrel
+                            // button is re-read every event, so pressing it
+                            // mid-stroke switches to the eraser instead of
+                            // waiting for the next stroke.
+                            if (!isEraserOverride && down.type == PointerType.Stylus &&
+                                sharedPdfStylusBarrelPressed(event)
+                            ) {
+                                isEraserOverride = true
+                                isStylusEraserOverride = true
                             }
+
+                            if (!change.pressed) continue
+
+                            // A single change can carry a whole batch of
+                            // coalesced samples; only the last one is in
+                            // `position`. Feed all of them, or the curve between
+                            // two of them is drawn as a chord.
+                            val samples = sharedPdfInkSamplesForChange(
+                                historical = change.historical.map {
+                                    SharedPdfInkSample(it.position, it.uptimeMillis)
+                                },
+                                current = SharedPdfInkSample(
+                                    change.position,
+                                    change.uptimeMillis
+                                ),
+                                lastEmittedPosition = lastEmittedPosition,
+                                minDistancePx = SHARED_PDF_INK_MIN_SAMPLE_DISTANCE_PX
+                            )
+                            if (samples.isEmpty()) continue
+
+                            if (!dragStarted) {
+                                slopPendingSamples.addAll(samples)
+                                val travelled = (samples.last().position - startPos).getDistance()
+                                if (travelled <= touchSlop) continue
+
+                                // The gesture became a stroke: anchor it at the
+                                // down, then replay everything it travelled
+                                // through so the entry curve is not a chord.
+                                dragStarted = true
+                                val startPoint = toPagePoint(
+                                    startPos,
+                                    eventTimeOrigin + down.uptimeMillis
+                                )
+                                if (startPoint == null) {
+                                    strokeInFlight = false
+                                    isDrawingStroke = false
+                                    return@awaitEachGesture
+                                }
+                                onDrawStart(startPoint, isEraserOverride)
+                                strokeInFlight = true
+                                slopPendingSamples.forEach { feedSample(it) }
+                                slopPendingSamples.clear()
+                            } else {
+                                samples.forEach { feedSample(it) }
+                            }
+                            lastEmittedPosition = samples.last().position
+                            change.consume()
                         }
-                        // The gesture loop exited without a return: pointer went
-                        // up outside change handling. Resume tile rendering.
-                        isDrawingStroke = false
                     }
                 } finally {
                     // Gesture detector torn down (key change / disposal). Tile
-                    // rendering must never stay frozen across detector restarts.
+                    // rendering must never stay frozen across detector restarts,
+                    // and a stroke that never reached its up event must not stay
+                    // open in the shared drawing state.
+                    if (strokeInFlight) {
+                        drawingState?.onDrawCancel()
+                        strokeInFlight = false
+                    }
                     isDrawingStroke = false
                     eraserPosition = null
                     isStylusEraserOverride = false
@@ -3706,18 +3973,21 @@ internal fun PdfPageComposable(
             }
         }
 
-        var previousLockedViewportSize by remember { mutableStateOf<Pair<Dp, Dp>?>(null) }
+        var previousZoomResetViewport by remember { mutableStateOf<Pair<Dp, Dp>?>(null) }
+        val currentZoomResetViewport = resolvePdfPageZoomResetViewport(
+            stableHostViewport = zoomResetViewport,
+            pageViewport = this@BoxWithConstraints.maxWidth to this@BoxWithConstraints.maxHeight,
+        )
 
         LaunchedEffect(
-            pageIndex, this@BoxWithConstraints.maxWidth, this@BoxWithConstraints.maxHeight,
-            isScrollLocked, lockedState
+            pageIndex, currentZoomResetViewport, isScrollLocked, lockedState
         ) {
-            val currentViewportSize = this@BoxWithConstraints.maxWidth to this@BoxWithConstraints.maxHeight
-            val previousViewportSize = previousLockedViewportSize
+            val currentViewportSize = currentZoomResetViewport
+            val previousViewportSize = previousZoomResetViewport
             val orientationChanged = previousViewportSize != null &&
                 (previousViewportSize.first > previousViewportSize.second) !=
                 (currentViewportSize.first > currentViewportSize.second)
-            previousLockedViewportSize = currentViewportSize
+            previousZoomResetViewport = currentViewportSize
 
             if (isScrollLocked && !isVerticalScroll) {
                 if (orientationChanged) {
@@ -3999,6 +4269,7 @@ internal fun PdfPageComposable(
                     var localBitmap: Bitmap? = null
                     try {
                         val renderResult = withContext(Dispatchers.IO) {
+                            PdfiumEngineProvider.awaitBackgroundPdfiumTurn()
                             val rawPageCount = pdfDocumentItem.getPageCount()
                             if (pdfPageIndex >= rawPageCount) {
                                 Timber.w(

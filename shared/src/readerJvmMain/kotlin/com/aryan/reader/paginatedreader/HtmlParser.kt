@@ -27,7 +27,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
@@ -80,6 +82,45 @@ private val semanticBlockDescendantTags = setOf(
     "main"
 )
 private val forcedStandaloneSemanticTags = setOf("img", "svg", "math-placeholder", "hr", "table")
+/**
+ * `display` values that lay an otherwise inline element out as its own block.
+ * `inline-block`, `inline-flex`, `inline-grid` and `contents` keep it on the
+ * current line, so they are deliberately absent.
+ */
+/**
+ * Whether a container must keep its own box instead of being flattened into its
+ * children's blocks.
+ *
+ * A container that only declares `margin` counts. Flattening it dropped the box
+ * and with it the gesture that says "this is a quotation": `blockquote { margin:
+ * 1.2em 0 1.2em 1.6em }` became an ordinary paragraph, and so did every pulling
+ * quote or poem laid out with `margin-left`.
+ */
+private fun hasOwnBoxStyles(style: CssStyle): Boolean {
+    val block = style.blockStyle
+    return block.backgroundColor.isSpecified ||
+        block.borderTop != null ||
+        block.borderRight != null ||
+        block.borderBottom != null ||
+        block.borderLeft != null ||
+        block.padding != BoxBorders() ||
+        block.margin != BoxBorders() ||
+        block.borderTopLeftRadius > 0.dp ||
+        block.borderTopRightRadius > 0.dp ||
+        block.borderBottomRightRadius > 0.dp ||
+        block.borderBottomLeftRadius > 0.dp
+}
+
+private val blockBreakingInlineDisplays = setOf(
+    "block",
+    "flow-root",
+    "list-item",
+    "flex",
+    "grid",
+    "table",
+    "table-row",
+    "table-cell"
+)
 /** Inline math spans emitted by the Markdown pipeline (md4c `$...$`). */
 private val inlineMathSpanTags = setOf("span.math-inline", "span.math-display")
 private val nonRenderableHtmlTags = setOf("script", "style", "noscript", "template")
@@ -221,15 +262,16 @@ private fun OptimizedCssRules.sortedForMatching(): SortedCssRuleBuckets {
         return mapValues { (_, rules) -> rules.sortedWith(cssRuleCascadeComparator) }
     }
 
-    fun Map<String, List<CssRule>>.sortedTagValues(): Map<String, List<CssRule>> {
+    /** Bucket keys are matched case-insensitively, as HTML tag and class names are. */
+    fun Map<String, List<CssRule>>.sortedCaseInsensitiveValues(): Map<String, List<CssRule>> {
         return entries
             .groupBy({ it.key.lowercase() }, { it.value })
             .mapValues { (_, groupedRules) -> groupedRules.flatten().sortedWith(cssRuleCascadeComparator) }
     }
 
     return SortedCssRuleBuckets(
-        byTag = byTag.sortedTagValues(),
-        byClass = byClass.sortedValues(),
+        byTag = byTag.sortedCaseInsensitiveValues(),
+        byClass = byClass.sortedCaseInsensitiveValues(),
         byId = byId.sortedValues(),
         otherComplex = otherComplex.sortedWith(cssRuleCascadeComparator)
     )
@@ -302,6 +344,10 @@ private class SemanticHtmlParser(
         document.select("script, style, noscript, template").remove()
 
         val body = document.body()
+        // Every block records the `line-height` it ultimately inherits, so the reader
+        // can keep it after the font size moves — the base style's own leading is only
+        // Episteme's fallback for a book that declares none, not the book's.
+        inheritedLineHeight = textStyle.lineHeight
         return parseContainer(
             body,
             getElementStyle(body)
@@ -311,12 +357,34 @@ private class SemanticHtmlParser(
     }
 
     /**
+     * The `line-height` a block inherits when its own rules declare none: the style the
+     * chapter is parsed with, overlaid by what an ancestor declared, which is plain CSS
+     * inheritance.
+     */
+    private var inheritedLineHeight: TextUnit = TextUnit.Unspecified
+
+    /** [style] stamped with the publication's leading; see [CssStyle.withPublicationLineHeight]. */
+    private fun lineHeightAnnotated(style: CssStyle): CssStyle {
+        val annotated = style.withPublicationLineHeight(
+            inheritedLineHeight = inheritedLineHeight,
+            fontSize = textStyle.fontSize
+        )
+        style.paragraphStyle.lineHeight.takeIf { it.isSpecified }?.let { inheritedLineHeight = it }
+        return annotated
+    }
+
+    /**
      * Computes a structural CFI-style path from this element up to (excluding) the body element.
      *
-     * The per-parent "meaningful children" lookup is cached: every element in a chapter walks the
-     * same ancestor chain, and re-filtering each ancestor's children (previously with an
-     * allocating per-text-node whitespace normalization) made parsing quadratic on large
-     * documents and showed up in ANR traces.
+     * Android benchmark parity (app/src/main/assets/epub_reader.js
+     * getCfiPathForElement): siblings are ELEMENT nodes only, text nodes are
+     * folded into the trailing `:charOffset`. Including non-blank TextNodes
+     * here shifted every `/4/...` step vs the legacy WebView and broke
+     * cross-mode CFI resolution, so this stays element-only.
+     *
+     * The per-parent element-children lookup is cached: every element in a
+     * chapter walks the same ancestor chain, and re-filtering each ancestor's
+     * children made parsing quadratic on large documents (ANR traces).
      */
     private fun Element.getCfiPath(): String {
         val path = mutableListOf<Int>()
@@ -324,9 +392,7 @@ private class SemanticHtmlParser(
         while (currentNode != null && (currentNode !is Element || currentNode.tagName() != "body")) {
             val parent = currentNode.parent() ?: break
             val children = cfiMeaningfulChildrenCache.getOrPut(parent) {
-                parent.childNodes().filter { node ->
-                    node is Element || (node is TextNode && !node.isBlank())
-                }
+                parent.childNodes().filter { node -> node is Element }
             }
             val nodeIndex = children.indexOf(currentNode)
             if (nodeIndex == -1) {
@@ -388,6 +454,30 @@ private class SemanticHtmlParser(
         return semanticBlockDescendantCache[this] == true
     }
 
+    /**
+     * An inline element that the stylesheet promotes to a block box. Browsers
+     * break the line before and after such a box, but this engine renders the
+     * heading or paragraph it lives in as a single run, so the break has to be
+     * written into the text. Block *tags* never reach here (they are parsed as
+     * blocks), and `inline-block`/`inline-flex` stay on the line by definition.
+     */
+    private fun isBlockBreakingInlineElement(element: Element, inheritedStyle: CssStyle): Boolean {
+        if (element.isBlock || element.tagName().lowercase() in nonRenderableHtmlTags) return false
+        val display = getElementStyle(element, inheritedStyle.customProperties).display
+        return display?.trim()?.lowercase() in blockBreakingInlineDisplays
+    }
+
+    /**
+     * Cheap guard before computing an inline element's style: only a rule or an
+     * inline style that declares `display` can promote it to a block box. Rules
+     * are cached per element, so ordinary inline runs cost one lookup here.
+     */
+    private fun Element.mayDeclareDisplay(): Boolean {
+        if (isBlock) return false
+        if (attr("style").contains("display", ignoreCase = true)) return true
+        return rulesForElement(this).any { rule -> rule.style.blockStyle.display != null }
+    }
+
     private fun Element.isEffectivelySemanticBlock(): Boolean {
         if (isInlineMathSpan()) return false
         val tagName = tagName().lowercase()
@@ -407,7 +497,11 @@ private class SemanticHtmlParser(
         inheritedStyle: CssStyle,
         inheritedLinkHref: String? = null
     ): List<SemanticBlock> {
+        // Keywords are resolved before the inheritance merge below, so
+        // `color: inherit` cancels an author color instead of inheriting it as
+        // a literal value.
         val elementOwnStyle = getElementStyle(element, inheritedStyle.customProperties)
+            .resolveCssWideKeywords(inheritedStyle)
         val finalBlockStyle = elementOwnStyle.blockStyle.copy(
             listStyleType = elementOwnStyle.blockStyle.listStyleType ?: inheritedStyle.blockStyle.listStyleType,
             listStyleImage = elementOwnStyle.blockStyle.listStyleImage ?: inheritedStyle.blockStyle.listStyleImage,
@@ -477,8 +571,11 @@ private class SemanticHtmlParser(
         val tagName = element.tagName().lowercase()
         val candidateBuckets = ArrayList<List<CssRule>>(element.classNames().size + 3)
         sortedRuleBuckets.byTag[tagName]?.let(candidateBuckets::add)
+        // HTML class names are case-insensitive, and this stylesheet is authored in
+        // lowercase (user-agent `strong`, book `.noindent`): a document written
+        // `class="NoIndent"` matched no bucket and silently dropped the rule.
         element.classNames().forEach { className ->
-            sortedRuleBuckets.byClass[className]?.let(candidateBuckets::add)
+            sortedRuleBuckets.byClass[className.lowercase()]?.let(candidateBuckets::add)
         }
         element.id().takeIf { it.isNotBlank() }?.let { id ->
             sortedRuleBuckets.byId[id]?.let(candidateBuckets::add)
@@ -541,8 +638,50 @@ private class SemanticHtmlParser(
         val pseudoStyle = rulesForElement(element, pseudoElement).fold(CssStyle()) { acc, rule ->
             acc.merge(rule.style)
         }
-        return inheritedStyle.merge(pseudoStyle).withResolvedFontFamily()
+        return inheritedStyle.pseudoInheritedBase().merge(pseudoStyle)
+            .resolveCssWideKeywords(inheritedStyle)
+            .withResolvedFontFamily()
     }
+
+    /**
+     * The style a box hands to the content it lays out. A box paints its own
+     * background, borders, padding, margin and explicit sizes, so children must
+     * not paint them a second time. Book CSS relies on this: a bubble inside a
+     * window is transparent unless it declares its own background.
+     */
+    private fun CssStyle.withoutOwnBoxModel(): CssStyle = copy(
+        blockStyle = blockStyle.copy(
+            backgroundColor = Color.Unspecified,
+            borderTop = null,
+            borderRight = null,
+            borderBottom = null,
+            borderLeft = null,
+            borderTopLeftRadius = 0.dp,
+            borderTopRightRadius = 0.dp,
+            borderBottomRightRadius = 0.dp,
+            borderBottomLeftRadius = 0.dp,
+            padding = BoxBorders(),
+            margin = BoxBorders(),
+            width = Dp.Unspecified,
+            maxWidth = Dp.Unspecified,
+            height = Dp.Unspecified,
+            minWidth = Dp.Unspecified,
+            minHeight = Dp.Unspecified,
+            maxHeight = Dp.Unspecified
+        )
+    )
+
+    /**
+     * Base for a pseudo-element: it inherits the element's inherited properties
+     * but owns its box. `display` and box properties are not inherited, and the
+     * pseudo's own `display` initial value is `inline`, so the element's box must
+     * be cleared instead of leaking into generated content.
+     */
+    private fun CssStyle.pseudoInheritedBase(): CssStyle =
+        withoutOwnBoxModel().copy(
+            display = null,
+            blockStyle = blockStyle.copy(display = null, position = null, float = null, clear = null)
+        )
 
     private fun CssStyle.withResolvedFontFamily(): CssStyle {
         if (spanStyle.fontFamily != null) return this
@@ -619,35 +758,17 @@ private class SemanticHtmlParser(
         }
 
         if (elementStyle.blockStyle.display == "flex") {
-            val children = element.children().flatMap { child ->
-                parseNodeToSemanticBlocks(child, elementStyle, inheritedLinkHref)
-            }
+            // Reuse the container walker so anonymous text items and generated
+            // content survive; flex children must not repaint the container box.
+            val children = parseContainer(element, elementStyle.withoutOwnBoxModel(), inheritedLinkHref)
             return listOf(SemanticFlexContainer(children, elementStyle, elementId, cfi, blockIndex = nextBlockIndex++))
         }
 
         val result = when (val tagName = element.tagName().lowercase()) {
-            "div", "header", "section", "article", "aside", "main", "footer", "nav", "figure" -> {
-                val hasBoxStyles = elementStyle.blockStyle.backgroundColor.isSpecified ||
-                        elementStyle.blockStyle.borderTop != null ||
-                        elementStyle.blockStyle.borderRight != null ||
-                        elementStyle.blockStyle.borderBottom != null ||
-                        elementStyle.blockStyle.borderLeft != null ||
-                        elementStyle.blockStyle.padding != BoxBorders() ||
-                        elementStyle.blockStyle.borderTopLeftRadius > 0.dp ||
-                        elementStyle.blockStyle.borderTopRightRadius > 0.dp ||
-                        elementStyle.blockStyle.borderBottomRightRadius > 0.dp ||
-                        elementStyle.blockStyle.borderBottomLeftRadius > 0.dp
-
-                if (hasBoxStyles) {
-                    val childStyle = elementStyle.copy(
-                        blockStyle = elementStyle.blockStyle.copy(
-                            backgroundColor = Color.Unspecified,
-                            borderTop = null, borderRight = null, borderBottom = null, borderLeft = null,
-                            padding = BoxBorders(),
-                            margin = BoxBorders()
-                        )
-                    )
-                    val children = parseContainer(element, childStyle, inheritedLinkHref)
+            "div", "header", "section", "article", "aside", "main", "footer", "nav", "figure",
+            "blockquote", "address" -> {
+                if (hasOwnBoxStyles(elementStyle)) {
+                    val children = parseContainer(element, elementStyle.withoutOwnBoxModel(), inheritedLinkHref)
                     listOf(SemanticFlexContainer(children, elementStyle, elementId, cfi, blockIndex = nextBlockIndex++))
                 } else {
                     val children = parseContainer(element, elementStyle, inheritedLinkHref)
@@ -655,6 +776,7 @@ private class SemanticHtmlParser(
                         ?: children
                 }
             }
+
             "svg" -> parseSvgElementToSemantic(element, elementStyle)?.let { listOf(it) } ?: emptyList()
             "table" -> parseTableElementToSemantic(element, elementStyle, inheritedLinkHref)?.let { listOf(it) } ?: emptyList()
             "math-placeholder" -> parseMathPlaceholderToSemantic(element, elementStyle)
@@ -680,27 +802,8 @@ private class SemanticHtmlParser(
                         )
                     )
 
-                    val hasBoxStyles = headerStyle.blockStyle.backgroundColor.isSpecified ||
-                            headerStyle.blockStyle.borderTop != null ||
-                            headerStyle.blockStyle.borderRight != null ||
-                            headerStyle.blockStyle.borderBottom != null ||
-                            headerStyle.blockStyle.borderLeft != null ||
-                            headerStyle.blockStyle.padding != BoxBorders() ||
-                            headerStyle.blockStyle.borderTopLeftRadius > 0.dp ||
-                            headerStyle.blockStyle.borderTopRightRadius > 0.dp ||
-                            headerStyle.blockStyle.borderBottomRightRadius > 0.dp ||
-                            headerStyle.blockStyle.borderBottomLeftRadius > 0.dp
-
-                    if (hasBoxStyles) {
-                        val childStyle = headerStyle.copy(
-                            blockStyle = headerStyle.blockStyle.copy(
-                                backgroundColor = Color.Unspecified,
-                                borderTop = null, borderRight = null, borderBottom = null, borderLeft = null,
-                                padding = BoxBorders(),
-                                margin = BoxBorders()
-                            )
-                        )
-                        val children = parseContainer(element, childStyle, inheritedLinkHref)
+                    if (hasOwnBoxStyles(headerStyle)) {
+                        val children = parseContainer(element, headerStyle.withoutOwnBoxModel(), inheritedLinkHref)
                         listOf(SemanticFlexContainer(children, headerStyle, elementId, cfi, blockIndex = nextBlockIndex++))
                     } else {
                         parseContainer(element, headerStyle, inheritedLinkHref)
@@ -709,7 +812,7 @@ private class SemanticHtmlParser(
                     val (text, spans, rubies) = buildSemanticTextAndSpans(element, elementStyle, inheritedLinkHref)
                     if (text.isNotBlank()) {
                         val level = tagName.substring(1).toIntOrNull() ?: 1
-                        listOf(SemanticHeader(level, text, spans, elementStyle, elementId, cfi, blockIndex = nextBlockIndex++, rubies = rubies))
+                        listOf(SemanticHeader(level, text, spans, lineHeightAnnotated(elementStyle), elementId, cfi, blockIndex = nextBlockIndex++, rubies = rubies))
                     } else emptyList()
                 }
             }
@@ -722,7 +825,7 @@ private class SemanticHtmlParser(
                 } else {
                     val (text, spans, rubies) = buildSemanticTextAndSpans(element, elementStyle, inheritedLinkHref)
                     if (text.isNotBlank()) {
-                        listOf(SemanticParagraph(text, spans, elementStyle, elementId, cfi, blockIndex = nextBlockIndex++, rubies = rubies))
+                        listOf(SemanticParagraph(text, spans, lineHeightAnnotated(elementStyle), elementId, cfi, blockIndex = nextBlockIndex++, rubies = rubies))
                     } else emptyList()
                 }
             }
@@ -866,7 +969,7 @@ private class SemanticHtmlParser(
                 SemanticParagraph(
                     text = chunk.text,
                     spans = chunk.spans,
-                    style = style,
+                    style = lineHeightAnnotated(style),
                     elementId = elementId.takeIf { chunkIndex == 0 },
                     cfi = cfi,
                     startCharOffsetInSource = chunk.startCharOffsetInSource,
@@ -875,6 +978,69 @@ private class SemanticHtmlParser(
                 )
             }
         }
+    }
+
+    /** Container display values that make `::before`/`::after` generate their own block. */
+    private val blockLevelPseudoDisplays = setOf("block", "flex", "grid", "table", "list-item", "flow-root")
+
+    private fun CssStyle.isBlockLevelPseudoDisplay(): Boolean =
+        display?.trim()?.lowercase() in blockLevelPseudoDisplays
+
+    /**
+     * Materializes a container's `::before`/`::after` declaration together with the
+     * style it renders in. Returns null when the pseudo has no content or is hidden.
+     */
+    private fun generatedPseudoText(
+        element: Element,
+        inheritedStyle: CssStyle,
+        pseudoElement: String
+    ): Pair<String, CssStyle>? {
+        val pseudoStyle = getPseudoElementStyle(element, pseudoElement, inheritedStyle)
+        if (pseudoStyle.display == "none") return null
+        val raw = materializeCssGeneratedContent(pseudoStyle.content) { attribute ->
+            element.attr(attribute).ifBlank { null }
+        } ?: return null
+        val collapsed = when (pseudoStyle.whiteSpace) {
+            "pre", "pre-wrap", "break-spaces" -> raw
+            else -> raw.replace(whiteSpaceCollapseRegex, " ")
+        }.trim()
+        if (collapsed.isEmpty()) return null
+        val transformed = when (pseudoStyle.textTransform) {
+            "uppercase" -> collapsed.uppercase()
+            "lowercase" -> collapsed.lowercase()
+            "capitalize" -> collapsed.capitalizeWords()
+            else -> collapsed
+        }
+        return transformed.takeIf { it.isNotBlank() }?.let { it to pseudoStyle }
+    }
+
+    private fun generatedPseudoParagraph(
+        pseudoElement: String,
+        text: String,
+        pseudoStyle: CssStyle,
+        inheritedStyle: CssStyle
+    ): SemanticParagraph {
+        val resolvedStyle = pseudoStyle.resolveFontSizeAgainst(inheritedStyle).withResolvedFontFamily()
+        return SemanticParagraph(
+            text = text,
+            spans = listOf(
+                SemanticSpan(
+                    start = 0,
+                    end = text.length,
+                    style = resolvedStyle,
+                    linkHref = null,
+                    tag = "::$pseudoElement",
+                    elementId = null
+                )
+            ),
+            // Generated content is not part of the source text, so it carries no
+            // element id or CFI: anchors keep pointing at the element's own text.
+            style = lineHeightAnnotated(resolvedStyle),
+            elementId = null,
+            cfi = null,
+            startCharOffsetInSource = 0,
+            blockIndex = nextBlockIndex++
+        )
     }
 
     private fun parseContainer(
@@ -886,12 +1052,32 @@ private class SemanticHtmlParser(
         val textNodesBuffer = mutableListOf<Node>()
         val linkHref = element.linkHrefOrNull() ?: inheritedLinkHref
 
-        fun flushTextBuffer() {
-            if (textNodesBuffer.isEmpty()) return
+        // Container ::before/::after were dropped entirely: only inline elements
+        // and paragraph bodies emitted generated content. Block-level generated
+        // text becomes its own block above the children; inline generated text
+        // joins the first/last text run of the container.
+        val beforePseudo = generatedPseudoText(element, style, "before")
+        val afterPseudo = generatedPseudoText(element, style, "after")
+        val blockBeforePseudo = beforePseudo?.takeIf { it.second.isBlockLevelPseudoDisplay() }
+        val blockAfterPseudo = afterPseudo?.takeIf { it.second.isBlockLevelPseudoDisplay() }
+        blockBeforePseudo?.let {
+            children.add(generatedPseudoParagraph("before", it.first, it.second, style))
+        }
+        var attachInlineBefore = beforePseudo != null && blockBeforePseudo == null
+        val attachInlineAfter = afterPseudo != null && blockAfterPseudo == null
+
+        fun flushTextBuffer(
+            attachGeneratedBefore: Boolean = false,
+            attachGeneratedAfter: Boolean = false
+        ) {
+            if (textNodesBuffer.isEmpty() && !attachGeneratedBefore && !attachGeneratedAfter) return
             val textChunks = buildSemanticTextAndSpanChunksFromNodes(
                 nodes = textNodesBuffer,
                 rootStyle = style,
-                inheritedLinkHref = linkHref
+                rootElement = element.takeIf { attachGeneratedBefore || attachGeneratedAfter },
+                inheritedLinkHref = linkHref,
+                includeGeneratedBefore = attachGeneratedBefore,
+                includeGeneratedAfter = attachGeneratedAfter
             )
             val containerElementId = element.id().ifBlank { null }
             val containerCfi = element.getCfiPath()
@@ -902,7 +1088,7 @@ private class SemanticHtmlParser(
                     SemanticParagraph(
                         text = chunk.text,
                         spans = chunk.spans,
-                        style = style,
+                        style = lineHeightAnnotated(style),
                         elementId = containerElementId.takeIf { chunkIndex == 0 },
                         cfi = containerCfi,
                         startCharOffsetInSource = chunk.startCharOffsetInSource,
@@ -916,10 +1102,18 @@ private class SemanticHtmlParser(
 
         element.childNodes().forEach { node ->
             if (node is Element) {
-                val isEffectivelyBlock = node.isEffectivelySemanticBlock()
+                // A stylesheet can promote an inline tag to a block box
+                // (`blockquote cite { display: block }` in every Standard Ebooks
+                // title, `<a style="display:block">` chapter links). Those carry
+                // their own alignment and margins, so buffering their text into
+                // the container's paragraph silently dropped the book's layout:
+                // an epigraph's `cite` lost its right alignment.
+                val isEffectivelyBlock = node.isEffectivelySemanticBlock() ||
+                    (node.mayDeclareDisplay() && isBlockBreakingInlineElement(node, style))
 
                 if (isEffectivelyBlock) {
-                    flushTextBuffer()
+                    flushTextBuffer(attachGeneratedBefore = attachInlineBefore)
+                    attachInlineBefore = false
                     children.addAll(parseNodeToSemanticBlocks(node, style, linkHref))
                 } else {
                     textNodesBuffer.add(node)
@@ -929,7 +1123,10 @@ private class SemanticHtmlParser(
             }
         }
 
-        flushTextBuffer()
+        flushTextBuffer(attachGeneratedBefore = attachInlineBefore, attachGeneratedAfter = attachInlineAfter)
+        blockAfterPseudo?.let {
+            children.add(generatedPseudoParagraph("after", it.first, it.second, style))
+        }
         return children
     }
 
@@ -1016,7 +1213,9 @@ private class SemanticHtmlParser(
         rootStyle: CssStyle,
         rootElement: Element? = null,
         inheritedLinkHref: String? = null,
-        excludedNodes: Set<Node> = emptySet()
+        excludedNodes: Set<Node> = emptySet(),
+        includeGeneratedBefore: Boolean = true,
+        includeGeneratedAfter: Boolean = true
     ): List<SemanticTextChunk> {
         val textBuilder = StringBuilder()
         val spans = mutableListOf<SemanticSpan>()
@@ -1148,6 +1347,19 @@ private class SemanticHtmlParser(
             }
         }
 
+        /**
+         * Starts a new line inside the run being built. Whitespace already at the
+         * end of the buffer is dropped so a `<span style="display:block">`
+         * that follows a space does not leave a trailing space on the previous
+         * line; a newline is already a line break, so it is not doubled.
+         */
+        fun appendLineBreak() {
+            while (textBuilder.isNotEmpty() && textBuilder.last().isWhitespace()) {
+                textBuilder.setLength(textBuilder.length - 1)
+            }
+            if (textBuilder.isNotEmpty() && textBuilder.last() != '\n') textBuilder.append('\n')
+        }
+
         fun normalizeTextForWhiteSpace(rawText: String, whiteSpace: String?): String {
             return when (whiteSpace) {
                 "pre", "pre-wrap", "break-spaces" -> rawText
@@ -1270,6 +1482,12 @@ private class SemanticHtmlParser(
                     if (tagName == "br") {
                         appendText("\n"); return
                     }
+                    // An inline element promoted to a block box breaks the line
+                    // before and after itself (CSS 2.1 anonymous block boxes).
+                    // Books split a heading into `<span class="ti-first">` /
+                    // `<span class="ti-second">` blocks to get two lines, so
+                    // without this the parts join into one run.
+                    if (isBlockBreakingInlineElement(node, inheritedStyle)) appendLineBreak()
                     // `<rp>` fallback parens are only meaningful without ruby
                     // support; this engine renders ruby itself, so skip them.
                     if (tagName == "rp") return
@@ -1289,7 +1507,10 @@ private class SemanticHtmlParser(
                     val href = node.linkHrefOrNull()
                         ?: activeSpans.asReversed().firstOrNull { !it.linkHref.isNullOrBlank() }?.linkHref
                         ?: inheritedLinkHref
+                    val breaksBlock = isBlockBreakingInlineElement(node, inheritedStyle)
+                    if (breaksBlock) appendLineBreak()
                     processElementBody(node, inheritedStyle, tagName, newStyle, href, node.id().ifBlank { null }, ::processNode)
+                    if (breaksBlock) appendLineBreak()
                 }
             }
         }
@@ -1394,9 +1615,13 @@ private class SemanticHtmlParser(
 
         processRubyFn = ::processRubyElement
 
-        rootElement?.let { appendGeneratedContent(it, rootStyle, "before") }
+        if (includeGeneratedBefore) {
+            rootElement?.let { appendGeneratedContent(it, rootStyle, "before") }
+        }
         nodes.forEach { processNode(it, rootStyle) }
-        rootElement?.let { appendGeneratedContent(it, rootStyle, "after") }
+        if (includeGeneratedAfter) {
+            rootElement?.let { appendGeneratedContent(it, rootStyle, "after") }
+        }
         flushChunk(trimTrailing = true)
         return chunks
     }
@@ -1546,7 +1771,7 @@ private class SemanticHtmlParser(
             SemanticParagraph(
                 text = readerMissingFigureText(caption),
                 spans = emptyList(),
-                style = elementStyle.withReaderMissingFigure(),
+                style = lineHeightAnnotated(elementStyle.withReaderMissingFigure()),
                 elementId = elementId ?: marker.id().ifBlank { null },
                 cfi = cfi,
                 startCharOffsetInSource = anchor?.startCharOffsetInSource ?: 0,
@@ -1589,7 +1814,7 @@ private class SemanticHtmlParser(
                 val ownItem = SemanticListItem(
                     text = text,
                     spans = spans,
-                    style = itemStyle,
+                    style = lineHeightAnnotated(itemStyle),
                     elementId = child.id().ifBlank { null },
                     cfi = child.getCfiPath(),
                     itemMarkerImage = itemStyle.blockStyle.listStyleImage?.let { resolveImagePath(it) },

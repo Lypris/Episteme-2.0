@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import androidx.compose.ui.graphics.toArgb
 
 class SharedLibrarySnapshotJsonTest {
 
@@ -20,7 +21,6 @@ class SharedLibrarySnapshotJsonTest {
     fun `missing settings use android recent and external-file defaults`() {
         val decoded = SharedLibrarySnapshotJson.decodeOrEmpty("""{"schemaVersion":26}""")
 
-        assertEquals(0, decoded.recentFilesLimit)
         assertEquals("ASK", decoded.externalFileBehavior)
         assertFalse(decoded.isFolderSyncEnabled)
         assertEquals(SortOrder.RECENT, decoded.sortOrder)
@@ -28,6 +28,31 @@ class SharedLibrarySnapshotJsonTest {
         assertEquals(0, decoded.mainScreenStartPage)
         assertEquals(0, decoded.libraryScreenStartPage)
         assertFalse(decoded.hideReaderAi)
+    }
+
+    @Test
+    fun `snapshot json round trips both tab sets and defaults the text set when absent`() {
+        val snapshot = SharedLibrarySnapshot(
+            openTabIds = listOf("pdf-a", "pdf-b"),
+            activeTabBookId = "pdf-b",
+            textOpenTabIds = listOf("epub-a"),
+            activeTextTabBookId = "epub-a",
+        )
+
+        val decoded = SharedLibrarySnapshotJson.decodeOrEmpty(SharedLibrarySnapshotJson.encode(snapshot))
+
+        assertEquals(listOf("pdf-a", "pdf-b"), decoded.openTabIds)
+        assertEquals("pdf-b", decoded.activeTabBookId)
+        assertEquals(listOf("epub-a"), decoded.textOpenTabIds)
+        assertEquals("epub-a", decoded.activeTextTabBookId)
+
+        // Snapshots written before text tabs existed only ever had the fixed-layout set.
+        val legacy = SharedLibrarySnapshotJson.decodeOrEmpty(
+            """{"schemaVersion":26,"openTabIds":["pdf-a"],"activeTabBookId":"pdf-a"}"""
+        )
+        assertEquals(listOf("pdf-a"), legacy.openTabIds)
+        assertEquals(emptyList(), legacy.textOpenTabIds)
+        assertEquals(null, legacy.activeTextTabBookId)
     }
 
     @Test
@@ -40,20 +65,15 @@ class SharedLibrarySnapshotJsonTest {
     }
 
     @Test
-    fun `legacy ios recent limits migrate to nearest android option`() {
-        assertEquals(
-            10,
-            SharedLibrarySnapshotJson.decodeOrEmpty(
-                """{"schemaVersion":26,"recentFilesLimit":12}"""
-            ).recentFilesLimit
+    fun `winter theme preference survives snapshot round trip and defaults on`() {
+        val decoded = SharedLibrarySnapshotJson.decodeOrEmpty(
+            SharedLibrarySnapshotJson.encode(SharedLibrarySnapshot(appWinterThemeEnabled = false))
         )
-        assertEquals(
-            20,
-            SharedLibrarySnapshotJson.decodeOrEmpty(
-                """{"schemaVersion":26,"recentFilesLimit":24}"""
-            ).recentFilesLimit
-        )
+
+        assertFalse(decoded.appWinterThemeEnabled)
+        assertTrue(SharedLibrarySnapshotJson.decodeOrEmpty("""{"schemaVersion":26}""").appWinterThemeEnabled)
     }
+
     @Test
     fun `cloud book tombstones survive snapshot round trip`() {
         val tombstone = CloudBookTombstone(
@@ -218,7 +238,6 @@ class SharedLibrarySnapshotJsonTest {
                 )
             ),
             syncedFolders = listOf(SyncedFolder("C:/Books", "Books", lastScanTime = 12L, allowedFileTypes = setOf(FileType.EPUB, FileType.PDF))),
-            recentFilesLimit = 20,
             isTabsEnabled = true,
             openTabIds = listOf("book"),
             activeTabBookId = "book",
@@ -261,7 +280,12 @@ class SharedLibrarySnapshotJsonTest {
                 bottomToolIds = setOf(ReaderTool.BOOKMARK.id)
             ).sanitized(),
             readerHighlightPalette = ReaderHighlightPalette(
-                colors = listOf(HighlightColor.YELLOW, HighlightColor.CYAN, HighlightColor.CYAN, HighlightColor.WHITE)
+                colors = listOf(
+                    HighlightColor.YELLOW.color.toArgb(),
+                    HighlightColor.CYAN.color.toArgb(),
+                    0xFF123456.toInt(),
+                    HighlightColor.WHITE.color.toArgb()
+                )
             ),
             readerTtsReplacementPreferences = ReaderTtsReplacementPreferences(
                 globalRules = listOf(
@@ -455,5 +479,39 @@ class SharedLibrarySnapshotJsonTest {
             DefaultPdfReaderSettings,
             SharedLibrarySnapshotJson.decodeOrEmpty(raw).pdfReaderDefaultSettings,
         )
+    }
+
+    @Test
+    fun `theme locality survives snapshot round trip and defaults to global`() {
+        val snapshot = SharedLibrarySnapshot(
+            books = listOf(
+                BookItem(
+                    id = "book",
+                    path = null,
+                    type = FileType.EPUB,
+                    displayName = "book.epub",
+                    timestamp = 10L,
+                    readerThemeIsLocal = true,
+                    readerLocalThemeSettings = ReaderSettings(themeId = "dark"),
+                    pdfThemeIsLocal = true,
+                    pdfLocalThemeSettings = ReaderSettings(themeId = "reverse"),
+                )
+            )
+        )
+
+        val decoded = SharedLibrarySnapshotJson.decodeOrEmpty(SharedLibrarySnapshotJson.encode(snapshot))
+        val book = decoded.books.single()
+
+        assertTrue(book.readerThemeIsLocal)
+        assertEquals("dark", book.readerLocalThemeSettings?.themeId)
+        assertTrue(book.pdfThemeIsLocal)
+        assertEquals("reverse", book.pdfLocalThemeSettings?.themeId)
+
+        val legacy = SharedLibrarySnapshotJson.decodeOrEmpty("""{"books":[{"id":"b","displayName":"b","type":"EPUB","timestamp":0}]}""")
+        val legacyBook = legacy.books.single()
+        assertFalse(legacyBook.readerThemeIsLocal)
+        assertEquals(null, legacyBook.readerLocalThemeSettings)
+        assertFalse(legacyBook.pdfThemeIsLocal)
+        assertEquals(null, legacyBook.pdfLocalThemeSettings)
     }
 }

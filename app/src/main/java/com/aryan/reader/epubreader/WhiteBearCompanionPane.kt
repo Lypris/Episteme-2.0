@@ -112,7 +112,9 @@ fun WhiteBearCompanionPane(
 
     // Same gesture layer as the primary pane, zones from this pane's own size.
     val gestureModifier = Modifier.pointerInput(bookId, gestures.enabled, gestures.tapToTurnPages) {
-        val stepPx = 48.dp.toPx()
+        val fontStepPx = 48.dp.toPx()
+        // Brightness moves one percent per step: at night a single percent is visible.
+        val brightnessStepPx = 8.dp.toPx()
         val flipThresholdPx = 56.dp.toPx()
         val slop = viewConfiguration.touchSlop
         awaitEachGesture {
@@ -176,6 +178,7 @@ fun WhiteBearCompanionPane(
                     change.consume()
                     accumulated += change.position.y - lastY
                     lastY = change.position.y
+                    val stepPx = if (zone == 1) fontStepPx else brightnessStepPx
                     while (accumulated <= -stepPx) {
                         accumulated += stepPx
                         if (zone == 1) {
@@ -207,9 +210,9 @@ fun WhiteBearCompanionPane(
         when {
             loadFailed -> Text(
                 if (item?.type == FileType.PDF) {
-                    "PDF companion view is not supported yet — flip to it instead."
+                    androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_split_pdf)
                 } else {
-                    "This book cannot be shown in the split pane."
+                    androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_split_unsupported)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -267,6 +270,12 @@ fun WhiteBearCompanionPane(
                     userHighlights = emptyList(),
                     onHighlightCreated = { _, _, _, _, _ -> },
                     onHighlightDeleted = {},
+                    onHighlightRecolored = { _, _, _ -> },
+                    chapterHighlightIndexes = com.aryan.reader.paginatedreader.rememberChapterHighlightIndexes(
+                        highlights = emptyList(),
+                        chapterBlocks = { null },
+                        onHighlightsRepaired = {},
+                    ),
                     activeHighlightPalette = listOf(0xFFFFEB3B.toInt()),
                     onUpdatePalette = { _, _ -> }
                 )
