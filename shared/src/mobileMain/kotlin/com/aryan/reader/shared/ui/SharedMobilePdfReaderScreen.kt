@@ -5,7 +5,6 @@ import com.aryan.reader.shared.ui.whitebear.MenuRole
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.AnimationVector2D
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
@@ -17,6 +16,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -68,6 +68,7 @@ import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Ai
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bookmark
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Fonts
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -97,14 +99,13 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import com.aryan.reader.shared.ui.whitebear.Button
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.DrawerValue
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import com.aryan.reader.shared.ui.whitebear.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
@@ -113,7 +114,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.MenuDefaults
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import com.aryan.reader.shared.ui.whitebear.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
@@ -149,10 +151,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -179,6 +180,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import com.aryan.reader.shared.chainsForTocEntries
+import com.aryan.reader.shared.filterReaderTocEntries
+import com.aryan.reader.shared.LocalEInkDisplay
+import com.aryan.reader.shared.readerShadowColor
 import com.aryan.reader.shared.SearchResult
 import com.aryan.reader.shared.ui.SharedReaderSearchResultsPanel
 import com.aryan.reader.shared.ui.formatAndroidString
@@ -203,6 +208,8 @@ import com.aryan.reader.shared.CustomFontItem
 import com.aryan.reader.shared.DockLocation
 import com.aryan.reader.shared.ReaderAiFeature
 import com.aryan.reader.shared.ReaderExternalLookupAction
+import com.aryan.reader.shared.ReaderRecapRequest
+import com.aryan.reader.shared.ReaderRecapSection
 import com.aryan.reader.shared.SharedSummaryCache
 import com.aryan.reader.shared.ReaderAiResultState
 import com.aryan.reader.shared.ReaderExtrasState
@@ -249,19 +256,28 @@ import com.aryan.reader.shared.pdf.animatesPagination
 import com.aryan.reader.shared.pdf.PdfZoomCamera
 import com.aryan.reader.shared.pdf.PdfZoomPoint
 import com.aryan.reader.shared.pdf.SharedPdfAnnotationDefaults
+import com.aryan.reader.shared.pdf.SharedPdfAnnotationDockCompactSize
+import com.aryan.reader.shared.pdf.SharedPdfAnnotationDockHeight
+import com.aryan.reader.shared.pdf.SharedPdfFloatingDockHeight
+import com.aryan.reader.shared.pdf.SharedPdfFloatingDockWidth
 import com.aryan.reader.shared.pdf.SharedPdfAnnotationHighlighterTools
 import com.aryan.reader.shared.pdf.SharedPdfAnnotationPenTools
+import com.aryan.reader.shared.pdf.SharedPdfDockSnapLeaveMargin
+import com.aryan.reader.shared.pdf.SharedPdfAnnotationSideRailWidth
 import com.aryan.reader.shared.pdf.SharedPdfSideWheelWidth
 import com.aryan.reader.shared.pdf.SharedPdfSideWheelHeight
 import com.aryan.reader.shared.pdf.isPdfTextDockSideDocked
 import com.aryan.reader.shared.pdf.isPdfTextDockTopAnchored
+import com.aryan.reader.shared.pdf.isSharedPdfAnnotationDockHiddenWhileDrawing
 import com.aryan.reader.shared.pdf.isSharedPdfAnnotationDockInBottomHalf
 import com.aryan.reader.shared.pdf.isSharedPdfAnnotationDockSide
 import com.aryan.reader.shared.pdf.resolveSharedPdfBarDropX
 import com.aryan.reader.shared.pdf.resolveSharedPdfDockSnapLocation
 import com.aryan.reader.shared.pdf.resolveSharedPdfSideWheelClearOfBarBand
 import com.aryan.reader.shared.pdf.resolveSharedPdfSideWheelDropY
+import com.aryan.reader.shared.pdf.sharedPdfPopupClearanceAboveBarPx
 import com.aryan.reader.shared.pdf.sharedPdfPopupMaxHeightDp
+import com.aryan.reader.shared.pdf.sharedPdfSideWheelPopupSidePadPx
 import com.aryan.reader.shared.pdf.isSharedPdfAnnotationDockSticky
 import com.aryan.reader.shared.pdf.launchSharedPdfDockGlide
 import com.aryan.reader.shared.pdf.pdfTextDockKeyboardLiftPx
@@ -312,6 +328,7 @@ import com.aryan.reader.shared.pdf.SharedPdfExportSnapshot
 import com.aryan.reader.shared.pdf.sharedPdfOriginalExportSnapshot
 import com.aryan.reader.shared.pdf.SharedPdfJumpHistory
 import com.aryan.reader.shared.pdf.SharedPdfSearchResult
+import com.aryan.reader.shared.search.SharedLibrarySearchDeepLink
 import com.aryan.reader.shared.pdf.SharedPdfVirtualPage
 import com.aryan.reader.shared.pdf.buildSharedPdfVirtualPageLayout
 import com.aryan.reader.shared.pdf.sharedPdfPdfPageIndexAt
@@ -378,6 +395,8 @@ fun SharedMobilePdfReaderScreen(
     onClosePdfTab: (BookItem) -> Unit = {},
     onBookInfoChange: (BookItem) -> Unit = {},
     knownTags: List<Tag> = emptyList(),
+    /** Opens the same tag editor the library uses; null keeps the info dialog read-only. */
+    onOpenTags: ((BookItem) -> Unit)? = null,
     pdfToolbarPreferences: PdfToolbarPreferences = PdfToolbarPreferences(),
     onPdfToolbarPreferencesChange: (PdfToolbarPreferences) -> Unit = {},
     ocrLanguage: SharedPdfOcrLanguage = SharedPdfOcrLanguage.LATIN,
@@ -400,6 +419,19 @@ fun SharedMobilePdfReaderScreen(
     cloudTtsVoiceId: String = com.aryan.reader.shared.DEFAULT_CLOUD_TTS_SPEAKER_ID,
     onCloudTtsVoiceChange: (String) -> Unit = {},
     onClearCloudTtsCache: () -> Unit = {},
+    // Android benchmark (AiVoicesTab): Fish catalog + favorites + language
+    // filter for the reader TTS sheet. Defaulted; iOS passes live values.
+    cloudFishVoices: List<com.aryan.reader.shared.ReaderFishVoice> = emptyList(),
+    expectCloudFishVoices: Boolean = false,
+    cloudFishVoicesLoading: Boolean = false,
+    favoriteCloudVoiceIds: Set<String> = emptySet(),
+    onToggleFavoriteCloudVoice: (String) -> Unit = {},
+    cloudVoiceLanguage: String? = null,
+    onCloudVoiceLanguageChange: (String) -> Unit = {},
+    onClearCloudVoiceSamples: () -> Unit = {},
+    // Android parity (executeRecapLogic): chained recap with cache
+    // read-through + progress. Null keeps the legacy single-shot path.
+    onAiRecapAction: ((ReaderRecapRequest) -> Unit)? = null,
     onAiAction: (ReaderAiFeature, String) -> Unit = { _, _ -> },
     onAiResultDismiss: () -> Unit = {},
     onOpenAiHub: () -> Unit = {},
@@ -433,6 +465,7 @@ fun SharedMobilePdfReaderScreen(
     initialPdfAutoScrollUseSlider: Boolean = false,
     onPdfAutoScrollUseSliderChange: (Boolean) -> Unit = {},
     onPdfAutoScrollBookChange: (BookItem) -> Unit = {},
+    onPdfThemeBookChange: (BookItem) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
     onSystemUiAppearanceChange: (hidden: Boolean, lightContent: Boolean, backgroundArgb: Long, edgeToEdge: Boolean) -> Unit = { _, _, _, _ -> },
     onSystemUiRelease: () -> Unit = {},
@@ -447,6 +480,7 @@ fun SharedMobilePdfReaderScreen(
     onShowBottomToolbarChange: (Boolean) -> Unit = {},
     isPdfExportBusy: Boolean = false,
     isDebugBuild: Boolean = false,
+    onBannerMessage: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     SharedMobilePdfReaderHost(
         book = book,
@@ -464,6 +498,7 @@ fun SharedMobilePdfReaderScreen(
         onClosePdfTab = onClosePdfTab,
         onBookInfoChange = onBookInfoChange,
         knownTags = knownTags,
+        onOpenTags = onOpenTags,
         pdfToolbarPreferences = pdfToolbarPreferences,
         onPdfToolbarPreferencesChange = onPdfToolbarPreferencesChange,
         initialShowTopToolbar = initialShowTopToolbar,
@@ -491,6 +526,15 @@ fun SharedMobilePdfReaderScreen(
         cloudTtsVoiceId = cloudTtsVoiceId,
         onCloudTtsVoiceChange = onCloudTtsVoiceChange,
         onClearCloudTtsCache = onClearCloudTtsCache,
+        cloudFishVoices = cloudFishVoices,
+        expectCloudFishVoices = expectCloudFishVoices,
+        cloudFishVoicesLoading = cloudFishVoicesLoading,
+        favoriteCloudVoiceIds = favoriteCloudVoiceIds,
+        onToggleFavoriteCloudVoice = onToggleFavoriteCloudVoice,
+        cloudVoiceLanguage = cloudVoiceLanguage,
+        onCloudVoiceLanguageChange = onCloudVoiceLanguageChange,
+        onClearCloudVoiceSamples = onClearCloudVoiceSamples,
+        onAiRecapAction = onAiRecapAction,
         onAiAction = onAiAction,
         onAiResultDismiss = onAiResultDismiss,
         onOpenAiHub = onOpenAiHub,
@@ -526,12 +570,14 @@ fun SharedMobilePdfReaderScreen(
         initialPdfAutoScrollUseSlider = initialPdfAutoScrollUseSlider,
         onPdfAutoScrollUseSliderChange = onPdfAutoScrollUseSliderChange,
         onPdfAutoScrollBookChange = onPdfAutoScrollBookChange,
+        onPdfThemeBookChange = onPdfThemeBookChange,
         onKeepScreenOnChange = onKeepScreenOnChange,
         onSystemUiAppearanceChange = onSystemUiAppearanceChange,
         onSystemUiRelease = onSystemUiRelease,
         modifier = modifier,
         hostConfig = SharedPdfReaderHostConfig.fullScreen(book.id),
         isDebugBuild = isDebugBuild,
+        onBannerMessage = onBannerMessage,
     )
 }
 
@@ -559,6 +605,8 @@ fun SharedMobilePdfReaderHost(
     onClosePdfTab: (BookItem) -> Unit = {},
     onBookInfoChange: (BookItem) -> Unit = {},
     knownTags: List<Tag> = emptyList(),
+    /** Opens the same tag editor the library uses; null keeps the info dialog read-only. */
+    onOpenTags: ((BookItem) -> Unit)? = null,
     pdfToolbarPreferences: PdfToolbarPreferences = PdfToolbarPreferences(),
     onPdfToolbarPreferencesChange: (PdfToolbarPreferences) -> Unit = {},
     ocrLanguage: SharedPdfOcrLanguage = SharedPdfOcrLanguage.LATIN,
@@ -581,6 +629,19 @@ fun SharedMobilePdfReaderHost(
     cloudTtsVoiceId: String = com.aryan.reader.shared.DEFAULT_CLOUD_TTS_SPEAKER_ID,
     onCloudTtsVoiceChange: (String) -> Unit = {},
     onClearCloudTtsCache: () -> Unit = {},
+    // Android benchmark (AiVoicesTab): Fish catalog + favorites + language
+    // filter for the reader TTS sheet. Defaulted; iOS passes live values.
+    cloudFishVoices: List<com.aryan.reader.shared.ReaderFishVoice> = emptyList(),
+    expectCloudFishVoices: Boolean = false,
+    cloudFishVoicesLoading: Boolean = false,
+    favoriteCloudVoiceIds: Set<String> = emptySet(),
+    onToggleFavoriteCloudVoice: (String) -> Unit = {},
+    cloudVoiceLanguage: String? = null,
+    onCloudVoiceLanguageChange: (String) -> Unit = {},
+    onClearCloudVoiceSamples: () -> Unit = {},
+    // Android parity (executeRecapLogic): chained recap with cache
+    // read-through + progress. Null keeps the legacy single-shot path.
+    onAiRecapAction: ((ReaderRecapRequest) -> Unit)? = null,
     onAiAction: (ReaderAiFeature, String) -> Unit = { _, _ -> },
     onAiResultDismiss: () -> Unit = {},
     onOpenAiHub: () -> Unit = {},
@@ -615,6 +676,7 @@ fun SharedMobilePdfReaderHost(
     initialPdfAutoScrollUseSlider: Boolean = false,
     onPdfAutoScrollUseSliderChange: (Boolean) -> Unit = {},
     onPdfAutoScrollBookChange: (BookItem) -> Unit = {},
+    onPdfThemeBookChange: (BookItem) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
     onSystemUiAppearanceChange: (hidden: Boolean, lightContent: Boolean, backgroundArgb: Long, edgeToEdge: Boolean) -> Unit = { _, _, _, _ -> },
     onSystemUiRelease: () -> Unit = {},
@@ -636,6 +698,20 @@ fun SharedMobilePdfReaderHost(
      * debug builds expose the "Try Episteme" demo artwork action.
      */
     isDebugBuild: Boolean = false,
+    /**
+     * Transient confirmation/error text, shown by the host's banner (Android parity: the
+     * benchmark's `showBanner` for page edits and reader errors).
+     */
+    onBannerMessage: (String, Boolean) -> Unit = { _, _ -> },
+    /**
+     * Library inside-files hit to land on. The host opens at the hit's page
+     * (via a book copy carrying it in `lastPageIndex`), pre-loads [query] in
+     * its own search UI, and seeds jump history with [pdfOriginPage] so Back
+     * returns to the saved position. Page hits need no auto-step.
+     * Consumed once via [onLibrarySearchDeepLinkConsumed].
+     */
+    librarySearchDeepLink: SharedLibrarySearchDeepLink? = null,
+    onLibrarySearchDeepLinkConsumed: () -> Unit = {},
 ) {
     val readerSessionKey = hostConfig.sessionKey
     val ownsSystemUi = hostConfig.owns(SharedPdfReaderGlobalResource.SYSTEM_UI)
@@ -650,6 +726,8 @@ fun SharedMobilePdfReaderHost(
     key(readerSessionKey) {
         val pdfCardTitle = book.cardTitle(LocalUsePdfFileNameAsDisplayName.current)
         val initialPage = book.lastPageIndex?.coerceAtLeast(0) ?: 0
+    var isLocalThemeMode by remember(readerSessionKey) { mutableStateOf(book.pdfThemeIsLocal) }
+    var localThemeSettings by remember(readerSessionKey) { mutableStateOf(book.pdfLocalThemeSettings) }
     var readerState by remember(readerSessionKey, initialReaderState) {
         mutableStateOf(
             initialSharedPdfReaderState(
@@ -658,6 +736,8 @@ fun SharedMobilePdfReaderHost(
                 initialPageIndex = initialPage,
                 highlighterPalette = pdfHighlighterPalette,
                 isHighlighterSnapEnabled = pdfHighlighterSnapEnabled,
+                isLocalTheme = book.pdfThemeIsLocal,
+                localThemeSettings = book.pdfLocalThemeSettings,
             )
         )
     }
@@ -737,7 +817,10 @@ fun SharedMobilePdfReaderHost(
         mutableStateOf(readerDefaultSettings.pdfFirstPageStandaloneInSpread)
     }
     var globalTextureTransparency by remember(readerSessionKey) {
-        mutableStateOf(1f - readerDefaultSettings.textureAlpha.coerceIn(0f, 1f))
+        mutableStateOf(
+            if (book.pdfThemeIsLocal) 1f - (book.pdfLocalThemeSettings?.textureAlpha ?: readerDefaultSettings.textureAlpha).coerceIn(0f, 1f)
+            else 1f - readerDefaultSettings.textureAlpha.coerceIn(0f, 1f)
+        )
     }
     var keepScreenOn by remember(readerSessionKey) { mutableStateOf(initialKeepScreenOn) }
     var isStylusOnlyMode by remember(readerSessionKey) { mutableStateOf(initialStylusOnlyMode) }
@@ -762,6 +845,10 @@ fun SharedMobilePdfReaderHost(
     // Android parity: the selection menu's palette (spectrum) button opens the
     // highlight palette editor (HighlightColorPickerDialog).
     var showHighlightPaletteEditor by remember(readerSessionKey) { mutableStateOf(false) }
+    // Text selection state lifted from the per-page overlays: a tap outside a page's canvas or
+    // on another page must dismiss the active selection instead of toggling chrome/turning pages.
+    var textSelectionClearTrigger by remember(readerSessionKey) { mutableStateOf(0L) }
+    val textSelectionActivePages = remember(readerSessionKey) { mutableStateMapOf<Int, Boolean>() }
     // Android parity (AnnotationSettingsRepository.selectedTool survives edit-mode
     // toggles): shared edit mode IS the selected tool (NONE = off), so the last
     // non-NONE tool is remembered here and restored when edit mode reopens —
@@ -919,6 +1006,22 @@ fun SharedMobilePdfReaderHost(
     var pendingTtsStartAtLastChunk by remember(readerSessionKey) { mutableStateOf(false) }
     var pendingTtsPlayWhenReady by remember(readerSessionKey) { mutableStateOf(true) }
     var ttsHighlightBounds by remember(readerSessionKey) { mutableStateOf<List<PdfPageBounds>>(emptyList()) }
+    var lastCloudTtsCompletionCount by remember(readerSessionKey) { mutableStateOf(cloudTtsState.completionCount) }
+    // Pins cloud chaining to this book (engines are app-shared, like EPUB's
+    // ttsSessionBookId): a cloud session finishing in another book must not
+    // hijack this reader's page turn.
+    var pdfCloudTtsBookId by remember(readerSessionKey) { mutableStateOf<String?>(null) }
+    // Clean->raw mapping for the active TTS page (Android indexMap parity).
+    // Chunk offsets are clean-text offsets; highlight must map them back
+    // through this before `rectsForRangeNormalized`, else highlights land on
+    // the wrong glyphs / vanish on hyphenated pages.
+    var ttsProcessed by remember(readerSessionKey) {
+        mutableStateOf<com.aryan.reader.shared.pdf.PdfProcessedText?>(null)
+    }
+    // True when the queued `pendingTtsStart` belongs to a cloud start that is
+    // waiting on the async text session (see toggleCloudTts). Local starts
+    // via requestTts always use the local engine.
+    var pendingTtsCloud by remember(readerSessionKey) { mutableStateOf(false) }
     var lastTtsCompletionCount by remember(readerSessionKey) { mutableStateOf(pdfTts.completionCount) }
     var hasOwnedTts by remember(readerSessionKey) { mutableStateOf(false) }
     LaunchedEffect(readerSessionKey, ownsTts) {
@@ -932,7 +1035,10 @@ fun SharedMobilePdfReaderHost(
             hasOwnedTts = false
             pendingTtsStart = null
             pendingTtsStartAtLastChunk = false
+            pendingTtsCloud = false
+            pdfCloudTtsBookId = null
             ttsHighlightBounds = emptyList()
+            ttsProcessed = null
         }
     }
     val ttsTextSession = rememberPdfTextPageSession(book, ttsPageIndex, pdfPassword)
@@ -1106,6 +1212,11 @@ fun SharedMobilePdfReaderHost(
     val isPdfTtsPlayingOrLoading =
         pdfTts.state == SharedMobileEpubLocalTtsState.SPEAKING || pendingTtsStart != null ||
             cloudTtsState.isLoading || cloudTtsState.isPlaying || cloudTtsState.isPaused
+    // Highlight + page gating (renderers, FAB): a paused local session keeps
+    // its highlight, and cloud speech counts exactly like device speech —
+    // otherwise cloud highlights never reach the page surface.
+    val isPdfTtsHighlightActive = pdfTts.isSessionActive || pendingTtsStart != null ||
+        cloudTtsState.isLoading || cloudTtsState.isPlaying || cloudTtsState.isPaused
     val pdfSliderBottomPadding = sharedMobilePdfSliderBottomPadding(pdfBottomChromePadding, isJumpHistoryVisible)
     // In Always Show mode vertical content is anchored below the status bar
     // so the first page never draws underneath it. In Sync with Menus the
@@ -1145,6 +1256,10 @@ fun SharedMobilePdfReaderHost(
     // allows free drawing like Android; a second concurrent claim is
     // rejected so points from two pages can never interleave in one stroke.
     var activeStrokeOwnerPdfPage by remember(readerSessionKey) { mutableStateOf<Int?>(null) }
+    // True while a pen/highlighter/eraser stroke is down: the annotation dock
+    // hides out of the page's way (Android parity: PdfDrawingState.
+    // isStrokeInProgress) and returns on lift/cancel.
+    var isAnnotationStrokeInProgress by remember(readerSessionKey) { mutableStateOf(false) }
     // Android parity (PdfViewerScreen erasedAnnotationsFromStroke): ink hit by
     // the current erase drag, grouped per page. Live-removed immediately for
     // eraser feedback; recorded as ONE undo step on stroke end.
@@ -1225,7 +1340,10 @@ fun SharedMobilePdfReaderHost(
         if (ownsTts) cloudTts?.stop()
         pendingTtsStart = null
         pendingTtsStartAtLastChunk = false
+        pendingTtsCloud = false
+        pdfCloudTtsBookId = null
         ttsHighlightBounds = emptyList()
+        ttsProcessed = null
     }
 
     fun dispatchNativePdfAction(
@@ -1331,15 +1449,26 @@ fun SharedMobilePdfReaderHost(
         }
     }
 
+    /**
+     * Starts local PDF TTS.
+     *
+     * A null [pageIndex] means "the most visible page" (center-based
+     * `currentPdfHistoryPage()`), not the last committed `readerState.pageIndex`
+     * which lags while scrolling. Toolbar TTS passes null; selection TTS
+     * passes an explicit display page + raw Pdfium char index. [startCharIndex]
+     * is a RAW Pdfium index and is mapped to clean speech text inside
+     * `pageFromRawPdfium` (Android `indexMap` parity).
+     */
     fun requestTts(
-        pageIndex: Int = readerState.pageIndex,
+        pageIndex: Int? = null,
         startCharIndex: Int = 0,
         startAtLastChunk: Boolean = false,
         playWhenReady: Boolean = true
     ) {
         if (!ownsTts) return
         cloudTts?.stop()
-        val target = pageIndex.coerceIn(0, (displayPageCount - 1).coerceAtLeast(0))
+        val target = (pageIndex ?: currentPdfHistoryPage())
+            .coerceIn(0, (displayPageCount - 1).coerceAtLeast(0))
         pdfTts.prepare()
         ttsPageIndex = sharedPdfPdfPageIndexAt(virtualLayout, target)
             ?: sharedPdfNearestPdfPageIndex(virtualLayout, target)
@@ -1357,12 +1486,41 @@ fun SharedMobilePdfReaderHost(
             cloudTtsState.isPlaying || cloudTtsState.isLoading -> controller.pause()
             cloudTtsState.isPaused -> controller.resume()
             else -> {
-                val session = ttsTextSession ?: return
+                // Cloud starts from the most visible page too (not the stale
+                // committed page), honoring a pending selection start when
+                // one was just requested.
+                val targetDisplay = currentPdfHistoryPage()
+                    .coerceIn(0, (displayPageCount - 1).coerceAtLeast(0))
+                val targetPdf = sharedPdfPdfPageIndexAt(virtualLayout, targetDisplay)
+                    ?: sharedPdfNearestPdfPageIndex(virtualLayout, targetDisplay)
+                    ?: targetDisplay.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+                val session = ttsTextSession?.takeIf { ttsPageIndex == targetPdf }
+                ttsPageIndex = targetPdf
+                navigateToPage(targetDisplay, recordHistory = false, reason = PdfNavigationReason.TTS)
+                if (session == null) {
+                    // Text session for the new page loads async; queue the
+                    // cloud start behind it like the local path.
+                    pendingTtsStart = pendingTtsStart ?: 0
+                    pendingTtsStartAtLastChunk = false
+                    pendingTtsCloud = true
+                    return
+                }
                 pdfTts.stop()
-                val source = session.textForRange(0, session.pageCharCount).orEmpty()
-                val planned = PdfTtsSessionPlanner.page(ttsPageIndex, source, 0)
+                val raw = session.textForRange(0, session.pageCharCount).orEmpty()
+                val rawStart = pendingTtsStart ?: 0
+                pendingTtsStart = null
+                val planned = PdfTtsSessionPlanner.pageFromRawPdfium(targetPdf, raw, rawStart)
+                ttsProcessed = planned.processed
                 if (planned.chunks.isNotEmpty()) {
-                    controller.start(planned.chunks, pdfCardTitle, book.id)
+                    pdfCloudTtsBookId = book.id
+                    controller.start(
+                        chunks = planned.chunks,
+                        bookTitle = pdfCardTitle,
+                        bookId = book.id,
+                        // Same rate/pitch the device engine reads from the reader settings.
+                        speechRate = pdfTts.speechRate,
+                        speechPitch = pdfTts.speechPitch,
+                    )
                 }
             }
         }
@@ -1392,9 +1550,20 @@ fun SharedMobilePdfReaderHost(
         )
     }
 
+    // `readerString` is @Composable, but the page-edit handlers below are plain functions called
+    // from toolbar callbacks. Capture the resolver in composition (as the jump-history bar does) so
+    // they can still post Android's `showBanner` confirmations.
+    val pdfStrings = LocalSharedStringResolver.current
+    val pageDeletedBanner = readerString("msg_page_deleted", "Page deleted")
+
     fun insertBlankPageAtCurrentPosition() {
         val insertAt = readerState.pageIndex.coerceIn(0, (displayPageCount - 1).coerceAtLeast(0))
         val aspectRatio = currentPageRender.aspectRatio.coerceIn(0.1f, 10f)
+        // Android benchmark (PdfViewerScreen: `showBanner("Page added at ${targetIndex + 1}")`).
+        onBannerMessage(
+            pdfStrings.string("msg_page_added_at", "Page added at %1\$d", insertAt + 1),
+            false,
+        )
         dispatch(
             SharedPdfReaderAction.InsertBlankPageAt(
                 displayIndex = insertAt,
@@ -1410,6 +1579,8 @@ fun SharedMobilePdfReaderHost(
     }
 
     fun deleteBlankPageAtCurrentPosition() {
+        // Android benchmark (PdfViewerScreen: `showBanner("Page deleted")`).
+        onBannerMessage(pageDeletedBanner, false)
         dispatch(SharedPdfReaderAction.DeleteBlankPageAt(readerState.pageIndex))
         navigationRequestPage = readerState.pageIndex
         navigationCenterFraction = 0.5f
@@ -1698,6 +1869,7 @@ fun SharedMobilePdfReaderHost(
     fun closeAnnotationDock() {
         showAnnotationToolSettings = false
         isAnnotationDockMinimized = false
+        isAnnotationStrokeInProgress = false
         setTool(PdfInkTool.NONE)
         showChrome = true
     }
@@ -1737,6 +1909,7 @@ fun SharedMobilePdfReaderHost(
     fun finishInkStroke(pageIndex: Int, eraserOverride: Boolean = false) {
         // The gesture is over: release stroke ownership on every path below.
         activeStrokeOwnerPdfPage = null
+        isAnnotationStrokeInProgress = false
         // Android parity: minimized dock stops drawing
         // (isDrawingActive = isEditMode && !isDockMinimized).
         if (isAnnotationDockMinimized && !eraserOverride) {
@@ -1785,12 +1958,16 @@ fun SharedMobilePdfReaderHost(
             showAnnotationToolSettings = false
             activeStroke.clear()
             activeStrokeOwnerPdfPage = null
+            isAnnotationStrokeInProgress = false
             return true
         }
         if (sharedPdfResolveInkStrokeOwner(activeStrokeOwnerPdfPage, pageIndex) != pageIndex) {
             return true
         }
         activeStrokeOwnerPdfPage = pageIndex
+        isAnnotationStrokeInProgress = readerState.selectedTool != PdfInkTool.TEXT &&
+            readerState.selectedTool != PdfInkTool.SELECT &&
+            readerState.selectedTool != PdfInkTool.NONE
         return false
     }
 
@@ -1798,7 +1975,10 @@ fun SharedMobilePdfReaderHost(
     // without [finishInkStroke] (cancelled or swallowed), so a stale owner
     // can never block later strokes.
     fun onInkStrokeEnd(pageIndex: Int) {
-        if (activeStrokeOwnerPdfPage == pageIndex) activeStrokeOwnerPdfPage = null
+        if (activeStrokeOwnerPdfPage == pageIndex) {
+            activeStrokeOwnerPdfPage = null
+            isAnnotationStrokeInProgress = false
+        }
     }
 
     // Android parity (onDrawStable eraser branch): live-removes hit ink and
@@ -2024,6 +2204,7 @@ fun SharedMobilePdfReaderHost(
     // eraser. Exiting edit mode or switching to TEXT always dismisses it, and
     // minimizing dismisses it so a dimmed dock never sits under an open popup.
     LaunchedEffect(readerSessionKey, readerState.selectedTool, isAnnotationDockMinimized) {
+        isAnnotationStrokeInProgress = false
         if (readerState.selectedTool == PdfInkTool.NONE ||
             readerState.selectedTool == PdfInkTool.TEXT ||
             isAnnotationDockMinimized
@@ -2040,6 +2221,7 @@ fun SharedMobilePdfReaderHost(
     // it; the owner must reset together or later strokes stay blocked.
     LaunchedEffect(readerSessionKey, readerState.pageIndex) {
         activeStrokeOwnerPdfPage = null
+        isAnnotationStrokeInProgress = false
     }
 
     // Android parity (PdfViewerScreen LaunchedEffect(isEditMode)): leaving
@@ -2091,7 +2273,13 @@ fun SharedMobilePdfReaderHost(
         }
     }
 
-    LaunchedEffect(readerSessionKey, readerState, richTextDocumentJson) {
+    LaunchedEffect(
+        readerSessionKey,
+        readerState,
+        richTextDocumentJson,
+        useTwoPageSpread,
+        firstPageStandaloneInSpread,
+    ) {
         val state = readerState.copy(richTextDocumentJson = richTextDocumentJson)
         publishReaderState(state)
     }
@@ -2137,6 +2325,35 @@ fun SharedMobilePdfReaderHost(
         isSearchInProgress = false
     }
 
+    // Library inside-files deep-link: seed origin -> landing in jump history
+    // and pre-load the query in the reader's own search UI. Page hits land
+    // via lastPageIndex, so no auto-step is needed.
+    val librarySearchLink = librarySearchDeepLink?.takeIf { it.bookId == book.id }
+    var librarySearchDeepLinkDone by remember(readerSessionKey) { mutableStateOf(false) }
+    LaunchedEffect(librarySearchLink, displayPageCount) {
+        val link = librarySearchLink ?: return@LaunchedEffect
+        if (librarySearchDeepLinkDone) return@LaunchedEffect
+        if (displayPageCount <= 0) return@LaunchedEffect
+        val target = (link.hit.pageIndex ?: link.hit.chapterIndex)
+            ?.coerceIn(0, displayPageCount - 1)
+        if (target != null) {
+            link.pdfOriginPage?.let { origin ->
+                jumpHistory = jumpHistory.record(
+                    normalizedPdfHistoryPage(origin.coerceIn(0, displayPageCount - 1)),
+                    normalizedPdfHistoryPage(target),
+                    displayPageCount,
+                )
+            }
+        }
+        if (readerState.searchQuery.trim() != link.query.trim()) {
+            dispatch(SharedPdfReaderAction.SearchChanged(link.query))
+        } else if (!readerState.isSearchActive) {
+            dispatch(SharedPdfReaderAction.SearchOpened)
+        }
+        librarySearchDeepLinkDone = true
+        onLibrarySearchDeepLinkConsumed()
+    }
+
     LaunchedEffect(readerSessionKey, book.path, pdfPassword, documentRender.openError) {
         tableOfContents = if (documentRender.openError == null) {
             withContext(Dispatchers.Default) { loadSharedMobilePdfOutline(book, pdfPassword) }
@@ -2149,20 +2366,41 @@ fun SharedMobilePdfReaderHost(
         if (!ownsTts) return@LaunchedEffect
         val start = pendingTtsStart ?: return@LaunchedEffect
         val session = ttsTextSession ?: return@LaunchedEffect
-        val source = session.textForRange(0, session.pageCharCount).orEmpty()
-        val planned = PdfTtsSessionPlanner.page(ttsPageIndex, source, start)
+        // Raw Pdfium text + raw start index; planning normalizes and maps
+        // via indexMap (Android parity). Never plan on raw text directly.
+        val raw = session.textForRange(0, session.pageCharCount).orEmpty()
+        val planned = PdfTtsSessionPlanner.pageFromRawPdfium(ttsPageIndex, raw, start)
         if (planned.chunks.isEmpty()) {
             val next = PdfTtsSessionPlanner.nextPage(ttsPageIndex, pageCount)
             if (next == null) {
                 pendingTtsStart = null
+                pendingTtsCloud = false
+                ttsProcessed = null
                 pdfTts.stop()
             } else {
                 ttsPageIndex = next
                 pendingTtsStart = 0
+                // Keep the queued engine (cloud vs local) across the skip.
                 navigateToPage(sharedPdfDisplayIndexFor(virtualLayout, next), recordHistory = false, reason = PdfNavigationReason.TTS)
             }
+        } else if (pendingTtsCloud && cloudTts != null) {
+            pendingTtsStart = null
+            pendingTtsStartAtLastChunk = false
+            pendingTtsCloud = false
+            ttsProcessed = planned.processed
+            pdfTts.stop()
+            pdfCloudTtsBookId = book.id
+            cloudTts.start(
+                chunks = planned.chunks,
+                bookTitle = pdfCardTitle,
+                bookId = book.id,
+                speechRate = pdfTts.speechRate,
+                speechPitch = pdfTts.speechPitch,
+            )
         } else {
             pendingTtsStart = null
+            pendingTtsCloud = false
+            ttsProcessed = planned.processed
             pdfTts.start(
                 chunks = planned.chunks,
                 bookTitle = pdfCardTitle,
@@ -2174,16 +2412,27 @@ fun SharedMobilePdfReaderHost(
         }
     }
 
-    LaunchedEffect(readerSessionKey, pdfTts.progress.currentChunk, ttsTextSession, ttsPageIndex, ownsTts) {
+    // Device TTS wins while it has a chunk; otherwise the cloud chunk drives
+    // highlight + follow, so cloud speech highlights exactly like device TTS.
+    val activePdfTtsChunk = PdfTtsSessionPlanner.activeChunk(
+        pdfTts.progress.currentChunk, cloudTtsState.progress.currentChunk
+    )
+    LaunchedEffect(readerSessionKey, pdfTts.progress.currentChunk, cloudTtsState.progress.currentChunk, ttsTextSession, ttsPageIndex, ttsProcessed, ownsTts) {
         if (!ownsTts) return@LaunchedEffect
         val session = ttsTextSession
-        val range = PdfTtsSessionPlanner.highlightRange(pdfTts.progress.currentChunk, session?.pageCharCount ?: 0)
+        // Chunk offsets are clean-text offsets; map back to raw Pdfium via
+        // the stored indexMap (Android parity). Without this the highlight
+        // rects miss on hyphenated / newline-heavy pages.
+        val range = PdfTtsSessionPlanner.rawHighlightRange(ttsProcessed, activePdfTtsChunk)
+            ?: PdfTtsSessionPlanner.highlightRange(activePdfTtsChunk, session?.pageCharCount ?: 0)
         ttsHighlightBounds = if (session != null && range != null) {
             session.rectsForRangeNormalized(range.start, range.length)
         } else {
             emptyList()
         }
         if (range != null) {
+            // Animated TTS follow (see vertical animateNavigation): an
+            // instant snap on every chunk change reads as jarring stutter.
             navigateToPage(sharedPdfDisplayIndexFor(virtualLayout, ttsPageIndex), recordHistory = false, centerFraction = ttsHighlightBounds.centerYFraction(), reason = PdfNavigationReason.TTS)
         }
     }
@@ -2195,12 +2444,14 @@ fun SharedMobilePdfReaderHost(
         val next = PdfTtsSessionPlanner.nextPage(ttsPageIndex, pageCount)
         if (next != null) {
             ttsPageIndex = next
+            ttsProcessed = null
             navigateToPage(sharedPdfDisplayIndexFor(virtualLayout, next), recordHistory = false, reason = PdfNavigationReason.TTS)
             val prefetched = prefetchedTtsTextSession.takeIf { prefetchedTtsPageIndex == next }
-            val source = prefetched?.textForRange(0, prefetched.pageCharCount).orEmpty()
-            val planned = PdfTtsSessionPlanner.page(next, source)
+            val raw = prefetched?.textForRange(0, prefetched.pageCharCount).orEmpty()
+            val planned = PdfTtsSessionPlanner.pageFromRawPdfium(next, raw, 0)
             if (planned.chunks.isNotEmpty()) {
                 pendingTtsStart = null
+                ttsProcessed = planned.processed
                 pdfTts.start(planned.chunks, pdfCardTitle, bookId = book.id)
             } else {
                 pendingTtsStart = 0
@@ -2208,6 +2459,55 @@ fun SharedMobilePdfReaderHost(
         } else {
             pdfTts.stop()
             ttsHighlightBounds = emptyList()
+            ttsProcessed = null
+        }
+    }
+
+    // Cloud parity with the local chain above (and EPUB's cloudChain): a page
+    // finishing naturally starts the next page as a continued session. Without
+    // this cloud speech stopped at the first page end.
+    LaunchedEffect(readerSessionKey, cloudTtsState.completionCount, ownsTts) {
+        if (!ownsTts) return@LaunchedEffect
+        if (cloudTtsState.completionCount == lastCloudTtsCompletionCount) return@LaunchedEffect
+        lastCloudTtsCompletionCount = cloudTtsState.completionCount
+        val controller = cloudTts ?: return@LaunchedEffect
+        if (pdfCloudTtsBookId != book.id) return@LaunchedEffect
+        val next = PdfTtsSessionPlanner.nextPage(ttsPageIndex, pageCount)
+        if (next != null) {
+            ttsPageIndex = next
+            ttsProcessed = null
+            navigateToPage(sharedPdfDisplayIndexFor(virtualLayout, next), recordHistory = false, reason = PdfNavigationReason.TTS)
+            val prefetched = prefetchedTtsTextSession.takeIf { prefetchedTtsPageIndex == next }
+            if (prefetched != null) {
+                val planned = PdfTtsSessionPlanner.pageFromRawPdfium(
+                    next, prefetched.textForRange(0, prefetched.pageCharCount).orEmpty(), 0
+                )
+                if (planned.chunks.isNotEmpty()) {
+                    pendingTtsStart = null
+                    ttsProcessed = planned.processed
+                    controller.start(
+                        chunks = planned.chunks,
+                        bookTitle = pdfCardTitle,
+                        bookId = book.id,
+                        continueSession = true,
+                        speechRate = pdfTts.speechRate,
+                        speechPitch = pdfTts.speechPitch,
+                    )
+                } else {
+                    pendingTtsStart = 0
+                    pendingTtsCloud = true
+                }
+            } else {
+                // Text session for the next page loads async; queue the
+                // continued start behind it via the pending effect.
+                pendingTtsStart = 0
+                pendingTtsCloud = true
+            }
+        } else {
+            controller.stop()
+            pdfCloudTtsBookId = null
+            ttsHighlightBounds = emptyList()
+            ttsProcessed = null
         }
     }
 
@@ -2679,10 +2979,14 @@ fun SharedMobilePdfReaderHost(
                         navigationRequestPage = navigationRequestPage,
                         navigationRequestToken = navigationRequestToken,
                         navigationCenterFraction = navigationCenterFraction,
+                        // TTS follow animates in vertical mode too (paginated
+                        // already animates via animatesPagination); instant
+                        // snaps on every chunk read as jarring stutter.
+                        animateNavigation = navigationReason == PdfNavigationReason.TTS,
                         showPageGap = showVerticalPageGap,
                         showPageNumberOverlay = showPageNumberOverlay,
                         searchResults = searchResults,
-                        ttsPageIndex = ttsPageIndex.takeIf { pdfTts.isSessionActive || pendingTtsStart != null },
+                        ttsPageIndex = ttsPageIndex.takeIf { isPdfTtsHighlightActive },
                         ttsHighlightBounds = ttsHighlightBounds,
                         activeStroke = activeStroke,
                         activeStrokeOwnerPdfPage = activeStrokeOwnerPdfPage,
@@ -2706,6 +3010,14 @@ fun SharedMobilePdfReaderHost(
                             ?: SharedPdfAnnotationDefaults.configFor(PdfInkTool.ERASER).strokeWidth,
                         onInkStrokeStart = ::onInkStrokeStart,
                         onEraseAnnotations = ::onEraseAnnotations,
+                        textSelectionClearTrigger = textSelectionClearTrigger,
+                        onTextSelectionActiveChange = { page, active ->
+                            if (active) textSelectionActivePages[page] = true
+                            else textSelectionActivePages.remove(page)
+                        },
+                        isTextSelectionActiveElsewhere = { page ->
+                            textSelectionActivePages.keys.any { it != page }
+                        },
                         selectionHost = selectionHost,
                         onPageSurfaceWindowRectChanged = { page, rect -> selectionPageWindowRects[page] = rect },
                         onExternalLink = { url -> if (ownsGlobalModal) pendingExternalLink = url },
@@ -2747,7 +3059,15 @@ fun SharedMobilePdfReaderHost(
                         showAllTextHighlights = showAllTextHighlights,
                         onAllTextHighlightsLoadingChange = { isAllTextHighlightLoading = it },
                         onToggleChrome = {
-                            if (!(autoScrollMusicianMode && autoScrollModeActive)) showChrome = !showChrome
+                            if (textSelectionActivePages.isNotEmpty()) {
+                                textSelectionClearTrigger++
+                            } else if (showAnnotationToolSettings) {
+                                // Android benchmark parity (onDrawStartStable): while the
+                                // tool-settings popup is open, a tap only dismisses it.
+                                showAnnotationToolSettings = false
+                            } else if (!(autoScrollMusicianMode && autoScrollModeActive)) {
+                                showChrome = !showChrome
+                            }
                         },
                         onTextBoxMenuAction = ::onTextBoxMenuAction,
                         modifier = Modifier.fillMaxSize().then(
@@ -2777,14 +3097,14 @@ fun SharedMobilePdfReaderHost(
                         rightToLeftPagination = rightToLeftPagination,
                         showPageNumberOverlay = showPageNumberOverlay,
                         searchResults = searchResults,
-                        ttsPageIndex = ttsPageIndex.takeIf { pdfTts.isSessionActive || pendingTtsStart != null },
+                        ttsPageIndex = ttsPageIndex.takeIf { isPdfTtsHighlightActive },
                         ttsHighlightBounds = ttsHighlightBounds,
                         activeStroke = activeStroke,
                         activeStrokeOwnerPdfPage = activeStrokeOwnerPdfPage,
                         customFontFamilies = customPdfFontFamilies,
                         highlighterSnapEnabled = readerState.isHighlighterSnapEnabled,
                         isStylusOnlyMode = isStylusOnlyMode,
-                        tapToTurnPages = tapToTurnPages,
+                        tapToTurnPages = tapToTurnPages && !showAnnotationToolSettings && textSelectionActivePages.isEmpty(),
                         pageTurnAnimationEnabled = pageTurnAnimationEnabled && readerState.displayMode == PdfDisplayMode.PAGINATION,
                         positionController = pdfPaginationPositionController,
                         onExternalLink = { url -> if (ownsGlobalModal) pendingExternalLink = url },
@@ -2827,7 +3147,15 @@ fun SharedMobilePdfReaderHost(
                         onAllTextHighlightsLoadingChange = { isAllTextHighlightLoading = it },
                         onPageChanged = { dispatch(SharedPdfReaderAction.GoToPage(it)) },
                         onManualPageTurnStarted = ::stopPdfTtsForManualPagination,
-                        onToggleChrome = { showChrome = !showChrome },
+                        onToggleChrome = {
+                            if (textSelectionActivePages.isNotEmpty()) {
+                                textSelectionClearTrigger++
+                            } else if (showAnnotationToolSettings) {
+                                showAnnotationToolSettings = false
+                            } else {
+                                showChrome = !showChrome
+                            }
+                        },
                         onTextBoxMenuAction = ::onTextBoxMenuAction,
                         onCanvasSizeChanged = { canvasSize = it },
                         onFinishInkStroke = { page, eraserOverride -> finishInkStroke(page, eraserOverride) },
@@ -2836,6 +3164,14 @@ fun SharedMobilePdfReaderHost(
                             ?: SharedPdfAnnotationDefaults.configFor(PdfInkTool.ERASER).strokeWidth,
                         onInkStrokeStart = ::onInkStrokeStart,
                         onEraseAnnotations = ::onEraseAnnotations,
+                        textSelectionClearTrigger = textSelectionClearTrigger,
+                        onTextSelectionActiveChange = { page, active ->
+                            if (active) textSelectionActivePages[page] = true
+                            else textSelectionActivePages.remove(page)
+                        },
+                        isTextSelectionActiveElsewhere = { page ->
+                            textSelectionActivePages.keys.any { it != page }
+                        },
                         selectionHost = selectionHost,
                         onPageSurfaceWindowRectChanged = { page, rect -> selectionPageWindowRects[page] = rect },
                         modifier = Modifier.fillMaxSize()
@@ -2961,8 +3297,19 @@ fun SharedMobilePdfReaderHost(
                     exit = slideOutVertically(tween(PdfChromeMotionDurationMillis)) { it } + fadeOut(tween(PdfChromeMotionDurationMillis)),
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
+                    // Captured so the (non-composable) caption lambda can still localize.
+                    // String.format is JVM-only, so it cannot be used on Kotlin/Native.
+                    val jumpBarStrings = LocalSharedStringResolver.current
+                    val jumpBarLabels = SharedPdfJumpHistoryBarLabels(
+                        jumpBack = jumpBarStrings.string("content_desc_jump_back", "Previous jump"),
+                        jumpForward = jumpBarStrings.string("content_desc_jump_forward", "Next jump"),
+                        clear = jumpBarStrings.string("action_clear", "Clear"),
+                        page = { page -> jumpBarStrings.string("pdf_page_short", "Page %1\$d", page) }
+                    )
                     SharedMobilePdfJumpHistoryBar(
-                        history = jumpHistory,
+                        backPage = jumpHistory.backPage,
+                        forwardPage = jumpHistory.forwardPage,
+                        labels = jumpBarLabels,
                         onBack = {
                             val refreshedHistory = jumpHistory.updateCurrentLocation(
                                 currentPageIndex = currentPdfHistoryPage(),
@@ -2985,14 +3332,13 @@ fun SharedMobilePdfReaderHost(
                         modifier = Modifier.padding(bottom = pdfBottomChromePadding)
                     )
                 }
-                val ttsBottomPadding by animateDpAsState(
+                val ttsBottomPadding = rememberAnimatedDpState(
                     targetValue = if (showChrome) {
                         56.dp + 16.dp + effectiveBottomSystemInset
                     } else {
                         16.dp + effectiveBottomSystemInset
                     },
-                    animationSpec = tween(PdfChromeMotionDurationMillis),
-                    label = "PdfTtsBottomPadding"
+                    durationMillis = PdfChromeMotionDurationMillis,
                 )
                 AnimatedVisibility(
                     visible = pdfTts.isSessionActive || pendingTtsStart != null,
@@ -3040,14 +3386,17 @@ fun SharedMobilePdfReaderHost(
                             if (ownsTts) pdfTts.stop()
                             pendingTtsStart = null
                             pendingTtsStartAtLastChunk = false
+                            pendingTtsCloud = false
+                            pdfCloudTtsBookId = null
                             ttsHighlightBounds = emptyList()
+                            ttsProcessed = null
                         },
                         overlaySize = ttsOverlaySize,
                         onOverlaySizeChange = {
                             ttsOverlaySize = it
                             onTtsOverlaySizePreferenceChange(it)
                         },
-                        modifier = Modifier.padding(bottom = ttsBottomPadding)
+                        modifier = Modifier.animatedPadding(bottom = ttsBottomPadding)
                     )
                 }
                 // Selection handle overlay: present ONLY while it owns the
@@ -3278,7 +3627,11 @@ fun SharedMobilePdfReaderHost(
                                     )
                                 }
                             },
-                            modifier = Modifier.padding(bottom = ttsBottomPadding),
+                            modifier = Modifier.animatedPadding(bottom = ttsBottomPadding),
+                            credits = aiCredits,
+                            walletMicros = walletMicros,
+                            walletMigrated = walletMigrated,
+                            onSpeechParametersPersist = pdfTts::setSpeechParameters,
                         )
                     }
                 }
@@ -3295,7 +3648,7 @@ fun SharedMobilePdfReaderHost(
                     exit = fadeOut(animationSpec = tween(PdfChromeMotionDurationMillis)),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = ttsBottomPadding)
+                        .animatedPadding(bottom = ttsBottomPadding)
                         .padding(horizontal = 16.dp)
                 ) {
                     FloatingActionButton(
@@ -3324,10 +3677,9 @@ fun SharedMobilePdfReaderHost(
                 // edge while collapsed and centring when expanded. The previous
                 // fixed 12.dp padding plus a 76.dp TTS lift let it sit on the
                 // toolbar and drift from the EPUB overlay.
-                val pdfAutoScrollBottomPadding by animateDpAsState(
+                val pdfAutoScrollBottomPadding = rememberAnimatedDpState(
                     targetValue = sharedMobilePdfAutoScrollBottomPadding(showChrome, effectiveBottomSystemInset),
-                    animationSpec = tween(PdfChromeMotionDurationMillis),
-                    label = "PdfAutoScrollBottomPadding"
+                    durationMillis = PdfChromeMotionDurationMillis,
                 )
                 val pdfAutoScrollAlignBias by animateFloatAsState(
                     targetValue = sharedMobileAutoScrollAlignmentBias(autoScrollCollapsed),
@@ -3340,7 +3692,7 @@ fun SharedMobilePdfReaderHost(
                     exit = slideOutVertically(tween(PdfChromeMotionDurationMillis)) { it } + fadeOut(tween(PdfChromeMotionDurationMillis)),
                     modifier = Modifier
                         .align(BiasAlignment(pdfAutoScrollAlignBias, 1f))
-                        .padding(bottom = pdfAutoScrollBottomPadding)
+                        .animatedPadding(bottom = pdfAutoScrollBottomPadding)
                         .padding(horizontal = SharedMobileAutoScrollHorizontalPadding),
                 ) {
                     SharedMobileAutoScrollControls(
@@ -3447,8 +3799,22 @@ fun SharedMobilePdfReaderHost(
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
                     SharedMobilePdfSearchNavigationPill(
-                        activeIndex = readerState.activeSearchResultIndex,
-                        resultCount = searchResults.size,
+                        text = if (readerState.activeSearchResultIndex in searchResults.indices) {
+                            readerString(
+                                "pdf_search_result_position",
+                                "Result %1\$d / %2\$d",
+                                readerState.activeSearchResultIndex + 1,
+                                searchResults.size
+                            )
+                        } else {
+                            readerQuantityString(
+                                "search_results_count",
+                                searchResults.size,
+                                "%d result",
+                                "%d results",
+                                searchResults.size
+                            )
+                        },
                         highlightMode = readerState.searchHighlightMode,
                         onToggleHighlightMode = {
                             dispatch(SharedPdfReaderAction.SearchHighlightModeToggled)
@@ -3456,6 +3822,8 @@ fun SharedMobilePdfReaderHost(
                         onPrevious = { navigateToSearchResult(readerState.activeSearchResultIndex - 1) },
                         onNext = { navigateToSearchResult(readerState.activeSearchResultIndex + 1) },
                         onShowResults = { dispatch(SharedPdfReaderAction.SearchResultsPanelToggled) },
+                        isPrevEnabled = readerState.activeSearchResultIndex > 0,
+                        isNextEnabled = readerState.activeSearchResultIndex < searchResults.size - 1,
                         modifier = Modifier
                             .padding(bottom = 24.dp)
                     )
@@ -3483,11 +3851,15 @@ fun SharedMobilePdfReaderHost(
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val boxMaxWidthPx = with(density) { maxWidth.toPx() }
                         val boxMaxHeightPx = with(density) { maxHeight.toPx() }
-                        val annotationDockHeight = 56.dp
+                        val annotationDockHeight = SharedPdfAnnotationDockHeight
                         val annotationDockHeightPx = with(density) { annotationDockHeight.toPx() }
-                        val annotationDockWidth = SharedPdfSideWheelWidth
-                        val annotationWheelWidthPx = with(density) { SharedPdfSideWheelWidth.toPx() }
+                        val annotationDockWidth = SharedPdfAnnotationSideRailWidth
+                        val annotationWheelWidthPx = with(density) { SharedPdfAnnotationSideRailWidth.toPx() }
                         val annotationWheelHeightPx = with(density) { SharedPdfSideWheelHeight.toPx() }
+                        val annotationCompactSizePx = with(density) { SharedPdfAnnotationDockCompactSize.toPx() }
+                        val annotationSnapLeaveMarginPx = with(density) { SharedPdfDockSnapLeaveMargin.toPx() }
+                        val floatingDockWidthPx = with(density) { SharedPdfFloatingDockWidth.toPx() }
+                        val floatingDockHeightPx = with(density) { SharedPdfFloatingDockHeight.toPx() }
                         val statusTopPx = WindowInsets.safeDrawing.getTop(density).toFloat()
                         val annotationBottomInsetPx = with(density) { effectiveBottomSystemInset.toPx() }
                         // Side wheels slide freely along the edge: Y lives in
@@ -3565,7 +3937,12 @@ fun SharedMobilePdfReaderHost(
                             0.dp
                         }
                         val popupBottomPad = if (popupAboveDock && !isAnnotationSideDocked) {
-                            with(density) { (boxMaxHeightPx - dockTopYPx).toDp() } + popupDockBottomInset + popupMargin
+                            with(density) {
+                                sharedPdfPopupClearanceAboveBarPx(
+                                    dockTopYPx = dockTopYPx,
+                                    boxHeightPx = boxMaxHeightPx,
+                                ).toDp()
+                            } + popupDockBottomInset + popupMargin
                         } else {
                             0.dp
                         }
@@ -3580,12 +3957,26 @@ fun SharedMobilePdfReaderHost(
                             0.dp
                         }
                         val popupSideTopPad = if (isAnnotationSideDocked && !annotationWheelInBottomHalf) {
-                            with(density) { annotationWheelYpx.toDp() }
+                            with(density) {
+                                sharedPdfSideWheelPopupSidePadPx(
+                                    wheelYPx = annotationWheelYpx,
+                                    wheelHeightPx = annotationWheelHeightPx,
+                                    boxHeightPx = boxMaxHeightPx,
+                                    wheelInBottomHalf = false,
+                                ).toDp()
+                            }
                         } else {
                             0.dp
                         }
                         val popupSideBottomPad = if (isAnnotationSideDocked && annotationWheelInBottomHalf) {
-                            with(density) { (boxMaxHeightPx - annotationWheelYpx - annotationWheelHeightPx).toDp() }
+                            with(density) {
+                                sharedPdfSideWheelPopupSidePadPx(
+                                    wheelYPx = annotationWheelYpx,
+                                    wheelHeightPx = annotationWheelHeightPx,
+                                    boxHeightPx = boxMaxHeightPx,
+                                    wheelInBottomHalf = true,
+                                ).toDp()
+                            }
                         } else {
                             0.dp
                         }
@@ -3633,20 +4024,25 @@ fun SharedMobilePdfReaderHost(
                             }
 
                             annotationSnapPreview?.let { location ->
+                                // Ghost of the landing slot: the live dock
+                                // keeps its origin form while dragging, so
+                                // the target is drawn here instead of
+                                // morphing the dock mid-drag.
+                                val previewColor = Color.Black.copy(alpha = 0.35f)
                                 when (location) {
                                     DockLocation.LEFT -> Box(
                                         modifier = Modifier
                                             .fillMaxHeight()
                                             .width(annotationDockWidth)
                                             .align(Alignment.CenterStart)
-                                            .background(Color.Black),
+                                            .background(previewColor),
                                     )
                                     DockLocation.RIGHT -> Box(
                                         modifier = Modifier
                                             .fillMaxHeight()
                                             .width(annotationDockWidth)
                                             .align(Alignment.CenterEnd)
-                                            .background(Color.Black),
+                                            .background(previewColor),
                                     )
                                     else -> Box(
                                         modifier = Modifier
@@ -3656,7 +4052,7 @@ fun SharedMobilePdfReaderHost(
                                                 if (location == DockLocation.TOP) Alignment.TopCenter
                                                 else Alignment.BottomCenter,
                                             )
-                                            .background(Color.Black),
+                                            .background(previewColor),
                                     )
                                 }
                             }
@@ -3664,31 +4060,38 @@ fun SharedMobilePdfReaderHost(
                             Box(
                                 modifier = Modifier.fillMaxSize(),
                             ) {
+                                val isAnnotationDockCompact = isAnnotationDockMinimized && !isAnnotationDockDragging
+                                val isDraggingOrFloating = isAnnotationDockDragging || annotationDockLocation == DockLocation.FLOATING
                                 val isTopBottomSticky =
                                     (annotationDockLocation == DockLocation.TOP || annotationDockLocation == DockLocation.BOTTOM) && !isAnnotationDockDragging
                                 val isSideSticky = isAnnotationSideDocked
-                                // While dragging, the dock renders as it will
-                                // land (preview edge or floating): hovering
-                                // the right edge flips the wheel to its
-                                // right-edge appearance live.
-                                val annotationDragPreview =
-                                    if (isAnnotationDockDragging) annotationSnapPreview else null
-                                val annotationRenderLocation = annotationDragPreview ?: annotationDockLocation
-                                val renderSideWhileDragging = isAnnotationDockDragging &&
-                                    isSharedPdfAnnotationDockSide(annotationRenderLocation)
-                                val renderTopBottomWhileDragging = isAnnotationDockDragging &&
-                                    (annotationRenderLocation == DockLocation.TOP || annotationRenderLocation == DockLocation.BOTTOM)
-                                val dragModifier =
-                                    if (isAnnotationDockDragging || annotationDockLocation == DockLocation.FLOATING || isSideSticky) {
+                                // Dragging shows the compact floating palette
+                                // (or the 48dp handle when minimized), never
+                                // the origin bar/wheel: the lifted dock stays
+                                // small at the center, and the snap resolver
+                                // no longer sees a full-width bar touching
+                                // both sides (which only ever offered LEFT).
+                                val dragModifier = when {
+                                    isDraggingOrFloating ->
                                         Modifier.offset {
                                             IntOffset(
                                                 annotationDockOffset.x.roundToInt(),
                                                 annotationDockOffset.y.roundToInt(),
                                             )
                                         }
-                                    } else {
-                                        Modifier
-                                    }
+                                    // Compact edge handles pin by alignment; a
+                                    // side handle keeps its free Y slide.
+                                    isAnnotationDockCompact && isSharedPdfAnnotationDockSide(annotationDockLocation) ->
+                                        Modifier.offset { IntOffset(0, annotationDockOffset.y.roundToInt()) }
+                                    isSideSticky ->
+                                        Modifier.offset {
+                                            IntOffset(
+                                                annotationDockOffset.x.roundToInt(),
+                                                annotationDockOffset.y.roundToInt(),
+                                            )
+                                        }
+                                    else -> Modifier
+                                }
                                 // Settle glide applied under the live drag
                                 // offset: the dock eases into its slot.
                                 val glideModifier =
@@ -3703,7 +4106,18 @@ fun SharedMobilePdfReaderHost(
                                         }
                                     }
                                 val alignModifier = when {
-                                    isAnnotationDockDragging || annotationDockLocation == DockLocation.FLOATING -> Modifier
+                                    isDraggingOrFloating -> Modifier
+                                    // Minimized collapses to the compact handle
+                                    // at every location: centered on
+                                    // top/bottom, flush to the side edge
+                                    // (keeping the free Y) on LEFT/RIGHT.
+                                    isAnnotationDockCompact -> when (annotationDockLocation) {
+                                        DockLocation.TOP -> Modifier.align(Alignment.TopCenter)
+                                        DockLocation.BOTTOM -> Modifier.align(Alignment.BottomCenter)
+                                        DockLocation.LEFT -> Modifier.align(Alignment.TopStart)
+                                        DockLocation.RIGHT -> Modifier.align(Alignment.TopEnd)
+                                        else -> Modifier
+                                    }
                                     annotationDockLocation == DockLocation.TOP -> Modifier.align(Alignment.TopCenter)
                                     annotationDockLocation == DockLocation.BOTTOM -> Modifier.align(Alignment.BottomCenter)
                                     // Side wheels pin to the top edge; the
@@ -3713,13 +4127,24 @@ fun SharedMobilePdfReaderHost(
                                     else -> Modifier
                                 }
                                 val widthModifier = when {
+                                    isDraggingOrFloating || isAnnotationDockMinimized -> Modifier
                                     isTopBottomSticky -> Modifier.fillMaxWidth()
                                     isSideSticky -> Modifier
-                                    renderTopBottomWhileDragging -> Modifier.fillMaxWidth()
-                                    renderSideWhileDragging -> Modifier
-                                    else -> Modifier.padding(horizontal = 16.dp)
+                                    else -> Modifier
                                 }
                                 val paddingModifier = when {
+                                    isDraggingOrFloating -> Modifier
+                                    isAnnotationDockCompact && (annotationDockLocation == DockLocation.TOP || annotationDockLocation == DockLocation.BOTTOM) ->
+                                        Modifier.padding(
+                                            bottom = if (annotationDockLocation == DockLocation.BOTTOM) effectiveBottomSystemInset else 0.dp,
+                                            top = if (annotationDockLocation == DockLocation.TOP) statusTopDp else 0.dp,
+                                        )
+                                    isAnnotationDockCompact && isSharedPdfAnnotationDockSide(annotationDockLocation) ->
+                                        Modifier.padding(
+                                            start = if (annotationDockLocation == DockLocation.LEFT) safeLeftDp else 0.dp,
+                                            end = if (annotationDockLocation == DockLocation.RIGHT) safeRightDp else 0.dp,
+                                        )
+                                    isAnnotationDockCompact -> Modifier
                                     isTopBottomSticky -> Modifier.padding(
                                         bottom = if (annotationDockLocation == DockLocation.BOTTOM) effectiveBottomSystemInset else 0.dp,
                                         top = if (annotationDockLocation == DockLocation.TOP) statusTopDp else 0.dp,
@@ -3731,16 +4156,13 @@ fun SharedMobilePdfReaderHost(
                                         start = if (annotationDockLocation == DockLocation.LEFT) safeLeftDp else 0.dp,
                                         end = if (annotationDockLocation == DockLocation.RIGHT) safeRightDp else 0.dp,
                                     )
-                                    renderTopBottomWhileDragging -> Modifier.padding(
-                                        bottom = if (annotationRenderLocation == DockLocation.BOTTOM) effectiveBottomSystemInset else 0.dp,
-                                        top = if (annotationRenderLocation == DockLocation.TOP) statusTopDp else 0.dp,
-                                    )
-                                    renderSideWhileDragging -> Modifier.padding(
-                                        start = if (annotationRenderLocation == DockLocation.LEFT) safeLeftDp else 0.dp,
-                                        end = if (annotationRenderLocation == DockLocation.RIGHT) safeRightDp else 0.dp,
-                                    )
-                                    else -> Modifier.padding(vertical = 16.dp)
+                                    else -> Modifier
                                 }
+                                val hideAnnotationDockWhileDrawing = isSharedPdfAnnotationDockHiddenWhileDrawing(
+                                    isEditMode = isPdfEditMode,
+                                    isStrokeInProgress = isAnnotationStrokeInProgress,
+                                )
+                                if (!hideAnnotationDockWhileDrawing) {
                                 Box(
                                     modifier = Modifier
                                         .then(alignModifier)
@@ -3768,27 +4190,42 @@ fun SharedMobilePdfReaderHost(
                                                     )
                                                 }
                                             }
-                                            val onDragStart: (androidx.compose.ui.geometry.Offset) -> Unit = {
+                                            val onDragStart: (androidx.compose.ui.geometry.Offset) -> Unit = { startOffset ->
                                                 isAnnotationDockDragging = true
+                                                annotationSnapPreview = null
                                                 scope.launch { annotationGlide.stop() }
-                                                val startX = (boxMaxWidthPx / 2) - (size.width / 2)
-                                                if (annotationDockLocation == DockLocation.BOTTOM) {
+                                                if (annotationDockLocation != DockLocation.FLOATING) {
+                                                    // Lift into the compact
+                                                    // palette centered on the
+                                                    // finger: a small floating
+                                                    // dock fits the middle of
+                                                    // the page and stays clear
+                                                    // of the side snap zones
+                                                    // there.
+                                                    val dragWidth = if (isAnnotationDockMinimized) {
+                                                        annotationCompactSizePx
+                                                    } else {
+                                                        floatingDockWidthPx
+                                                    }
+                                                    val dragHeight = if (isAnnotationDockMinimized) {
+                                                        annotationCompactSizePx
+                                                    } else {
+                                                        floatingDockHeightPx
+                                                    }
+                                                    val anchorX = (annotationDockMeasuredRect?.left
+                                                        ?: annotationDockOffset.x) + startOffset.x
+                                                    val anchorY = (annotationDockMeasuredRect?.top
+                                                        ?: annotationDockOffset.y) + startOffset.y
                                                     annotationDockOffset = androidx.compose.ui.geometry.Offset(
-                                                        startX,
-                                                        boxMaxHeightPx - annotationDockHeightPx - 50f,
-                                                    )
-                                                } else if (annotationDockLocation == DockLocation.TOP) {
-                                                    annotationDockOffset = androidx.compose.ui.geometry.Offset(startX, 50f)
-                                                } else if (annotationDockLocation == DockLocation.LEFT ||
-                                                    annotationDockLocation == DockLocation.RIGHT
-                                                ) {
-                                                    // Stay where the wheel
-                                                    // sits (free Y slide),
-                                                    // just re-pin X to the
-                                                    // edge for this box.
-                                                    annotationDockOffset = androidx.compose.ui.geometry.Offset(
-                                                        annotationSideSlotX(annotationDockLocation),
-                                                        annotationDockOffset.y,
+                                                        (anchorX - dragWidth / 2f).coerceIn(
+                                                            0f,
+                                                            (boxMaxWidthPx - dragWidth).coerceAtLeast(0f),
+                                                        ),
+                                                        (anchorY - dragHeight / 2f).coerceIn(
+                                                            statusTopPx,
+                                                            (boxMaxHeightPx - annotationBottomInsetPx - dragHeight)
+                                                                .coerceAtLeast(statusTopPx),
+                                                        ),
                                                     )
                                                 }
                                             }
@@ -3797,18 +4234,57 @@ fun SharedMobilePdfReaderHost(
                                                 androidx.compose.ui.geometry.Offset,
                                             ) -> Unit = { change, dragAmount ->
                                                 change.consume()
-                                                annotationDockOffset += dragAmount
+                                                // Drag size is the compact
+                                                // palette (or the 48dp handle),
+                                                // independent of the origin
+                                                // bar/wheel and re-measure timing.
+                                                val dragWidth = if (isAnnotationDockMinimized) {
+                                                    annotationCompactSizePx
+                                                } else {
+                                                    floatingDockWidthPx
+                                                }
+                                                val dragHeight = if (isAnnotationDockMinimized) {
+                                                    annotationCompactSizePx
+                                                } else {
+                                                    floatingDockHeightPx
+                                                }
+                                                // Keep the dock inside the usable
+                                                // area so the release point is
+                                                // already near its slot.
+                                                val maxX = (boxMaxWidthPx - dragWidth).coerceAtLeast(0f)
+                                                val maxY = (boxMaxHeightPx - annotationBottomInsetPx - dragHeight)
+                                                    .coerceAtLeast(statusTopPx)
+                                                annotationDockOffset = androidx.compose.ui.geometry.Offset(
+                                                    (annotationDockOffset.x + dragAmount.x).coerceIn(0f, maxX),
+                                                    (annotationDockOffset.y + dragAmount.y)
+                                                        .coerceIn(statusTopPx, maxY),
+                                                )
                                                 // Contact-based: snaps to the edge
                                                 // the dock touches most (a wide
                                                 // bar in the corner snaps to
                                                 // the bottom, not the side).
+                                                // Resolve against the safe usable
+                                                // area so tall safe-area insets
+                                                // (notch/status bar) never push
+                                                // an edge out of threshold reach.
+                                                // Hysteresis keeps the active
+                                                // preview from flapping while
+                                                // the dock hovers a threshold.
+                                                val safeLeftPx = with(density) { safeLeftDp.toPx() }
+                                                val safeRightPx = with(density) { safeRightDp.toPx() }
+                                                val usableWidthPx = (boxMaxWidthPx - safeLeftPx - safeRightPx)
+                                                    .coerceAtLeast(1f)
+                                                val usableHeightPx = (boxMaxHeightPx -
+                                                    annotationBottomInsetPx - statusTopPx).coerceAtLeast(1f)
                                                 annotationSnapPreview = resolveSharedPdfDockSnapLocation(
-                                                    dockOffsetX = annotationDockOffset.x,
-                                                    dockOffsetY = annotationDockOffset.y,
-                                                    boxWidthPx = boxMaxWidthPx,
-                                                    boxHeightPx = boxMaxHeightPx,
-                                                    dockWidthPx = size.width.toFloat(),
-                                                    dockHeightPx = size.height.toFloat(),
+                                                    dockOffsetX = annotationDockOffset.x - safeLeftPx,
+                                                    dockOffsetY = annotationDockOffset.y - statusTopPx,
+                                                    boxWidthPx = usableWidthPx,
+                                                    boxHeightPx = usableHeightPx,
+                                                    dockWidthPx = dragWidth,
+                                                    dockHeightPx = dragHeight,
+                                                    currentPreview = annotationSnapPreview,
+                                                    leaveMarginPx = annotationSnapLeaveMarginPx,
                                                 )
                                             }
                                             fun settleTo(target: DockLocation) {
@@ -3823,20 +4299,55 @@ fun SharedMobilePdfReaderHost(
                                                 // (same-side stacking or a
                                                 // top/bottom text bar).
                                                 val docked = when (target) {
-                                                    DockLocation.TOP -> Offset(0f, 0f)
-                                                    DockLocation.BOTTOM -> Offset(
-                                                        0f,
-                                                        boxMaxHeightPx - annotationDockHeightPx - annotationBottomInsetPx,
-                                                    )
+                                                    DockLocation.TOP -> if (isAnnotationDockMinimized) {
+                                                        Offset(
+                                                            (boxMaxWidthPx - annotationCompactSizePx) / 2f,
+                                                            statusTopPx,
+                                                        )
+                                                    } else {
+                                                        Offset(0f, 0f)
+                                                    }
+                                                    DockLocation.BOTTOM -> if (isAnnotationDockMinimized) {
+                                                        Offset(
+                                                            (boxMaxWidthPx - annotationCompactSizePx) / 2f,
+                                                            boxMaxHeightPx - annotationBottomInsetPx - annotationCompactSizePx,
+                                                        )
+                                                    } else {
+                                                        Offset(
+                                                            0f,
+                                                            boxMaxHeightPx - annotationDockHeightPx - annotationBottomInsetPx,
+                                                        )
+                                                    }
                                                     DockLocation.LEFT, DockLocation.RIGHT -> {
-                                                        val slotX = annotationSideSlotX(target)
+                                                        val safeLeftPx = with(density) { safeLeftDp.toPx() }
+                                                        val safeRightPx = with(density) { safeRightDp.toPx() }
+                                                        val ownWidthPx = if (isAnnotationDockMinimized) {
+                                                            annotationCompactSizePx
+                                                        } else {
+                                                            annotationWheelWidthPx
+                                                        }
+                                                        val ownHeightPx = if (isAnnotationDockMinimized) {
+                                                            annotationCompactSizePx
+                                                        } else {
+                                                            annotationWheelHeightPx
+                                                        }
+                                                        val slotX = if (isAnnotationDockMinimized) {
+                                                            if (target == DockLocation.RIGHT) {
+                                                                (boxMaxWidthPx - annotationCompactSizePx - safeRightPx)
+                                                                    .coerceAtLeast(0f)
+                                                            } else {
+                                                                safeLeftPx
+                                                            }
+                                                        } else {
+                                                            annotationSideSlotX(target)
+                                                        }
                                                         Offset(
                                                             slotX,
                                                             resolveSharedPdfSideWheelDropY(
                                                                 proposedY = annotationDockOffset.y,
                                                                 ownLeftPx = slotX,
-                                                                ownWidthPx = annotationWheelWidthPx,
-                                                                ownHeightPx = annotationWheelHeightPx,
+                                                                ownWidthPx = ownWidthPx,
+                                                                ownHeightPx = ownHeightPx,
                                                                 edgeTopPx = statusTopPx,
                                                                 edgeBottomPx = boxMaxHeightPx - annotationBottomInsetPx,
                                                                 gapPx = dockOverlapGapPx,
@@ -3844,28 +4355,40 @@ fun SharedMobilePdfReaderHost(
                                                             ),
                                                         )
                                                     }
-                                                    DockLocation.FLOATING -> Offset(
-                                                        resolveSharedPdfBarDropX(
-                                                            proposedX = annotationDockOffset.x.coerceIn(
-                                                                0f,
-                                                                boxMaxWidthPx - 100f,
-                                                            ),
-                                                            ownTopPx = annotationDockOffset.y,
-                                                            ownWidthPx = size.width.toFloat(),
-                                                            ownHeightPx = size.height.toFloat(),
-                                                            rootWidthPx = boxMaxWidthPx,
-                                                            gapPx = dockOverlapGapPx,
-                                                            sideWheel = textDockMeasuredRect
-                                                                ?.takeIf {
-                                                                    isPdfTextDockSideDocked(textDockLocation) &&
-                                                                        !isTextDockDragging
+                                                    DockLocation.FLOATING -> {
+                                                        val floatingHeightPx = if (isAnnotationDockMinimized) {
+                                                            annotationCompactSizePx
+                                                        } else {
+                                                            floatingDockHeightPx
+                                                        }
+                                                        Offset(
+                                                            resolveSharedPdfBarDropX(
+                                                                proposedX = annotationDockOffset.x.coerceIn(
+                                                                    0f,
+                                                                    boxMaxWidthPx - 100f,
+                                                                ),
+                                                                ownTopPx = annotationDockOffset.y,
+                                                                ownWidthPx = if (isAnnotationDockMinimized) {
+                                                                    annotationCompactSizePx
+                                                                } else {
+                                                                    floatingDockWidthPx
                                                                 },
-                                                        ),
-                                                        annotationDockOffset.y.coerceIn(
-                                                            0f,
-                                                            boxMaxHeightPx - annotationDockHeightPx,
-                                                        ),
-                                                    )
+                                                                ownHeightPx = floatingHeightPx,
+                                                                rootWidthPx = boxMaxWidthPx,
+                                                                gapPx = dockOverlapGapPx,
+                                                                sideWheel = textDockMeasuredRect
+                                                                    ?.takeIf {
+                                                                        isPdfTextDockSideDocked(textDockLocation) &&
+                                                                            !isTextDockDragging
+                                                                    },
+                                                            ),
+                                                            annotationDockOffset.y.coerceIn(
+                                                                0f,
+                                                                (boxMaxHeightPx - annotationBottomInsetPx - floatingHeightPx)
+                                                                    .coerceAtLeast(0f),
+                                                            ),
+                                                        )
+                                                    }
                                                 }
                                                 glideToDocked(docked)
                                                 // A full-width bar cannot
@@ -3873,7 +4396,11 @@ fun SharedMobilePdfReaderHost(
                                                 // side-hugging text wheel
                                                 // slides clear of the landed
                                                 // bar instead (with a glide).
-                                                if ((target == DockLocation.TOP || target == DockLocation.BOTTOM) &&
+                                                // A minimized dock lands as a
+                                                // centered 48dp handle, so it
+                                                // never covers a side wheel.
+                                                if (!isAnnotationDockMinimized &&
+                                                    (target == DockLocation.TOP || target == DockLocation.BOTTOM) &&
                                                     isPdfTextDockSideDocked(textDockLocation) && !isTextDockDragging
                                                 ) {
                                                     val barFromY = if (target == DockLocation.TOP) {
@@ -3965,9 +4492,13 @@ fun SharedMobilePdfReaderHost(
                                             .then(widthModifier)
                                             .then(paddingModifier),
                                         isMinimized = isAnnotationDockMinimized,
-                                        onToggleMinimize = { isAnnotationDockMinimized = !isAnnotationDockMinimized },
-                                        dockLocation = annotationRenderLocation,
+                                        onToggleMinimize = {
+                                            isAnnotationDockMinimized = !isAnnotationDockMinimized
+                                            if (isAnnotationDockMinimized) showAnnotationToolSettings = false
+                                        },
+                                        dockLocation = if (isAnnotationDockDragging) DockLocation.FLOATING else annotationDockLocation,
                                     )
+                                }
                                 }
                             }
                         }
@@ -4516,9 +5047,57 @@ fun SharedMobilePdfReaderHost(
                     if (settings.pdfPreserveImageColors != readerState.preserveImageColors) {
                         dispatch(SharedPdfReaderAction.PreserveImageColorsChanged(settings.pdfPreserveImageColors))
                     }
-                    onReaderDefaultSettingsChange(settings)
+                    if (isLocalThemeMode) {
+                        localThemeSettings = settings
+                        onPdfThemeBookChange(book.copy(pdfThemeIsLocal = true, pdfLocalThemeSettings = settings))
+                    } else {
+                        onReaderDefaultSettingsChange(settings)
+                    }
                 },
-                onDismiss = { showThemePanel = false }
+                onDismiss = { showThemePanel = false },
+                isLocalMode = isLocalThemeMode,
+                onLocalModeChange = { useLocal ->
+                    if (useLocal != isLocalThemeMode) {
+                        if (useLocal) {
+                            val local = localThemeSettings ?: readerDefaultSettings.copy(
+                                themeId = readerState.themeId,
+                                textureAlpha = 1f - globalTextureTransparency,
+                                pdfReverseColorMode = readerState.reverseColorMode,
+                                pdfPreserveImageColors = readerState.preserveImageColors,
+                            )
+                            localThemeSettings = local
+                            local.themeId?.let { if (it != readerState.themeId) dispatch(SharedPdfReaderAction.ThemeChanged(it)) }
+                            if (local.pdfReverseColorMode != readerState.reverseColorMode) {
+                                dispatch(SharedPdfReaderAction.ReverseColorModeChanged(local.pdfReverseColorMode))
+                            }
+                            if (local.pdfPreserveImageColors != readerState.preserveImageColors) {
+                                dispatch(SharedPdfReaderAction.PreserveImageColorsChanged(local.pdfPreserveImageColors))
+                            }
+                            globalTextureTransparency = 1f - local.textureAlpha.coerceIn(0f, 1f)
+                            isLocalThemeMode = true
+                            onPdfThemeBookChange(book.copy(pdfThemeIsLocal = true, pdfLocalThemeSettings = local))
+                        } else {
+                            val currentLocal = readerDefaultSettings.copy(
+                                themeId = readerState.themeId,
+                                textureAlpha = 1f - globalTextureTransparency,
+                                pdfReverseColorMode = readerState.reverseColorMode,
+                                pdfPreserveImageColors = readerState.preserveImageColors,
+                            )
+                            localThemeSettings = currentLocal
+                            val global = readerDefaultSettings
+                            global.themeId?.let { if (it != readerState.themeId) dispatch(SharedPdfReaderAction.ThemeChanged(it)) }
+                            if (global.pdfReverseColorMode != readerState.reverseColorMode) {
+                                dispatch(SharedPdfReaderAction.ReverseColorModeChanged(global.pdfReverseColorMode))
+                            }
+                            if (global.pdfPreserveImageColors != readerState.preserveImageColors) {
+                                dispatch(SharedPdfReaderAction.PreserveImageColorsChanged(global.pdfPreserveImageColors))
+                            }
+                            globalTextureTransparency = 1f - global.textureAlpha.coerceIn(0f, 1f)
+                            isLocalThemeMode = false
+                            onPdfThemeBookChange(book.copy(pdfThemeIsLocal = false, pdfLocalThemeSettings = currentLocal))
+                        }
+                    }
+                }
             )
         }
         if (showReaderOptions) {
@@ -4679,7 +5258,6 @@ fun SharedMobilePdfReaderHost(
                     isMainTtsActive = isPdfTtsPlayingOrLoading,
                     ttsBookTitle = book.title?.takeIf { it.isNotBlank() } ?: book.displayName,
                     onDismiss = { pendingSummarySave = null; onAiResultDismiss() },
-                    showUsageBadge = aiCredits != null,
                     walletMigrated = walletMigrated,
                 )
             }
@@ -4697,8 +5275,11 @@ fun SharedMobilePdfReaderHost(
                     noteAnnotationId = null
                 },
                 onReadAloud = {
+                    // Annotations are keyed by PDF page; requestTts takes a
+                    // display page, so map once here (not inside requestTts).
                     requestTts(
-                        pageIndex = annotation.pageIndex,
+                        pageIndex = sharedPdfDisplayIndexFor(virtualLayout, annotation.pageIndex)
+                            ?: annotation.pageIndex,
                         startCharIndex = annotation.rangeStartIndex ?: 0,
                     )
                     noteAnnotationId = null
@@ -4735,6 +5316,18 @@ fun SharedMobilePdfReaderHost(
             canEditEmbeddedMetadata = false,
             canRenameDisplayName = true,
             canRestoreEmbeddedMetadata = false,
+            // Android benchmark: the reader's book info shows tag chips and opens
+            // the tri-state tag sheet instead of a comma-separated text field.
+            editLibraryTags = false,
+            tagChipsContent = book.tags.takeIf { it.isNotEmpty() }?.let { tags ->
+                { SharedMobileBookTagChipsRow(tags = tags) }
+            },
+            onOpenTags = onOpenTags?.let { open ->
+                {
+                    showFileInformation = false
+                    open(book)
+                }
+            },
             onDismiss = { showFileInformation = false },
             onSave = { updated ->
                 onBookInfoChange(updated)
@@ -4777,10 +5370,37 @@ fun SharedMobilePdfReaderHost(
                 }
             },
             onGenerateRecap = {
-                val pages = hubPageSessions.map { session ->
-                    session?.let { it.textForRange(0, it.pageCharCount) }
+                val chainedRecap = onAiRecapAction
+                if (chainedRecap != null) {
+                    // Window sessions are newest-first; past pages resolve
+                    // oldest-first so cache indices ascend like chapters.
+                    val texts = hubPageSessions.map { session ->
+                        session?.let { it.textForRange(0, it.pageCharCount) }.orEmpty()
+                    }
+                    val pastPairs = texts.drop(1)
+                        .mapIndexed { back, text -> (hubBasePage - 1 - back) to text }
+                        .reversed()
+                    chainedRecap(
+                        ReaderRecapRequest(
+                            bookTitle = hubBookTitle,
+                            sectionIndex = hubBasePage,
+                            pastSections = pastPairs.map { (pageIndex, text) ->
+                                ReaderRecapSection(
+                                    title = "Page ${pageIndex + 1}",
+                                    text = text,
+                                )
+                            },
+                            currentText = texts.firstOrNull().orEmpty(),
+                            currentTitle = hubPageTitle,
+                            summaryCache = summaryCache,
+                        )
+                    )
+                } else {
+                    val pages = hubPageSessions.map { session ->
+                        session?.let { it.textForRange(0, it.pageCharCount) }
+                    }
+                    buildPdfAiHubRecapText(pages)?.let { onAiAction(ReaderAiFeature.RECAP, it) }
                 }
-                buildPdfAiHubRecapText(pages)?.let { onAiAction(ReaderAiFeature.RECAP, it) }
             },
             onClearAiResult = { pendingSummarySave = null; onAiResultDismiss() },
             onDeleteCached = { entry ->
@@ -4804,6 +5424,15 @@ fun SharedMobilePdfReaderHost(
             result.title == ReaderAiFeature.SUMMARIZE.displayName
         ) {
             summaryCache?.saveSummary(pending.first, pending.second, pending.third, result.text)
+            aiCacheRevision++
+        }
+    }
+    // Android parity (executeRecapLogic cache backfill): chained recaps save
+    // past-page summaries into the shared cache, so refresh the hub's cache
+    // view when a recap finishes.
+    LaunchedEffect(readerExtrasState.aiResult.isLoading, readerExtrasState.aiResult.title) {
+        val result = readerExtrasState.aiResult
+        if (!result.isLoading && result.title == ReaderAiFeature.RECAP.displayName) {
             aiCacheRevision++
         }
     }
@@ -5002,52 +5631,43 @@ fun SharedMobilePdfReaderHost(
             cloudTtsVoiceId = cloudTtsVoiceId,
             onCloudTtsVoiceChange = onCloudTtsVoiceChange,
             onClearCloudTtsCache = onClearCloudTtsCache,
+            fishVoices = cloudFishVoices,
+            expectFishVoices = expectCloudFishVoices,
+            fishVoicesLoading = cloudFishVoicesLoading,
+            favoriteCloudVoiceIds = favoriteCloudVoiceIds,
+            onToggleFavoriteCloudVoice = onToggleFavoriteCloudVoice,
+            cloudVoiceLanguage = cloudVoiceLanguage,
+            onCloudVoiceLanguageChange = onCloudVoiceLanguageChange,
+            onClearCloudVoiceSamples = onClearCloudVoiceSamples,
         )
     }
     if (showNewPdfTabSheet) {
         ModalBottomSheet(onDismissRequest = { showNewPdfTabSheet = false }) {
             val openIds = openPdfTabs.mapTo(mutableSetOf()) { it.id }
-            val candidates = availablePdfTabBooks
-                .filter { it.type == FileType.PDF && it.id !in openIds }
-                .sortedByDescending { it.timestamp }
-            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-                Text(
-                    readerString("title_add_pdf_to_tab", "Add PDF to tab"),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(16.dp),
-                )
-                if (candidates.isEmpty()) {
-                    Text(
-                        readerString("msg_no_other_pdfs_found", "No other PDFs found"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                        items(candidates, key = { "new_pdf_tab_${it.id}" }) { candidate ->
-                            ListItem(
-                                headlineContent = {
-                                    Text(
-                                        candidate.cardTitle(LocalUsePdfFileNameAsDisplayName.current),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                supportingContent = candidate.author?.let { author ->
-                                    { Text(author, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                                },
-                                modifier = Modifier.clickable {
-                                    showNewPdfTabSheet = false
-                                    onOpenPdfTab(candidate)
-                                },
-                            )
-                            HorizontalDivider()
-                        }
+            val displayNameMode = LocalUsePdfFileNameAsDisplayName.current
+            val candidates = remember(availablePdfTabBooks, openIds, displayNameMode) {
+                availablePdfTabBooks
+                    .filter { it.type == FileType.PDF && it.id !in openIds }
+                    .sortedByDescending { it.timestamp }
+                    .map { book ->
+                        SharedReaderNewTabCandidate(
+                            bookId = book.id,
+                            title = book.cardTitle(displayNameMode),
+                            subtitle = book.author,
+                        )
                     }
-                }
             }
+            SharedReaderNewTabSheetContent(
+                title = readerString("title_add_pdf_to_tab", "Add PDF to tab"),
+                emptyMessage = readerString("msg_no_other_pdfs_found", "No other PDFs found"),
+                candidates = candidates,
+                onPick = { bookId ->
+                    showNewPdfTabSheet = false
+                    availablePdfTabBooks.firstOrNull { it.id == bookId }?.let(onOpenPdfTab)
+                },
+            )
         }
-        }
+    }
     }
 }
 
@@ -5059,61 +5679,23 @@ private fun SharedMobilePdfReaderTabStrip(
     onCloseTab: (BookItem) -> Unit,
     onNewTab: () -> Unit,
 ) {
-    LazyRow(
-        modifier = Modifier.fillMaxWidth().height(48.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-        contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues(),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        items(tabs, key = { "pdf_reader_tab_${it.id}" }) { tab ->
-            val selected = tab.id == activeBookId
-            val contentColor = if (selected) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            Row(
-                modifier = Modifier
-                    .height(if (selected) 48.dp else 36.dp)
-                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                    .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
-                    .clickable { onOpenTab(tab) }
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    tab.cardTitle(LocalUsePdfFileNameAsDisplayName.current),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 140.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = contentColor,
-                )
-                Spacer(Modifier.width(8.dp))
-                IconButton(onClick = { onCloseTab(tab) }, modifier = Modifier.size(20.dp)) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = readerString("close_tab", "Close tab"),
-                        modifier = Modifier.size(16.dp),
-                        tint = contentColor,
-                    )
-                }
-            }
-        }
-        item {
-            IconButton(
-                onClick = onNewTab,
-                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp).size(36.dp),
-            ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = readerString("content_desc_new_tab", "New tab"),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
+    val useFileName = LocalUsePdfFileNameAsDisplayName.current
+    SharedReaderTabStrip(
+        tabs = remember(tabs, useFileName) {
+            tabs.map { tab -> SharedReaderTab(tab.id, tab.cardTitle(useFileName)) }
+        },
+        activeBookId = activeBookId,
+        onSelect = { bookId -> tabs.firstOrNull { it.id == bookId }?.let(onOpenTab) },
+        onClose = { bookId -> tabs.firstOrNull { it.id == bookId }?.let(onCloseTab) },
+        onNewTab = onNewTab,
+        newTabContentDescription = readerString("content_desc_new_tab", "New tab"),
+        closeTabContentDescription = readerString("close_tab", "Close tab"),
+        modifier = Modifier.windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+        ),
+    )
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -5186,33 +5768,31 @@ private fun SharedMobilePdfReaderTopBar(
             searchFocusRequester.requestFocus()
         }
     }
-    var showMoreMenu by remember { mutableStateOf(false) }
-    var showHiddenToolsExpanded by remember { mutableStateOf(false) }
-    var showReadingModeExpanded by remember { mutableStateOf(false) }
-    var showTtsSettingsExpanded by remember { mutableStateOf(false) }
-    var showFileActionsExpanded by remember { mutableStateOf(false) }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (applySystemBarInsets) {
-                        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                    } else {
-                        Modifier
-                    }
-                )
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .height(64.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+    // The state object the Android PDF bar also uses: one menu, one set of nested sections and one
+    // sheet host instead of two menus that merely look alike.
+    val overflowMenuState = rememberSharedReaderOverflowMenuState()
+    var showMoreMenu by overflowMenuState.menuExpanded
+    var showHiddenToolsExpanded by overflowMenuState.hiddenToolsExpanded
+    var showReadingModeExpanded by overflowMenuState.readingModeExpanded
+    var showTtsSettingsExpanded by overflowMenuState.ttsSettingsExpanded
+    var showFileActionsExpanded by overflowMenuState.fileActionsExpanded
+    // The same surface and top row the Android PDF bar draws.
+    SharedReaderToolbarSurface(edge = SharedReaderBarEdge.TOP) {
+        SharedPdfTopToolbarRow(
+            topInset = if (applySystemBarInsets) {
+                WindowInsets.safeDrawing
+                    .only(WindowInsetsSides.Top)
+                    .asPaddingValues()
+                    .calculateTopPadding()
+            } else {
+                0.dp
+            },
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = readerString("tooltip_back", "Back"))
+            SharedReaderToolButton(
+                label = readerString("tooltip_back", "Back"),
+                onClick = onBack,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
             }
             if (isSearchActive) {
                 OutlinedTextField(
@@ -5274,7 +5854,7 @@ private fun SharedMobilePdfReaderTopBar(
                     ) {
                         topTools.forEach { tool ->
                             when (tool) {
-                                PdfReaderTool.DICTIONARY -> SharedMobilePdfTopToolButton(sharedPdfReaderToolLabel(tool), { onNativeAction(SharedMobilePdfNativeAction.DICTIONARY_SETTINGS) }) { Icon(SharedReaderIcons.Dictionary, contentDescription = null) }
+                                PdfReaderTool.DICTIONARY -> SharedMobilePdfTopToolButton(sharedPdfReaderToolLabel(tool), { onNativeAction(SharedMobilePdfNativeAction.DICTIONARY_SETTINGS) }) { Icon(SharedReaderIcons.ExternalApps, contentDescription = null) }
                                 PdfReaderTool.SPLIT_VIEW -> if (onOpenSplit != null) SharedMobilePdfTopToolButton(sharedPdfReaderToolLabel(tool), onOpenSplit) { Icon(Icons.Default.OpenInNew, contentDescription = null) }
                                 PdfReaderTool.THEME -> SharedMobilePdfTopToolButton(sharedPdfReaderToolLabel(tool), onTheme) { Icon(Icons.Default.Palette, contentDescription = null) }
                                 PdfReaderTool.BRIGHTNESS -> SharedMobilePdfTopToolButton(sharedPdfReaderToolLabel(tool), onBrightness) { Icon(SharedReaderIcons.Contrast, contentDescription = null) }
@@ -5306,19 +5886,19 @@ private fun SharedMobilePdfReaderTopBar(
                     }
                 }
             }
-            Box {
-                IconButton(onClick = {
-                    showHiddenToolsExpanded = false
-                    showReadingModeExpanded = false
-                    showFileActionsExpanded = false
-                    showMoreMenu = true
-                }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = readerString("tooltip_more_options", "PDF options"))
-                }
-                DropdownMenu(
-                    expanded = showMoreMenu,
-                    onDismissRequest = { showMoreMenu = false }
-                ) {
+            SharedReaderToolButton(
+                label = readerString("tooltip_more_options", "PDF options"),
+                onClick = overflowMenuState::open,
+                active = showMoreMenu,
+            ) {
+                Icon(Icons.Default.MoreVert, contentDescription = null)
+            }
+            // A sheet rather than a popup menu: the tool list is a destination, and this is the
+            // host the EPUB bar and the Android PDF bar open.
+            SharedReaderOverflowMenu(
+                state = overflowMenuState,
+                title = readerString("tooltip_more_options", "PDF options"),
+            ) {
                 SharedMobilePdfOverflowItem(
                     readerString("title_customize_toolbar", "Customize Toolbar"),
                     leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
@@ -5334,6 +5914,7 @@ private fun SharedMobilePdfReaderTopBar(
                 }
                 if (hiddenToolbarTools.isNotEmpty()) SharedMobilePdfOverflowItem(
                     readerString("toolbar_hidden_tools_menu", "Hidden tools"),
+                    leadingIcon = { Icon(SharedReaderIcons.Handyman, contentDescription = null) },
                     trailingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
                     onClick = { showHiddenToolsExpanded = !showHiddenToolsExpanded }
                 )
@@ -5345,7 +5926,7 @@ private fun SharedMobilePdfReaderTopBar(
                             action()
                         }
                         when (tool) {
-                            PdfReaderTool.DICTIONARY -> SharedMobilePdfOverflowItem(sharedPdfReaderToolLabel(tool), leadingIcon = { Icon(SharedReaderIcons.Dictionary, contentDescription = null) }, onClick = { closeMenuAndRun { onNativeAction(SharedMobilePdfNativeAction.DICTIONARY_SETTINGS) } })
+                            PdfReaderTool.DICTIONARY -> SharedMobilePdfOverflowItem(sharedPdfReaderToolLabel(tool), leadingIcon = { Icon(SharedReaderIcons.ExternalApps, contentDescription = null) }, onClick = { closeMenuAndRun { onNativeAction(SharedMobilePdfNativeAction.DICTIONARY_SETTINGS) } })
                             PdfReaderTool.SPLIT_VIEW -> if (onOpenSplit != null) SharedMobilePdfOverflowItem(sharedPdfReaderToolLabel(tool), leadingIcon = { Icon(Icons.Default.OpenInNew, contentDescription = null) }, onClick = { closeMenuAndRun(onOpenSplit) })
                             PdfReaderTool.THEME -> SharedMobilePdfOverflowItem(sharedPdfReaderToolLabel(tool), onClick = { closeMenuAndRun(onTheme) })
                             PdfReaderTool.BRIGHTNESS -> SharedMobilePdfOverflowItem(sharedPdfReaderToolLabel(tool), leadingIcon = { Icon(SharedReaderIcons.Contrast, contentDescription = null) }, onClick = { closeMenuAndRun(onBrightness) })
@@ -5386,6 +5967,7 @@ private fun SharedMobilePdfReaderTopBar(
                 )
                 if (toolbarPreferences.isVisible(PdfReaderTool.OCR_LANGUAGE)) SharedMobilePdfOverflowItem(
                     "${readerString("menu_ocr_language", "OCR Language")}: ${ocrLanguage.displayName}",
+                    leadingIcon = { Icon(SharedReaderIcons.Translate, contentDescription = null) },
                     onClick = { showMoreMenu = false; onOcrLanguage() }
                 )
                 if (toolbarPreferences.isVisible(PdfReaderTool.VISUAL_OPTIONS)) SharedMobilePdfOverflowItem(
@@ -5398,6 +5980,7 @@ private fun SharedMobilePdfReaderTopBar(
                 )
                 if (toolbarPreferences.isVisible(PdfReaderTool.READING_MODE)) SharedMobilePdfOverflowItem(
                     readerString("menu_change_reading_mode", "Change Reading Mode"),
+                    leadingIcon = { Icon(SharedReaderIcons.MenuBook, contentDescription = null) },
                     trailingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
                     onClick = { showReadingModeExpanded = !showReadingModeExpanded }
                 )
@@ -5438,6 +6021,7 @@ private fun SharedMobilePdfReaderTopBar(
                 }
                 if (toolbarPreferences.isVisible(PdfReaderTool.TAP_TO_TURN)) SharedMobilePdfOverflowItem(
                     readerString("menu_tap_to_turn_pages", "Tap to Turn Pages"),
+                    leadingIcon = { Icon(SharedReaderIcons.TouchApp, contentDescription = null) },
                     enabled = displayMode == PdfDisplayMode.PAGINATION,
                     trailingIcon = { if (tapToTurnPages) Icon(Icons.Default.Check, contentDescription = readerString("content_desc_enabled", "Enabled")) },
                     onClick = {
@@ -5447,6 +6031,7 @@ private fun SharedMobilePdfReaderTopBar(
                 )
                 if (toolbarPreferences.isVisible(PdfReaderTool.PAGE_TURN_ANIM)) SharedMobilePdfOverflowItem(
                     readerString("menu_realistic_page_turns", "Realistic Page Turns"),
+                    leadingIcon = { Icon(SharedReaderIcons.PageTurn, contentDescription = null) },
                     enabled = displayMode == PdfDisplayMode.PAGINATION,
                     trailingIcon = { if (pageTurnAnimationEnabled) Icon(Icons.Default.Check, contentDescription = readerString("content_desc_enabled", "Enabled")) },
                     onClick = {
@@ -5456,6 +6041,7 @@ private fun SharedMobilePdfReaderTopBar(
                 )
                 if (toolbarPreferences.isVisible(PdfReaderTool.KEEP_SCREEN_ON)) SharedMobilePdfOverflowItem(
                     readerString("menu_keep_screen_on", "Keep Screen On"),
+                    leadingIcon = { Icon(SharedReaderIcons.KeepScreenOn, contentDescription = null) },
                     trailingIcon = { if (keepScreenOn) Icon(Icons.Default.Check, contentDescription = readerString("content_desc_enabled", "Enabled")) },
                     onClick = {
                         showMoreMenu = false
@@ -5464,6 +6050,7 @@ private fun SharedMobilePdfReaderTopBar(
                 )
                 if (toolbarPreferences.isVisible(PdfReaderTool.AUTO_SCROLL)) SharedMobilePdfOverflowItem(
                     readerString("menu_auto_scroll", "Auto Scroll"),
+                    leadingIcon = { Icon(SharedReaderIcons.AutoScroll, contentDescription = null) },
                     enabled = !isTtsPlayingOrLoading && displayMode == PdfDisplayMode.VERTICAL_SCROLL,
                     onClick = {
                         showMoreMenu = false
@@ -5502,7 +6089,7 @@ private fun SharedMobilePdfReaderTopBar(
                 if (toolbarPreferences.isVisible(PdfReaderTool.BOOKMARK)) SharedMobilePdfOverflowItem(
                     readerString(
                         if (isBookmarked) "menu_remove_bookmark" else "menu_bookmark_this_page",
-                        if (isBookmarked) "Remove bookmark" else "Bookmark this page",
+                        if (isBookmarked) com.aryan.reader.shared.ui.whitebear.wbText("wb_up_bm_remove", "Remove bookmark") else com.aryan.reader.shared.ui.whitebear.wbText("wb_up_bm_add", "Bookmark this page"),
                     ),
                     onClick = {
                         showMoreMenu = false
@@ -5532,7 +6119,7 @@ private fun SharedMobilePdfReaderTopBar(
                 }
                 if (PdfReaderTool.REFLOW in SharedMobilePdfAvailableTools && toolbarPreferences.isVisible(PdfReaderTool.REFLOW)) SharedMobilePdfOverflowItem(
                     when {
-                        pdfReflowUiState.isGenerating -> "Generating Text View…"
+                        pdfReflowUiState.isGenerating -> com.aryan.reader.shared.ui.whitebear.wbText("wb_up_generating_text_view", "Generating text view…")
                         pdfReflowUiState.hasReflowBook -> "Open Text View"
                         else -> "Generate Text View"
                     },
@@ -5565,7 +6152,6 @@ private fun SharedMobilePdfReaderTopBar(
                             onDrawDebugDemoAnnotations()
                         }
                     )
-                }
                 }
             }
         }
@@ -5632,23 +6218,14 @@ private fun SharedMobilePdfTopToolButton(
     isLoading: Boolean = false,
     icon: @Composable () -> Unit
 ) {
-    IconButton(
+    SharedReaderToolButton(
+        label = label,
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier
-            .size(48.dp)
-            .semantics { contentDescription = label },
-    ) {
-        if (isLoading) {
-            CircularProgressIndicator(Modifier.size(20.dp))
-        } else {
-            CompositionLocalProvider(
-                LocalContentColor provides if (isActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
-            ) {
-                icon()
-            }
-        }
-    }
+        active = isActive,
+        loading = isLoading,
+        content = icon,
+    )
 }
 
 private val SharedMobilePdfAvailableTools = setOf(
@@ -5724,15 +6301,15 @@ private fun SharedMobilePdfToolbarCustomizationSheet(
             modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp),
         ) {
             SharedToolbarCustomizationHeader(
-                title = "Customize Toolbar",
+                title = readerString("wb_up_customize_toolbar", "Customize Toolbar"),
                 onReset = resetToDefault,
                 onDismiss = onDismiss,
             )
             SharedToolbarDragDropList(
                 flatItems = flatItems,
                 dragDropState = dragDropState,
-                emptyPlaceholderTitle = "Drop tools here",
-                moreMenuTitle = "More Menu",
+                emptyPlaceholderTitle = readerString("toolbar_drop_tools_here", "Drop tools here"),
+                moreMenuTitle = readerString("toolbar_more_menu", "More menu"),
                 toolRow = { item, isDragging ->
                     val tool = item.toolId?.let(PdfReaderTool::fromId)
                     if (tool != null) {
@@ -5773,10 +6350,12 @@ private fun SharedMobilePdfToolbarCustomizationSheet(
     }
 }
 
+/**
+ * Non-blocking top strip shown while a PDF text-view reflow is generated.
+ * Android benchmark (`pdf/PdfToolbars.kt`).
+ */
 @Composable
-private fun SharedMobilePdfReflowProgressOverlay(progress: Float) {
-    // Android parity (PdfToolbars.ReflowProgressOverlay): a top strip card
-    // with title, percent and linear progress — non-blocking.
+fun SharedMobilePdfReflowProgressOverlay(progress: Float) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.fillMaxWidth(),
@@ -5786,7 +6365,7 @@ private fun SharedMobilePdfReflowProgressOverlay(progress: Float) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = readerString("generating_text_view", "Generating Text View…"),
+                    text = readerString("generating_text_view", com.aryan.reader.shared.ui.whitebear.wbText("wb_up_generating_text_view", "Generating text view…")),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
@@ -5817,42 +6396,38 @@ private fun SharedMobilePdfOverflowItem(
     trailingIcon: (@Composable () -> Unit)? = null,
     onClick: () -> Unit = {}
 ) {
-    Row(
-        modifier = Modifier
-            .width(300.dp)
-            .height(56.dp)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            leadingIcon?.invoke()
-        }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (!enabled) {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-            } else if (isError) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            modifier = Modifier.weight(1f)
-        )
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            trailingIcon?.invoke()
-        }
-    }
-    HorizontalDivider()
+    // The sheet's row language (tonal badge, 56dp target, error colour) instead of a hand-rolled
+    // menu row, so a PDF row and an EPUB row are the same object.
+    SharedReaderToolSheetRowItem(
+        text = {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        onClick = onClick,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        enabled = enabled,
+        colors = if (isError) {
+            MenuDefaults.itemColors(
+                textColor = MaterialTheme.colorScheme.error,
+                leadingIconColor = MaterialTheme.colorScheme.error,
+                trailingIconColor = MaterialTheme.colorScheme.error,
+            )
+        } else {
+            MenuDefaults.itemColors()
+        },
+    )
 }
 
-private enum class SharedMobilePdfSystemUiMode(val label: String) {
+private enum class SharedMobilePdfSystemUiMode(private val labelEn: String) {
     ALWAYS_SHOW("Always Show"),
     SYNC_WITH_MENUS("Sync with Menus"),
-    ALWAYS_HIDE("Always Hide")
+    ALWAYS_HIDE("Always Hide");
+
+    val label: String get() = com.aryan.reader.shared.ui.whitebear.wbLabel(labelEn)
 }
 
 private fun SystemUiMode.toSharedMobilePdfSystemUiMode(): SharedMobilePdfSystemUiMode = when (this) {
@@ -5948,7 +6523,7 @@ private fun SharedMobilePdfReaderBottomBar(
                                 ),
                             )
                         }
-                        PdfReaderTool.DICTIONARY -> SharedMobilePdfBottomToolButton(onClick = onDictionary) { Icon(SharedReaderIcons.Dictionary, contentDescription = sharedPdfReaderToolTitle(tool)) }
+                        PdfReaderTool.DICTIONARY -> SharedMobilePdfBottomToolButton(onClick = onDictionary) { Icon(SharedReaderIcons.ExternalApps, contentDescription = sharedPdfReaderToolTitle(tool)) }
                         PdfReaderTool.THEME -> SharedMobilePdfBottomToolButton(onClick = onTheme) { Icon(Icons.Default.Palette, contentDescription = sharedPdfReaderToolTitle(tool)) }
                         PdfReaderTool.BRIGHTNESS -> SharedMobilePdfBottomToolButton(onClick = onBrightness) { Icon(SharedReaderIcons.Contrast, contentDescription = sharedPdfReaderToolTitle(tool)) }
                         PdfReaderTool.LOCK_PANNING -> SharedMobilePdfBottomToolButton(onClick = onToggleScrollLock) { Icon(if (state.isScrollLocked) Icons.Default.Lock else Icons.Default.LockOpen, contentDescription = sharedPdfReaderToolLabel(tool, isScrollLocked = state.isScrollLocked)) }
@@ -6120,18 +6695,14 @@ private fun SharedMobilePdfTabsDrawerPage(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
-        ListItem(
-            headlineContent = { Text(readerString("tabs", "Tabs")) },
-            supportingContent = { Text("${tabs.size}") },
-            trailingContent = {
-                TextButton(onClick = onNewTab) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(readerString("content_desc_new_tab", "New tab"))
-                }
-            },
+        SharedDrawerTabsHeader(
+            title = readerString("active_tabs", "Active Tabs"),
+            openTabCount = tabs.size,
+            newTabContentDescription = readerString("content_desc_new_tab", "New tab"),
+            onNewTab = onNewTab,
         )
         ListItem(
+            leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.Tabs, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.View)) },
             headlineContent = { Text(readerString("pdf_show_top_tab_strip", "Show top tab strip")) },
             trailingContent = {
                 Switch(
@@ -6144,32 +6715,19 @@ private fun SharedMobilePdfTabsDrawerPage(
             },
         )
         HorizontalDivider()
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().padding(vertical = 8.dp)) {
             items(tabs, key = { "pdf_drawer_tab_${it.id}" }) { tab ->
-                ListItem(
-                    headlineContent = {
-                        Text(
-                            tab.cardTitle(LocalUsePdfFileNameAsDisplayName.current),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    supportingContent = tab.author?.let { author ->
-                        { Text(author, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    },
-                    leadingContent = if (tab.id == activeTabBookId) {
-                        { Icon(Icons.Default.Check, contentDescription = readerString("content_desc_enabled", "Selected")) }
-                    } else {
-                        null
-                    },
-                    trailingContent = {
-                        IconButton(onClick = { onCloseTab(tab) }) {
-                            Icon(Icons.Default.Close, contentDescription = readerString("close_tab", "Close tab"))
-                        }
-                    },
-                    modifier = Modifier.clickable { onOpenTab(tab) },
+                SharedDrawerTabRow(
+                    title = tab.cardTitle(LocalUsePdfFileNameAsDisplayName.current),
+                    supportingText = tab.author,
+                    isSelected = tab.id == activeTabBookId,
+                    progress = tab.progressPercentage?.let { (it / 100f).coerceIn(0f, 1f) },
+                    onSelect = { onOpenTab(tab) },
+                    onClose = { onCloseTab(tab) },
+                    closeContentDescription = readerString("close_tab", "Close tab"),
+                    testTag = "PdfDrawerTab_${tab.id}",
+                    closeTestTag = "PdfDrawerTabClose_${tab.id}",
                 )
-                HorizontalDivider()
             }
         }
     }
@@ -6196,7 +6754,7 @@ private fun SharedMobilePdfPagesDrawerPage(
     } else {
         PdfReverseColorMode.RGB
     }
-    val textureBitmap = sharedMobilePdfTextureBitmap(activeTheme)
+    val textureBitmap = if (LocalEInkDisplay.current.enabled) null else sharedMobilePdfTextureBitmap(activeTheme)
     val textureBlendMode = sharedMobilePdfThumbnailBlendMode(activeTheme)
     Column(modifier.fillMaxSize()) {
         Row(
@@ -6212,7 +6770,7 @@ private fun SharedMobilePdfPagesDrawerPage(
                     }
                 }
             ) {
-                Text("Locate")
+                Text(readerString("action_locate", "Locate"))
             }
         }
         HorizontalDivider()
@@ -6304,9 +6862,8 @@ private fun SharedMobilePdfPagesDrawerPage(
                     }
                 }
             }
-            SharedMobileLazyListScrollbar(
-                state = listState,
-                itemCount = pageRows.size,
+            SharedDrawerScrollbar(
+                listState = listState,
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
         }
@@ -6335,9 +6892,14 @@ private fun SharedMobilePdfChaptersDrawerPage(
     var query by remember(entries) { mutableStateOf("") }
     val activeIndex = entries.indexOfLast { it.pageIndex <= currentPageIndex }
     val visibleEntries = if (query.isNotBlank()) {
-        entries.mapIndexedNotNull { index, entry ->
-            (index to entry).takeIf { entry.title.contains(query.trim(), ignoreCase = true) }
-        }
+        // Android benchmark (`filterReaderTocEntries`): a hit keeps its ancestor chain so the
+        // match stays readable in context, instead of flattening to bare titles.
+        filterReaderTocEntries(
+            entries = entries,
+            query = query,
+            labelOf = { it.title },
+            depthOf = { it.nestLevel },
+        ).map { it.originalIndex to it.entry }
     } else {
         buildList {
             val visibleAtLevel = BooleanArray(65)
@@ -6361,19 +6923,52 @@ private fun SharedMobilePdfChaptersDrawerPage(
             trailingIcon = if (query.isNotEmpty()) {
                 { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, contentDescription = readerString("content_desc_clear_query", "Clear search")) } }
             } else null,
-            placeholder = { Text("Search chapters") },
+            placeholder = { Text(readerString("search_chapters_placeholder", "Search chapters")) },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = { expandedIndices = parentIndices }) { Text("Expand all") }
-            TextButton(onClick = { expandedIndices = emptySet() }) { Text("Collapse all") }
+            TextButton(onClick = { expandedIndices = parentIndices }) {
+                Text(readerString("action_expand_all", "Expand All"))
+            }
+            TextButton(onClick = { expandedIndices = emptySet() }) {
+                Text(readerString("action_collapse_all", "Collapse All"))
+            }
             TextButton(onClick = {
-                val target = visibleEntries.indexOfFirst { it.first == activeIndex }
-                if (target >= 0) scope.launch { listState.animateScrollToItem(target) }
-            }) { Text("Locate") }
+                // Android parity (`onScrollToCurrent`): expand the chain first, otherwise the
+                // entry is not in `visibleEntries` and Locate silently did nothing.
+                expandedIndices = expandedIndices +
+                    chainsForTocEntries(
+                        entries = entries,
+                        indices = listOf(activeIndex).filter { it >= 0 },
+                        depthOf = { it.nestLevel },
+                    )
+                scope.launch {
+                    val target = visibleEntries.indexOfFirst { it.first == activeIndex }
+                    if (target >= 0) listState.animateScrollToItem(target)
+                }
+            }) { Text(readerString("action_locate", "Locate")) }
         }
         HorizontalDivider()
         Box(Modifier.fillMaxWidth().weight(1f)) {
+            if (visibleEntries.isEmpty()) {
+                // Android parity (`no_chapters_matching`): a search with no hits says so instead
+                // of leaving a blank drawer.
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = readerString(
+                            "no_chapters_matching",
+                            "No chapters found for \"%1\$s\".",
+                            query.trim(),
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().padding(end = 10.dp),
@@ -6397,7 +6992,7 @@ private fun SharedMobilePdfChaptersDrawerPage(
                                         if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
                                         contentDescription = readerString(
                                             if (expanded) "content_desc_collapse" else "content_desc_expand",
-                                            if (expanded) "Collapse chapter" else "Expand chapter",
+                                            if (expanded) "Collapse" else "Expand",
                                         )
                                     )
                                 }
@@ -6416,50 +7011,11 @@ private fun SharedMobilePdfChaptersDrawerPage(
                     )
                 }
             }
-            SharedMobileLazyListScrollbar(
-                state = listState,
-                itemCount = visibleEntries.size,
+            SharedDrawerScrollbar(
+                listState = listState,
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
         }
-    }
-}
-
-@Composable
-private fun SharedMobileLazyListScrollbar(
-    state: androidx.compose.foundation.lazy.LazyListState,
-    itemCount: Int,
-    modifier: Modifier = Modifier
-) {
-    if (itemCount <= 1) return
-    val visibleCount = state.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
-    if (visibleCount >= itemCount) return
-    val scope = rememberCoroutineScope()
-    var trackHeightPx by remember { mutableStateOf(1) }
-    val thumbFraction = (visibleCount.toFloat() / itemCount).coerceIn(0.08f, 1f)
-    val maxFirst = (itemCount - visibleCount).coerceAtLeast(1)
-    val progress = (state.firstVisibleItemIndex.toFloat() / maxFirst).coerceIn(0f, 1f)
-    val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-    Canvas(
-        modifier = modifier
-            .width(12.dp)
-            .fillMaxHeight()
-            .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
-            .pointerInput(itemCount, visibleCount) {
-                detectDragGestures { change, _ ->
-                    val target = ((change.position.y / trackHeightPx) * maxFirst).toInt().coerceIn(0, maxFirst)
-                    scope.launch { state.scrollToItem(target) }
-                }
-            }
-    ) {
-        val thumbHeight = size.height * thumbFraction
-        val thumbTop = (size.height - thumbHeight) * progress
-        drawRoundRect(
-            color = thumbColor,
-            topLeft = Offset(size.width - 4.dp.toPx(), thumbTop),
-            size = androidx.compose.ui.geometry.Size(3.dp.toPx(), thumbHeight),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
-        )
     }
 }
 
@@ -6492,7 +7048,10 @@ private fun SharedMobilePdfBookmarksDrawerPage(
 ) {
     if (state.bookmarks.isEmpty()) {
         Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text("No bookmarks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                readerString("no_bookmarks_yet", "You haven't added any bookmarks yet."),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         return
     }
@@ -6506,15 +7065,15 @@ private fun SharedMobilePdfBookmarksDrawerPage(
         items(state.bookmarks.sortedBy { it.pageIndex }, key = { "bookmark_${it.pageIndex}_${it.createdAt}" }) { bookmark ->
             NavigationDrawerItem(
                 icon = { Icon(Icons.Default.Bookmark, contentDescription = null) },
-                label = { Text(bookmark.label.ifBlank { "Page ${bookmark.pageIndex + 1}" }) },
+                label = { Text(bookmark.label.ifBlank { com.aryan.reader.shared.ui.whitebear.wbText("wb_up_page_n", "Page %1\$d", bookmark.pageIndex + 1) }) },
                 selected = bookmark.pageIndex == (state.currentNearestPdfPageIndex ?: 0),
                 onClick = { onGoToPage(bookmark.pageIndex) },
                 badge = {
                     Box {
                         IconButton(onClick = { menuBookmark = bookmark }) { Icon(Icons.Default.MoreVert, contentDescription = readerString("content_desc_more_options_bookmark", "Bookmark options"), modifier = Modifier.size(18.dp)) }
-                        DropdownMenu(expanded = menuBookmark?.pageIndex == bookmark.pageIndex, onDismissRequest = { menuBookmark = null }) {
-                            DropdownMenuItem(text = { Text("Rename") }, onClick = { renameBookmark = bookmark; menuBookmark = null }, icon = WbMenuIcons.Edit, role = MenuRole.Mark, opens = true)
-                            DropdownMenuItem(text = { Text("Delete") }, onClick = { deleteBookmark = bookmark; menuBookmark = null }, icon = WbMenuIcons.Delete, role = MenuRole.Delete)
+                        SharedDropdownMenu(expanded = menuBookmark?.pageIndex == bookmark.pageIndex, onDismissRequest = { menuBookmark = null }) {
+                            DropdownMenuItem(text = { Text(readerString("action_rename", "Rename")) }, onClick = { renameBookmark = bookmark; menuBookmark = null }, icon = WbMenuIcons.Edit, role = MenuRole.Mark, opens = true)
+                            DropdownMenuItem(text = { Text(readerString("action_delete", "Delete")) }, onClick = { deleteBookmark = bookmark; menuBookmark = null }, icon = WbMenuIcons.Delete, role = MenuRole.Delete)
                         }
                     }
                 },
@@ -6526,19 +7085,19 @@ private fun SharedMobilePdfBookmarksDrawerPage(
         var label by remember(bookmark.pageIndex, bookmark.createdAt) { mutableStateOf(bookmark.label) }
         AlertDialog(
             onDismissRequest = { renameBookmark = null },
-            title = { Text("Rename Bookmark") },
-            text = { OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("New name") }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { onRenameBookmark(bookmark.pageIndex, label); renameBookmark = null }) { Text("Rename") } },
-            dismissButton = { TextButton(onClick = { renameBookmark = null }) { Text("Cancel") } }
+            title = { Text(readerString("dialog_rename_bookmark", "Rename Bookmark")) },
+            text = { OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text(readerString("label_new_name", "New Name")) }, singleLine = true) },
+            confirmButton = { TextButton(onClick = { onRenameBookmark(bookmark.pageIndex, label); renameBookmark = null }) { Text(readerString("action_rename", "Rename")) } },
+            dismissButton = { TextButton(onClick = { renameBookmark = null }) { Text(readerString("action_cancel", "Cancel")) } }
         )
     }
     deleteBookmark?.let { bookmark ->
         AlertDialog(
             onDismissRequest = { deleteBookmark = null },
-            title = { Text("Delete Bookmark?") },
-            text = { Text("This bookmark will be removed from the document.") },
-            confirmButton = { TextButton(onClick = { onDeleteBookmark(bookmark.pageIndex); deleteBookmark = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { deleteBookmark = null }) { Text("Cancel") } }
+            title = { Text(readerString("dialog_delete_bookmark", "Delete Bookmark?")) },
+            text = { Text(readerString("dialog_delete_bookmark_message", "This bookmark will be removed from the book.")) },
+            confirmButton = { TextButton(onClick = { onDeleteBookmark(bookmark.pageIndex); deleteBookmark = null }) { Text(readerString("action_delete", "Delete"), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deleteBookmark = null }) { Text(readerString("action_cancel", "Cancel")) } }
         )
     }
 }
@@ -6554,34 +7113,51 @@ private fun SharedMobilePdfAnnotationsDrawerPage(
     val highlights = state.annotations.filter { it.kind == PdfAnnotationKind.HIGHLIGHT }
     if (highlights.isEmpty()) {
         Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text("No highlights yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                readerString("no_highlights_yet", "No highlights yet."),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         return
     }
-    var notesOnly by remember { mutableStateOf(false) }
+    var filters by remember { mutableStateOf(SharedAnnotationFilterState()) }
     var deleteTarget by remember { mutableStateOf<SharedPdfAnnotation?>(null) }
-    val filtered = highlights.filter { !notesOnly || !it.note.isNullOrBlank() }
+    // Computed per composition rather than remembered: a host that hands in a mutable list keeps
+    // its identity across in-place edits, and a remembered projection would go stale.
+    val colorFilterOptions = highlights.map { it.colorArgb }
+    val filtered = highlights
+        .filter { filters.matches(it.colorArgb, it.note) }
         .sortedWith(compareBy({ it.pageIndex }, { it.createdAt }, { it.id }))
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !notesOnly, onClick = { notesOnly = false }, label = { Text("All") })
-            FilterChip(selected = notesOnly, onClick = { notesOnly = true }, label = { Text("With notes") })
+        SharedAnnotationFilterBar(
+            filters = filters,
+            annotationColorArgbs = colorFilterOptions,
+            onFiltersChange = { filters = it },
+        )
+        if (filtered.isEmpty()) {
+            SharedAnnotationFilteredEmptyState(onClearFilters = { filters = filters.cleared() })
+            return@Column
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(filtered, key = { it.id }) { annotation ->
                 var menuExpanded by remember(annotation.id) { mutableStateOf(false) }
                 ListItem(
+                    leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.Edit, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.Mark)) },
                     headlineContent = {
-                        Text(annotation.text.ifBlank { "Highlighted section" }, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            annotation.text.ifBlank {
+                                readerString("msg_highlighted_section_default", "Highlighted section")
+                            },
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     },
                     supportingContent = {
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(12.dp).background(Color(annotation.colorArgb), CircleShape))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Page ${annotation.pageIndex + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(readerString("pdf_page_short", "Page %1\$d", annotation.pageIndex + 1), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (annotation.comments.any { it.contents.isNotBlank() }) {
-                                    Spacer(Modifier.width(8.dp)); Text("${annotation.comments.count { it.contents.isNotBlank() }} comments", style = MaterialTheme.typography.labelSmall)
+                                    Spacer(Modifier.width(8.dp)); Text(readerString("wb_up_comments_n", "Comments: %1\$d", annotation.comments.count { it.contents.isNotBlank() }), style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                             annotation.note?.takeIf { it.isNotBlank() }?.let { note ->
@@ -6594,12 +7170,20 @@ private fun SharedMobilePdfAnnotationsDrawerPage(
                     },
                     trailingContent = {
                         Box {
-                            IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "Highlight options") }
-                            DropdownMenu(menuExpanded, { menuExpanded = false }) {
+                            IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, readerString("content_desc_more_options", "More options")) }
+                            SharedDropdownMenu(menuExpanded, { menuExpanded = false }) {
                                 DropdownMenuItem(
-                                    text = { Text(if (annotation.note.isNullOrBlank()) "Add note" else "Edit note") },
+                                    text = {
+                                        Text(
+                                            if (annotation.note.isNullOrBlank()) {
+                                                readerString("menu_add_note", "Add Note")
+                                            } else {
+                                                readerString("menu_edit_note", "Edit Note")
+                                            }
+                                        )
+                                    },
                                     onClick = { menuExpanded = false; onEditNote(annotation) }, icon = WbMenuIcons.Edit, role = MenuRole.Mark, opens = true)
-                                DropdownMenuItem(text = { Text("Delete") }, onClick = { menuExpanded = false; deleteTarget = annotation }, icon = WbMenuIcons.Delete, role = MenuRole.Delete)
+                                DropdownMenuItem(text = { Text(readerString("action_delete", "Delete")) }, onClick = { menuExpanded = false; deleteTarget = annotation }, icon = WbMenuIcons.Delete, role = MenuRole.Delete)
                             }
                         }
                     },
@@ -6611,11 +7195,12 @@ private fun SharedMobilePdfAnnotationsDrawerPage(
     }
     deleteTarget?.let { target ->
         AlertDialog(
+            destructive = true,
             onDismissRequest = { deleteTarget = null },
-            title = { Text("Delete highlight?") },
-            text = { Text("This highlight, its note, and its comments will be removed.") },
-            confirmButton = { TextButton(onClick = { onDeleteHighlight(target); deleteTarget = null }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } }
+            title = { Text(readerString("dialog_delete_highlight", "Delete Highlight?")) },
+            text = { Text(readerString("desktop_delete_highlight_desc", "This removes the highlight and its note.")) },
+            confirmButton = { TextButton(onClick = { onDeleteHighlight(target); deleteTarget = null }) { Text(readerString("action_delete", "Delete")) } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(readerString("action_cancel", "Cancel")) } }
         )
     }
 }
@@ -6669,52 +7254,82 @@ private fun SharedMobilePdfSearchResultsPanel(
 }
 
 @Composable
-private fun SharedMobilePdfSearchNavigationPill(
-    activeIndex: Int,
-    resultCount: Int,
+fun SharedMobilePdfSearchNavigationPill(
+    text: String,
     highlightMode: SearchHighlightMode,
     onToggleHighlightMode: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onShowResults: () -> Unit,
+    isPrevEnabled: Boolean,
+    isNextEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 4.dp,
-        shadowElevation = 4.dp
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier
+            .shadow(
+                6.dp,
+                RoundedCornerShape(50),
+                // No shadow on an e-ink panel: the dock keeps its outline instead of a
+                // dithered black halo.
+                ambientColor = readerShadowColor(),
+                spotColor = readerShadowColor(),
+            )
+            .height(56.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp)
         ) {
             IconButton(onClick = onToggleHighlightMode) {
                 Icon(
-                    if (highlightMode == SearchHighlightMode.ALL) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                    imageVector = if (highlightMode == SearchHighlightMode.ALL) Icons.Default.Visibility
+                    else Icons.Default.VisibilityOff,
                     contentDescription = readerString("content_desc_toggle_search_highlights", "Toggle search highlights"),
                     tint = if (highlightMode == SearchHighlightMode.ALL) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Box(
-                Modifier
+                modifier = Modifier
                     .width(1.dp)
                     .height(24.dp)
                     .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f))
             )
-            IconButton(onClick = onPrevious, enabled = activeIndex > 0) {
-                Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = readerString("tooltip_prev_result", "Previous result"))
-            }
-            TextButton(onClick = onShowResults) {
-                Text(
-                    if (activeIndex in 0 until resultCount) "${activeIndex + 1} of $resultCount"
-                    else "$resultCount results"
+            IconButton(onClick = onPrevious, enabled = isPrevEnabled) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowUp,
+                    contentDescription = readerString("tooltip_prev_result", "Previous result"),
+                    tint = if (isPrevEnabled) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                 )
             }
-            IconButton(onClick = onNext, enabled = activeIndex < resultCount - 1) {
-                Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = readerString("tooltip_next_result", "Next result"))
+            Box(
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onShowResults
+                    )
+                    .padding(horizontal = 8.dp)
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            IconButton(onClick = onNext, enabled = isNextEnabled) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = readerString("tooltip_next_result", "Next result"),
+                    tint = if (isNextEnabled) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                )
             }
         }
     }
@@ -6727,7 +7342,9 @@ private fun SharedMobilePdfThemePanel(
     customThemes: List<ReaderTheme>,
     onCustomThemesChange: (List<ReaderTheme>) -> Unit,
     onSettingsChange: (ReaderSettings) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isLocalMode: Boolean = false,
+    onLocalModeChange: (Boolean) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -6744,6 +7361,37 @@ private fun SharedMobilePdfThemePanel(
             contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
         ) {
             item {
+                var showModeMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                Box {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.clickable { showModeMenu = true }.padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (isLocalMode) readerString("theme_local", "Local Theme") else readerString("theme_global", "Global Theme"),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = readerString("format_select_mode", "Select format mode"),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    SharedDropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }) {
+                        DropdownMenuItem(text = { Column { Text(readerString("theme_global", "Global Theme"), fontWeight = FontWeight.Bold); Text(
+                                    readerString("auto_scroll_desc_global", "Applies to all files"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                ) } }, onClick = { onLocalModeChange(false); showModeMenu = false })
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Column { Text(readerString("theme_local", "Local Theme"), fontWeight = FontWeight.Bold); Text(
+                                    readerString("format_saved_for_this_file", "Saved for this file"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                ) } }, onClick = { onLocalModeChange(true); showModeMenu = false })
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 SharedReaderThemeControls(
                     settings = settings,
                     builtInThemes = BuiltInPdfReaderThemes,

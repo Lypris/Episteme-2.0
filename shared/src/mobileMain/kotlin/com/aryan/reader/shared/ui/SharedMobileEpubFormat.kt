@@ -49,7 +49,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,7 +58,7 @@ import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import com.aryan.reader.shared.ui.whitebear.NavigationDrawerItem
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Slider
@@ -103,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.aryan.reader.shared.BuiltInReaderThemes
+import com.aryan.reader.shared.LocalEInkDisplay
 import com.aryan.reader.shared.CustomFontItem
 import com.aryan.reader.shared.ReaderTheme
 import com.aryan.reader.shared.ReaderFont
@@ -116,6 +117,7 @@ import com.aryan.reader.shared.toAndroidEpubFormatSliderValues
 import com.aryan.reader.shared.withAndroidEpubFormatSliderValue
 import com.aryan.reader.shared.reader.ReaderPageInfo
 import com.aryan.reader.shared.reader.ReaderPageSpreadMode
+import com.aryan.reader.shared.ReaderPageInfoTitleMinSideReserve
 import com.aryan.reader.shared.reader.ReaderReadingMode
 import com.aryan.reader.shared.reader.isTwoPageSpreadEnabled
 import com.aryan.reader.shared.reader.ReaderSettings
@@ -189,16 +191,16 @@ internal fun SharedMobileEpubFormatSheet(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     Row(Modifier.clickable { showModeMenu = true }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isLocalMode) "Local Format" else "Global Format", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text(if (isLocalMode) com.aryan.reader.shared.ui.whitebear.wbText("wb_up_local_format", "Local Format") else com.aryan.reader.shared.ui.whitebear.wbText("wb_up_global_format", "Global Format"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         Icon(Icons.Default.ArrowDropDown, contentDescription = readerString("format_select_mode", "Select format mode"), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                     }
-                    DropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }) {
-                        DropdownMenuItem(text = { Column { Text(readerString("format_global", "Global Format"), fontWeight = FontWeight.Bold); Text(
+                    SharedDropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }) {
+                        DropdownMenuItem(text = { Column { Text(readerString("format_global", com.aryan.reader.shared.ui.whitebear.wbText("wb_up_global_format", "Global Format")), fontWeight = FontWeight.Bold); Text(
                                     readerString("auto_scroll_desc_global", "Applies to all files"),
                                     style = MaterialTheme.typography.bodySmall,
                                 ) } }, onClick = { onLocalModeChange(false); showModeMenu = false })
                         HorizontalDivider()
-                        DropdownMenuItem(text = { Column { Text(readerString("format_local", "Local Format"), fontWeight = FontWeight.Bold); Text(
+                        DropdownMenuItem(text = { Column { Text(readerString("format_local", com.aryan.reader.shared.ui.whitebear.wbText("wb_up_local_format", "Local Format")), fontWeight = FontWeight.Bold); Text(
                                     readerString("format_saved_for_this_file", "Saved for this file"),
                                     style = MaterialTheme.typography.bodySmall,
                                 ) } }, onClick = { onLocalModeChange(true); showModeMenu = false })
@@ -363,7 +365,7 @@ internal fun SharedMobileEpubFormatSheet(
     }
 }
 
-internal enum class SharedMobileReaderFormatAdjustment(val title: String) {
+internal enum class SharedMobileReaderFormatAdjustment(private val titleEn: String) {
     FONT_SIZE("Font size"),
     FONT_WEIGHT("Font weight"),
     LETTER_SPACING("Letter spacing"),
@@ -372,7 +374,9 @@ internal enum class SharedMobileReaderFormatAdjustment(val title: String) {
     IMAGE_SIZE("Image size"),
     HORIZONTAL_MARGIN("Horizontal margin"),
     VERTICAL_MARGIN("Vertical margin"),
-    SPREAD_GAP("Spread gap")
+    SPREAD_GAP("Spread gap");
+
+    val title: String get() = com.aryan.reader.shared.ui.whitebear.wbLabel(titleEn)
 }
 
 @Composable
@@ -384,9 +388,9 @@ internal fun SharedMobileEpubFormatPreview(settings: ReaderSettings) {
     ) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
             val previewWeight = settings.fontWeight.takeIf { it > 0 }?.let(::FontWeight)
-            val previewFontFamily = rememberSharedReaderFontFamily(settings.fontFamily)
+            val previewFontFamily = rememberSharedReaderFontFamily(settings.fontFamily, settings.customFontPath)
             Text(
-                "The art of reading, perfected",
+                com.aryan.reader.shared.ui.whitebear.wbText("wb_up_preview_tagline", "The art of reading, perfected"),
                 fontFamily = previewFontFamily,
                 fontSize = settings.fontSize.sp,
                 fontWeight = previewWeight,
@@ -685,23 +689,55 @@ internal fun SharedMobileEpubThemeSheet(
     customReaderThemes: List<ReaderTheme>,
     onCustomReaderThemesChange: (List<ReaderTheme>) -> Unit,
     onSettingsChange: (ReaderSettings) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isLocalMode: Boolean = false,
+    onLocalModeChange: (Boolean) -> Unit = {},
 ) {
     val allThemes = BuiltInReaderThemes + customReaderThemes
     val selectedTheme = allThemes.firstOrNull { it.id == settings.themeId }
-    var selectedTab by remember(settings.themeId) { mutableIntStateOf(if (selectedTheme?.textureId != null) 1 else 0) }
+    // On an e-ink panel every theme is painted solid and the texture slider has nothing to
+    // act on, so the Textured tab is not offered rather than silently ignored.
+    val eInk = LocalEInkDisplay.current.enabled
+    var selectedTab by remember(settings.themeId, eInk) {
+        mutableIntStateOf(if (!eInk && selectedTheme?.textureId != null) 1 else 0)
+    }
     var editingTheme by remember { mutableStateOf<ReaderTheme?>(null) }
     var showBuilder by remember { mutableStateOf(false) }
+    var showModeMenu by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val builtIns = BuiltInReaderThemes.filter { (it.textureId != null) == (selectedTab == 1) }
     val customThemes = customReaderThemes.filter { (it.textureId != null) == (selectedTab == 1) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
-            Text(readerString("reading_themes", "Reading Themes"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+            Text(readerString("reading_themes", "Reading Themes"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
+            Box {
+                Row(Modifier.clickable { showModeMenu = true }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (isLocalMode) readerString("theme_local", "Local Theme") else readerString("theme_global", "Global Theme"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = readerString("format_select_mode", "Select format mode"), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                }
+                SharedDropdownMenu(expanded = showModeMenu, onDismissRequest = { showModeMenu = false }) {
+                    DropdownMenuItem(text = { Column { Text(readerString("theme_global", "Global Theme"), fontWeight = FontWeight.Bold); Text(
+                                readerString("auto_scroll_desc_global", "Applies to all files"),
+                                style = MaterialTheme.typography.bodySmall,
+                            ) } }, onClick = { onLocalModeChange(false); showModeMenu = false })
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Column { Text(readerString("theme_local", "Local Theme"), fontWeight = FontWeight.Bold); Text(
+                                readerString("format_saved_for_this_file", "Saved for this file"),
+                                style = MaterialTheme.typography.bodySmall,
+                            ) } }, onClick = { onLocalModeChange(true); showModeMenu = false })
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             TabRow(selectedTabIndex = selectedTab, containerColor = Color.Transparent, divider = {}) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }) { Text(readerString("theme_solid_colors", "Solid Colors"), modifier = Modifier.padding(12.dp)) }
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }) { Text(readerString("theme_textured", "Textured"), modifier = Modifier.padding(12.dp)) }
+                if (!eInk) {
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }) { Text(readerString("theme_textured", "Textured"), modifier = Modifier.padding(12.dp)) }
+                }
             }
             Spacer(Modifier.height(16.dp))
             if (selectedTab == 1) {
@@ -817,7 +853,7 @@ internal fun SharedMobileEpubThemeGridItem(
             contentAlignment = Alignment.Center
         ) { Text("Aa", color = foreground, fontWeight = FontWeight.Bold) }
         Spacer(Modifier.height(8.dp))
-        Text(theme.name, style = MaterialTheme.typography.labelSmall, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable(onClick = onSelected))
+        Text(com.aryan.reader.shared.ui.whitebear.wbLabel(theme.name), style = MaterialTheme.typography.labelSmall, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable(onClick = onSelected))
         if (onEdit != null && onDelete != null) {
             Spacer(Modifier.height(6.dp))
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -841,20 +877,11 @@ internal fun SharedMobileEpubThemeGridItem(
     }
 }
 
-/**
- * Content height of the shared mobile PageInfo bar.
- *
- * Android benchmark ([PAGE_INFO_BAR_HEIGHT]) adds a rounded-corner allowance on
- * top of this; the safe-area background extension below covers the iOS home
- * indicator and curved corners instead of growing the content row.
- */
-internal val SharedMobileEpubPageInfoBarContentHeight = 25.dp
-
 /** Common log tag for PageInfo-bar clipping diagnosis on iOS and Android. */
 internal const val ReaderPageInfoBarDiagTag = "ReaderPageInfoBar"
 
 /** Bump when the bar layout changes, so logs prove which code produced them. */
-internal const val ReaderPageInfoBarDiagRevision = 8
+internal const val ReaderPageInfoBarDiagRevision = 9
 
 /**
  * Bottom safe padding owned by the PageInfo bar (single source of truth).
@@ -868,9 +895,13 @@ internal fun rememberSharedMobileEpubPageInfoBottomPad(
     pageInfoPosition: PageInfoPosition,
     applySystemBarsInsets: Boolean
 ): Dp {
+    // Vertical space the bottom pad has to give back because the corner curve
+    // already covers it; the larger side governs a single shared bottom value.
+    val cornerClearance = sharedMobileEpubPageInfoCornerClearance()
     val safeBottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
     return if (applySystemBarsInsets && pageInfoPosition == PageInfoPosition.BOTTOM) {
-        (safeBottom - sharedMobileEpubPageInfoCornerClearance).coerceAtLeast(0.dp)
+        (safeBottom - maxOf(cornerClearance.start, cornerClearance.end))
+            .coerceAtLeast(0.dp)
     } else {
         0.dp
     }
@@ -891,9 +922,13 @@ internal fun rememberSharedMobileEpubPageInfoBottomPad(
 internal fun rememberSharedMobileEpubPageInfoMaxBottomPad(
     pageInfoPosition: PageInfoPosition
 ): Dp {
+    // Vertical space the bottom pad has to give back because the corner curve
+    // already covers it; the larger side governs a single shared bottom value.
+    val cornerClearance = sharedMobileEpubPageInfoCornerClearance()
     val safeBottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
     return if (pageInfoPosition == PageInfoPosition.BOTTOM) {
-        (safeBottom - sharedMobileEpubPageInfoCornerClearance).coerceAtLeast(0.dp)
+        (safeBottom - maxOf(cornerClearance.start, cornerClearance.end))
+            .coerceAtLeast(0.dp)
     } else {
         0.dp
     }
@@ -919,7 +954,7 @@ internal fun SharedMobileEpubPageInfo(
     }
     val foreground = settings.readerTextColor().copy(alpha = 0.8f)
     val texture = sharedMobileEpubTextureBitmap(settings.textureId)
-    val clockTime = rememberReaderClockTime()
+    val clockTime = rememberSharedReaderClockTime()
     val positionText = spreadPositionLabel
         ?: pageInfo?.let { "${it.currentPageInChapter}" }
     val centerLabel = if (pageInfo != null && positionText != null) {
@@ -939,8 +974,17 @@ internal fun SharedMobileEpubPageInfo(
     val containerSize = LocalWindowInfo.current.containerSize
     val safeDrawing = WindowInsets.safeDrawing.asPaddingValues()
     val cutout = WindowInsets.displayCutout.asPaddingValues()
-    val sidePadding = 16.dp + sharedMobileEpubPageInfoCornerClearance
-    val centerReserve = 48.dp + sharedMobileEpubPageInfoCornerClearance
+    // Measured rounded-corner clearance (see the platform declaration): the
+    // bar's edge-pinned clock and percentage are the only thing at the very edge,
+    // so they are what the corner curve can clip.
+    val cornerClearance = sharedMobileEpubPageInfoCornerClearance()
+    val sidePadding = SharedReaderPageInfoBarSidePadding +
+        maxOf(cornerClearance.start, cornerClearance.end)
+    // The title's own inset is measured per side label now (see
+    // SharedReaderPageInfoBarRow), so this only logs the floor it can never go
+    // below. Kept in the diagnostic because it is the number the old fixed
+    // 48.dp layout used.
+    val centerReserve = ReaderPageInfoTitleMinSideReserve
     // Hug the bottom edge a little closer than the full safe inset so the bar
     // doesn't float high above it; the same corner room keeps the content clear
     // of the home indicator and the curve. Android clearance is 0.dp, so its
@@ -958,7 +1002,7 @@ internal fun SharedMobileEpubPageInfo(
         writeSharedReaderDiagnostic(
             ReaderPageInfoBarDiagTag,
             "config rev=$ReaderPageInfoBarDiagRevision pos=$pageInfoPosition applyInsets=$applySystemBarsInsets " +
-                "clearance=$sharedMobileEpubPageInfoCornerClearance sidePad=$sidePadding " +
+                "clearance=$cornerClearance sidePad=$sidePadding " +
                 "centerReserve=$centerReserve density=${density.density} " +
                 "fontScale=${density.fontScale} container=$containerSize orient=$orientation " +
                 "safeDrawing=l${safeDrawing.calculateLeftPadding(LayoutDirection.Ltr)}" +
@@ -1033,39 +1077,37 @@ internal fun SharedMobileEpubPageInfo(
             },
         contentAlignment = Alignment.Center
     ) {
+        val contentHeight = sharedMobileEpubPageInfoBarContentHeight()
         Box(
-            Modifier.fillMaxWidth().height(SharedMobileEpubPageInfoBarContentHeight)
+            Modifier.fillMaxWidth().height(contentHeight)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .padding(horizontal = 16.dp + sharedMobileEpubPageInfoCornerClearance),
-            contentAlignment = Alignment.Center
+                .padding(
+                    start = SharedReaderPageInfoBarSidePadding + cornerClearance.start,
+                    end = SharedReaderPageInfoBarSidePadding + cornerClearance.end
+                )
         ) {
-            Text(
-                centerLabel,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
+            // Shared row: measures the clock and percentage, then gives the title
+            // exactly the gap left between them (shrinking and wrapping to two
+            // lines before it ellipsizes). Android uses the same row, so the two
+            // platforms cannot drift apart here.
+            SharedReaderPageInfoBarRow(
+                clockText = clockTime,
+                titleText = centerLabel,
+                progressText = "${formatReaderProgress(progressPercent)}%",
                 color = foreground,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp + sharedMobileEpubPageInfoCornerClearance)
-            )
-            Text(
-                clockTime,
-                style = MaterialTheme.typography.bodySmall,
-                color = foreground,
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
-            Text(
-                "${formatReaderProgress(progressPercent)}%",
-                style = MaterialTheme.typography.bodySmall,
-                color = foreground,
-                modifier = Modifier.align(Alignment.CenterEnd)
+                contentHeight = contentHeight,
+                modifier = Modifier.fillMaxSize()
             )
         }
     }
 }
 
+/**
+ * Reader page-info clock, re-aligned to the minute. Honours the platform's
+ * 12/24-hour setting via `formatSharedMobileClockTime`.
+ */
 @Composable
-internal fun rememberReaderClockTime(): String {
+fun rememberSharedReaderClockTime(): String {
     var currentTimeMillis by remember { mutableLongStateOf(currentTimestamp()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -1090,13 +1132,25 @@ internal fun Long.hasDarkReaderBackground(): Boolean {
     return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0) < 0.5
 }
 
+/**
+ * Pull-to-turn chapter affordance shown while dragging toward the previous or
+ * next chapter.
+ *
+ * @param releaseLabel localized "release to turn" caption, supplied by the host
+ *   so the string is translated (Android passes `R.string.release_for_*`).
+ */
 @Composable
-internal fun SharedMobileEpubChapterChangeIndicator(direction: String, progress: Float, modifier: Modifier = Modifier) {
+fun SharedMobileEpubChapterChangeIndicator(
+    direction: String,
+    progress: Float,
+    releaseLabel: String,
+    modifier: Modifier = Modifier
+) {
     val alpha = (progress * 1.5f).coerceIn(0f, 1f)
     if (alpha <= 0.1f) return
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp).graphicsLayer { this.alpha = alpha },
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.5f),
         contentColor = MaterialTheme.colorScheme.inverseOnSurface,
         tonalElevation = 4.dp
@@ -1110,9 +1164,10 @@ internal fun SharedMobileEpubChapterChangeIndicator(direction: String, progress:
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                if (progress >= 1f) if (direction == "previous") "Release for previous chapter" else "Release for next chapter" else "Pull further... (${(progress * 100).toInt()}%)",
+                if (progress >= 1f) releaseLabel else com.aryan.reader.shared.ui.whitebear.wbText("wb_up_pull_further", "Pull further… (%1\$d%%)", (progress * 100).toInt()),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.inverseOnSurface
+                color = MaterialTheme.colorScheme.inverseOnSurface,
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -1168,7 +1223,7 @@ internal fun SharedMobileEpubVisualOptionsSheet(
                     {
                         when (it) {
                             ReaderPageSpreadMode.SINGLE -> "Single"
-                            ReaderPageSpreadMode.TWO_PAGE -> "Two pages"
+                            ReaderPageSpreadMode.TWO_PAGE -> com.aryan.reader.shared.ui.whitebear.wbText("wb_up_two_pages", "Two pages")
                         }
                     }
                 ) { onSettingsChange(settings.copy(pageSpreadMode = it)) }

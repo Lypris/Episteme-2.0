@@ -16,11 +16,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 
 /**
- * Android's source-of-truth bottom navigation shell, shared by both phone
- * platforms. Screen content and platform integrations remain injectable.
+ * The main-screen shell shared by both phone hosts.
+ *
+ * Library Beta is the only main destination, so the shell carries no navigation bar and
+ * offers no destination switching. It is retained as a single `Scaffold` so both hosts keep
+ * identical window-inset behaviour now that the bar is gone.
  */
 @Composable
 fun SharedMobileMainScaffold(
+    modifier: Modifier = Modifier,
     selectedDestination: SharedMobileMainDestination,
     onDestinationSelected: (SharedMobileMainDestination) -> Unit,
     /** The tabs of the bar, in order (fork: the Android app leaves the old Library out). */
@@ -55,6 +59,7 @@ fun SharedMobileMainScaffold(
     content: @Composable (PaddingValues) -> Unit
 ) {
     Scaffold(
+        modifier = modifier,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             NavigationBar {

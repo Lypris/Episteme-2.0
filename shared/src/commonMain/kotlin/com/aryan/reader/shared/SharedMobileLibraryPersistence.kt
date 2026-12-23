@@ -5,12 +5,18 @@ package com.aryan.reader.shared
  * mobile home and library screens.
  */
 fun SharedLibrarySnapshot.toSharedMobileReaderState(): SharedReaderScreenState {
+    val legacyAudiobooks = books.filter { it.type == FileType.AUDIOBOOK }
+    val allAudiobooks = (audiobooks + legacyAudiobooks.map { it.toLegacySharedAudiobook() })
+        .distinctBy { audiobook ->
+            audiobook.effectiveParts.firstOrNull()?.filePath
+                ?.trim()?.removePrefix("file://")
+                ?: audiobook.bookId
+        }
     val base = SharedReaderScreenState(
         syncedFolders = syncedFolders,
-        audiobooks = audiobooks,
+        audiobooks = allAudiobooks,
         pinnedHomeBookIds = pinnedHomeBookIds,
         pinnedLibraryBookIds = pinnedLibraryBookIds,
-        recentFilesLimit = recentFilesLimit,
         isTabsEnabled = isTabsEnabled,
         isFolderSyncEnabled = isFolderSyncEnabled,
         sortOrder = sortOrder,
@@ -19,6 +25,8 @@ fun SharedLibrarySnapshot.toSharedMobileReaderState(): SharedReaderScreenState {
         libraryScreenStartPage = libraryScreenStartPage,
         openTabIds = openTabIds,
         activeTabBookId = activeTabBookId,
+        textOpenTabIds = textOpenTabIds,
+        activeTextTabBookId = activeTextTabBookId,
         useStrictFileFilter = useStrictFileFilter,
         externalFileBehavior = externalFileBehavior,
         usePdfFileNameAsDisplayName = usePdfFileNameAsDisplayName,
@@ -29,6 +37,7 @@ fun SharedLibrarySnapshot.toSharedMobileReaderState(): SharedReaderScreenState {
         appTextDimFactorLight = appTextDimFactorLight,
         appTextDimFactorDark = appTextDimFactorDark,
         appSeedColor = appSeedColor,
+        appWinterThemeEnabled = appWinterThemeEnabled,
         appFontPreference = appFontPreference,
         customAppThemes = customAppThemes,
         customReaderThemes = customReaderThemes,
@@ -47,13 +56,68 @@ fun SharedLibrarySnapshot.toSharedMobileReaderState(): SharedReaderScreenState {
     return SharedLibraryStateProjector().project(
         SharedLibraryProjectionInput(
             state = base.toLibraryFeatureState(),
-            booksFromStore = books,
+            // Older snapshots stored tags in whatever order they were assigned. The
+            // chips and pickers show natural tag order on both platforms.
+            booksFromStore = books
+                .filterNot { it.type == FileType.AUDIOBOOK }
+                .map { it.withNaturallySortedTags() },
             shelfRecords = shelfRecords,
             shelfRefs = shelfRefs,
             tags = tags,
         )
-    ).let(base::withLibraryFeatureState)
+    ).let(base::withLibraryFeatureState).withoutAudiobookLibraryProjection()
 }
+
+private fun BookItem.toLegacySharedAudiobook(): SharedAudiobook = SharedAudiobook(
+    bookId = id,
+    filePath = path.orEmpty(),
+    format = path.orEmpty().substringAfterLast('.', "").uppercase(),
+    title = title ?: displayName,
+    author = author,
+    album = seriesName,
+    narrator = null,
+    durationMs = 0L,
+    positionMs = 0L,
+    addedAt = timestamp,
+    coverPath = coverImagePath,
+)
+
+/**
+ * Carries forward the state a library snapshot does not own.
+ *
+ * [toSharedMobileReaderState] builds a brand new [SharedReaderScreenState]
+ * from the snapshot's own fields, so every field it does not set falls back to
+ * its constructor default. The account/entitlement layer owns the fields below
+ * and is completely independent of the library snapshot, so a snapshot rebuild
+ * silently discarded them. That is why a completed sync logged the user out:
+ * `currentUser` reverted to `null`, which the account screen renders as
+ * signed out, alongside Pro going false, the wallet resetting to zero, and the
+ * sync toggle flipping back off. The native auth layer was never involved —
+ * the Firebase session stayed valid the whole time.
+ *
+ * The reader-selection fields are preserved for the same reason: a background
+ * sync completing mid-read would otherwise drop the reader back to the library.
+ */
+fun SharedReaderScreenState.preservingSessionFrom(
+    previous: SharedReaderScreenState,
+): SharedReaderScreenState = copy(
+    currentUser = previous.currentUser,
+    isProUser = previous.isProUser,
+    credits = previous.credits,
+    walletMicros = previous.walletMicros,
+    walletMigrated = previous.walletMigrated,
+    isSyncEnabled = previous.isSyncEnabled,
+    deviceLimitState = previous.deviceLimitState,
+    isReplacingDevice = previous.isReplacingDevice,
+    isRequestingDrivePermission = previous.isRequestingDrivePermission,
+    isAuthMenuExpanded = previous.isAuthMenuExpanded,
+    bannerMessage = previous.bannerMessage,
+    selectedBookId = previous.selectedBookId,
+    selectedUriString = previous.selectedUriString,
+    selectedFileType = previous.selectedFileType,
+    renderMode = previous.renderMode,
+    viewingShelfId = previous.viewingShelfId,
+)
 
 /**
  * Extracts the library-only slice consumed by [SharedLibraryStateProjector]
@@ -65,8 +129,7 @@ fun SharedReaderScreenState.toLibraryFeatureState() = LibraryFeatureState(
     syncedFolders = syncedFolders,
     pinnedHomeBookIds = pinnedHomeBookIds,
     pinnedLibraryBookIds = pinnedLibraryBookIds,
-    recentLimit = recentFilesLimit,
-    tabs = AppTabState(isTabsEnabled, openTabIds, activeTabBookId),
+    tabs = toTabState(),
 )
 
 /** Copies a projection result back onto the originating reader screen state. */
@@ -85,11 +148,13 @@ fun SharedReaderScreenState.withLibraryFeatureState(feature: LibraryFeatureState
     pinnedHomeBookIds = feature.pinnedHomeBookIds,
     pinnedLibraryBookIds = feature.pinnedLibraryBookIds,
     libraryFilters = feature.filters,
-    recentFilesLimit = feature.recentLimit,
     isTabsEnabled = feature.tabs.isEnabled,
-    openTabIds = feature.tabs.openBookIds,
+    openTabIds = feature.tabs.fixedLayout.openBookIds,
     openTabs = feature.openTabs,
-    activeTabBookId = feature.tabs.activeBookId,
+    activeTabBookId = feature.tabs.fixedLayout.activeBookId,
+    textOpenTabIds = feature.tabs.text.openBookIds,
+    textOpenTabs = feature.textOpenTabs,
+    activeTextTabBookId = feature.tabs.text.activeBookId,
     booksAvailableForAdding = feature.booksAvailableForAdding,
     allTags = feature.tags,
     syncedFolders = feature.syncedFolders,
@@ -129,7 +194,6 @@ fun SharedReaderScreenState.toSharedMobileLibrarySnapshot(): SharedLibrarySnapsh
         tags = allTags,
         customFonts = customFonts,
         syncedFolders = syncedFolders,
-        recentFilesLimit = normalizedRecentFilesLimit(recentFilesLimit),
         isTabsEnabled = isTabsEnabled,
         isFolderSyncEnabled = isFolderSyncEnabled,
         sortOrder = sortOrder,
@@ -138,6 +202,8 @@ fun SharedReaderScreenState.toSharedMobileLibrarySnapshot(): SharedLibrarySnapsh
         libraryScreenStartPage = libraryScreenStartPage.coerceIn(0, 3),
         openTabIds = openTabIds,
         activeTabBookId = activeTabBookId,
+        textOpenTabIds = textOpenTabIds,
+        activeTextTabBookId = activeTextTabBookId,
         pinnedHomeBookIds = pinnedHomeBookIds,
         pinnedLibraryBookIds = pinnedLibraryBookIds,
         useStrictFileFilter = useStrictFileFilter,
@@ -150,6 +216,7 @@ fun SharedReaderScreenState.toSharedMobileLibrarySnapshot(): SharedLibrarySnapsh
         appTextDimFactorLight = appTextDimFactorLight,
         appTextDimFactorDark = appTextDimFactorDark,
         appSeedColor = appSeedColor,
+        appWinterThemeEnabled = appWinterThemeEnabled,
         appFontPreference = appFontPreference,
         customAppThemes = customAppThemes,
         customReaderThemes = customReaderThemes,

@@ -8,6 +8,29 @@ import kotlin.test.assertTrue
 
 class EpubAnnotationSerializerTest {
 
+    /**
+     * A stored row without an `id` gets `stableHighlightId(cfi, chapterIndex)` derived for it, so a
+     * legacy duplicate pair for one location collapses onto a single id. Highlight ids are the
+     * annotation drawer's Lazy keys, so handing both rows out crashed the drawer with
+     * "Key highlight_... was already used" mid-scroll. Parsing must return an id-unique list.
+     */
+    @Test
+    fun `parseHighlightsJson collapses legacy rows that derive the same id`() {
+        // No `id` on either row: both derive the same id from cfi + chapterIndex.
+        val duplicateLocation = """[
+            {"cfi":"desktop:3:120:137","text":"A marked sentence","chapterIndex":3},
+            {"cfi":"desktop:3:120:137","text":"A marked sentence","chapterIndex":3},
+            {"cfi":"desktop:3:200:210","text":"Another sentence","chapterIndex":3}
+        ]"""
+        val parsed = EpubAnnotationSerializer.parseHighlightsJson(duplicateLocation)
+
+        assertEquals(2, parsed.size)
+        assertEquals(parsed.map { it.id }.distinct().size, parsed.size)
+        // First occurrence wins and document order is preserved.
+        assertEquals("A marked sentence", parsed.first().text)
+        assertEquals("Another sentence", parsed.last().text)
+    }
+
     @Test
     fun `highlights json round trips and tolerates legacy missing ids`() {
         val highlights = listOf(
@@ -100,6 +123,37 @@ class EpubAnnotationSerializerTest {
 
         assertEquals(setOf(bookmark), decoded)
         assertEquals(1, objectDecoded.single().chapterIndex)
+    }
+
+    @Test
+    fun `recoloredTo moves the named colour and the argb together`() {
+        val original = UserHighlight(
+            id = "h",
+            cfi = "epubcfi(/6/2)",
+            text = "text",
+            color = HighlightColor.YELLOW,
+            chapterIndex = 0
+        )
+
+        val stock = original.recoloredTo(HighlightColor.GREEN.color.toArgb())
+
+        // Both fields, or the WebView's reconcile keeps sending the old colorId and skips the repaint.
+        assertEquals(HighlightColor.GREEN, stock.color)
+        assertEquals(HighlightColor.GREEN.color.toArgb(), stock.colorArgb)
+
+        // A colour outside the named palette still refreshes the name to its documented fallback,
+        // rather than leaving it pointing at the colour the highlight no longer is.
+        val custom = original.recoloredTo(0xFF654321.toInt())
+        assertEquals(0xFF654321.toInt(), custom.colorArgb)
+        assertEquals(HighlightColor.YELLOW, custom.color)
+
+        // A recolour is a colour change only: everything else survives it.
+        assertEquals(original.id, custom.id)
+        assertEquals(original.cfi, custom.cfi)
+        assertEquals(original.text, custom.text)
+        assertEquals(original.style, custom.style)
+        assertEquals(original.chapterIndex, custom.chapterIndex)
+        assertEquals(original.locator, custom.locator)
     }
 
     @Test

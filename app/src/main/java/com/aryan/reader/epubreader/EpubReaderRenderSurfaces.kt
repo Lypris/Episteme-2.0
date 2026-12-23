@@ -65,13 +65,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -81,7 +81,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -157,6 +159,7 @@ import com.aryan.reader.countWords
 import com.aryan.reader.data.CustomFontEntity
 import com.aryan.reader.epub.EpubBook
 import com.aryan.reader.epub.EpubChapter
+import com.aryan.reader.epub.EpubFragmentLookup
 import com.aryan.reader.epub.hasReadableExtractedContent
 import com.aryan.reader.epub.plainTextCharacterCount
 import com.aryan.reader.fetchAiDefinition
@@ -182,6 +185,8 @@ import com.aryan.reader.paginatedreader.LocatorConverter
 import com.aryan.reader.paginatedreader.NativeVerticalLocation
 import com.aryan.reader.paginatedreader.NativeVerticalReaderScreen
 import com.aryan.reader.paginatedreader.PaginatedReaderScreen
+import com.aryan.reader.paginatedreader.rememberChapterHighlightIndexes
+import com.aryan.reader.paginatedreader.resolveWebViewHighlightAnchor
 import com.aryan.reader.paginatedreader.ParagraphBlock
 import com.aryan.reader.paginatedreader.QuoteBlock
 import com.aryan.reader.paginatedreader.TextContentBlock
@@ -206,10 +211,17 @@ import com.aryan.reader.saveReaderSliderToggled
 import com.aryan.reader.saveReaderThemeId
 import com.aryan.reader.saveTtsReplacementPreferences
 import com.aryan.reader.shared.AiDefinitionResult
+import com.aryan.reader.shared.LocalEInkDisplay
+import com.aryan.reader.shared.LocalEInkDisplayController
+import com.aryan.reader.shared.shouldFullRefresh
+import com.aryan.reader.shared.eInkHighlightCssColor
+import com.aryan.reader.shared.reader.readerEInkDocumentCss
 import com.aryan.reader.shared.EpubBlockPosition
 import com.aryan.reader.shared.EpubVisibleTextRange
+import com.aryan.reader.shared.ReaderAutoScrollBoundaryAction
 import com.aryan.reader.shared.ReaderBookReplacementPreferences
 import com.aryan.reader.shared.ReaderLocator as SharedReaderLocator
+import com.aryan.reader.shared.readerAutoScrollBoundaryAction
 import com.aryan.reader.shared.ReaderMotionPolicy
 import com.aryan.reader.shared.hasSpendableBalance
 import com.aryan.reader.shared.ReaderSearchState as SearchState
@@ -219,6 +231,7 @@ import com.aryan.reader.shared.SummarizationResult
 import com.aryan.reader.shared.findEpubBookmarkForLocation
 import com.aryan.reader.shared.reader.MobileEpubReaderBackAction
 import com.aryan.reader.shared.reader.ReaderJumpHistory
+import com.aryan.reader.shared.reader.SharedPlaybackFragment
 import com.aryan.reader.shared.reader.mobileEpubChapterScrollFraction
 import com.aryan.reader.shared.reader.mobileEpubCharacterDisplayProgress
 import com.aryan.reader.shared.reader.mobileEpubCharacterProgress
@@ -227,6 +240,7 @@ import com.aryan.reader.shared.ui.SharedMobileReaderDrawer
 import com.aryan.reader.shared.ui.SharedMobileReaderRecoveryGate
 import com.aryan.reader.shared.ui.SharedMobileReaderScaffold
 import com.aryan.reader.shared.ui.rememberReaderMotionPolicy
+import com.aryan.reader.shared.ui.SharedMobileEpubChapterChangeIndicator
 import com.aryan.reader.shouldRenderReaderSlider
 import com.aryan.reader.tts.SpeakerSamplePlayer
 import com.aryan.reader.tts.TtsController
@@ -235,7 +249,7 @@ import com.aryan.reader.tts.loadReaderTtsOverlaySize
 import com.aryan.reader.tts.loadTtsMode
 import com.aryan.reader.tts.readerTtsOverlayAlignmentBias
 import com.aryan.reader.tts.saveReaderTtsOverlaySize
-import com.aryan.reader.tts.splitTextIntoChunks
+import com.aryan.reader.tts.splitTextIntoChunksWithSourceOffsets
 import com.aryan.reader.withTtsReplacements
 import java.io.File
 import kotlin.math.ceil
@@ -293,8 +307,13 @@ internal fun EpubReaderRenderSurfaces(
     initialScrollTargetForChapterState: MutableState<ChapterScrollPosition?>,
     isAutoScrollModeActiveState: MutableState<Boolean>,
     isAutoScrollPlayingState: MutableState<Boolean>,
+    autoScrollAdvanceChaptersState: State<Boolean>,
     isChapterParsingState: MutableState<Boolean>,
     isChapterReadyForBookmarkCheckState: MutableState<Boolean>,
+    // Bumped whenever the rendered chapter's WebView finished loading and scrolled. TTS
+    // highlighting watches it: a chapter hand-off swaps the WebView, and a highlight requested
+    // before the new document exists is silently dropped by the JS bridge.
+    webViewContentRevisionState: MutableIntState,
     isMusicianModeState: MutableState<Boolean>,
     isPagerInitializedState: MutableState<Boolean>,
     isRecapLoadingState: MutableState<Boolean>,
@@ -302,6 +321,7 @@ internal fun EpubReaderRenderSurfaces(
     isSavingAndExitingState: MutableState<Boolean>,
     isSummarizationLoadingState: MutableState<Boolean>,
     isSwitchingToPaginatedState: MutableState<Boolean>,
+    isVerticalRestoreSettledState: MutableState<Boolean>,
     lastHighlightClickTimeState: MutableState<Long>,
     lastKnownLocatorState: MutableState<Locator?>,
     lastScrollHideTimeState: MutableState<Long>,
@@ -370,6 +390,14 @@ internal fun EpubReaderRenderSurfaces(
     currentChapterInPaginatedMode: Int?,
     latestChapterIndex: Int,
     ttsState: TtsPlaybackManager.TtsState,
+    /**
+     * The fragment media overlay narration is currently speaking, when a narrated book is playing.
+     *
+     * Folded into the same parameter the surfaces already paint read-aloud with instead of adding
+     * a second one: arbitration stops one engine when the other starts, so there is never more than
+     * one live position, and the band inherits read-aloud's paint-only, never-tappable semantics.
+     */
+    mediaOverlayFragment: SharedPlaybackFragment? = null,
     ttsController: TtsController,
     ttsReplacementPreferences: ReaderTtsReplacementPreferences,
     totalPagesInCurrentChapter: Int,
@@ -389,7 +417,10 @@ internal fun EpubReaderRenderSurfaces(
     onTranslateLookupFn: (String)->Unit,
     onDictionaryLookupFn: (String)->Unit,
     onUpdateHighlightPaletteFn: (Int, Int) -> Unit,
-    runRecapFn: (Int, Int) -> Unit
+    onHighlightColorChangeFn: (UserHighlight, Int) -> Unit,
+    onHighlightStyleChangeFn: (UserHighlight, HighlightStyle) -> Unit,
+    runRecapFn: (Int, Int) -> Unit,
+    onBookmarksUserEdited: () -> Unit = {},
 ) {
     // 白い熊 UI: image size 0 is the "original sizes" sentinel for the WebView renderer;
     // the native renderers have no such mode, so they fall back to the 1.0 default.
@@ -417,11 +448,30 @@ internal fun EpubReaderRenderSurfaces(
     var isChapterReadyForBookmarkCheck by isChapterReadyForBookmarkCheckState
     var isMusicianMode by isMusicianModeState
     var isPagerInitialized by isPagerInitializedState
+    val webViewProviderAvailable = remember { isWebViewProviderAvailable() }
+    // The chapter WebView builds its own document shell, so it cannot inherit the document
+    // builder's panel class: it is told the profile here and paints under the same rules.
+    val eInkProfile = LocalEInkDisplay.current
+    val eInk = eInkProfile.monochromeContent
+    val eInkCss = remember(eInk) { if (eInk) readerEInkDocumentCss() else "" }
+    // The schedule is only as long as the panel can honour it: a device with no refresh
+    // driver installs nothing, so the interval stays 0 and nothing is requested here.
+    val eInkController = LocalEInkDisplayController.current
+    // Only a build with a panel driver has anything to ask for, so a build without one
+    // never schedules a refresh it could not service.
+    val eInkRefreshInterval =
+        if (eInkProfile.enabled && eInkController.fullRefreshAvailable) eInkProfile.ghostRefreshIntervalPages else 0
+    val eInkTurns = remember { mutableIntStateOf(0) }
+    var eInkTurnsAtLastRefresh by remember { mutableIntStateOf(0) }
+    // A page turn is a viewport-sized scroll; a running count of the viewport height the
+    // reader has passed is what separates "turned a page" from "scrolled a line".
+    var eInkScrollBucket by remember(eInkProfile.enabled) { mutableIntStateOf(0) }
     var isRecapLoading by isRecapLoadingState
     var isRequestingRecapCfi by isRequestingRecapCfiState
     var isSavingAndExiting by isSavingAndExitingState
     var isSummarizationLoading by isSummarizationLoadingState
     var isSwitchingToPaginated by isSwitchingToPaginatedState
+    var isVerticalRestoreSettled by isVerticalRestoreSettledState
     var lastHighlightClickTime by lastHighlightClickTimeState
     // 白い熊, 2026-11-04: the WebView confirms a single tap ~300 ms after touch-down (it
     // waits out a double tap). A link has jumped by then, so the hit test no longer sees an
@@ -469,6 +519,82 @@ internal fun EpubReaderRenderSurfaces(
     val onDictionaryLookup: (String)->Unit = { p0 -> onDictionaryLookupFn(p0) }
     val onUpdateHighlightPalette: (Int, Int) -> Unit = { p0, p1 -> onUpdateHighlightPaletteFn(p0, p1) }
     val runRecap: (Int, Int) -> Unit = { p0, p1 -> runRecapFn(p0, p1) }
+
+    /**
+     * Writes back locators that a paginated surface corrected in place.
+     *
+     * A highlight stored before the reader had a usable coordinate space points at the wrong place,
+     * and only the chapter's own text can say where. The surfaces decide *what* the correction is;
+     * this applies it to the live list, which is what gets persisted, so the correction survives the
+     * book being closed. Entries are replaced by id and only when they actually differ, so a
+     * no-op pass does not mark every highlight dirty.
+     */
+    val onHighlightsRepaired: (List<UserHighlight>) -> Unit = { repaired ->
+        var changed = false
+        repaired.forEach { updated ->
+            val index = userHighlights.indexOfFirst { it.id == updated.id }
+            if (index >= 0 && userHighlights[index] != updated) {
+                userHighlights[index] = updated
+                changed = true
+            }
+        }
+        if (changed) {
+            Timber.tag("HighlightDiag").d(
+                "repair_applied highlights=${userHighlights.size}"
+            )
+        }
+    }
+
+    /**
+     * Recolours/restyles a highlight that already exists, by id, for the native surfaces.
+     *
+     * A selection made inside an existing highlight is that highlight, so a colour tap there is an
+     * edit: the WebView surface has always sent it to `updateHighlightStyle`. The native surfaces
+     * used to add a second annotation over the same words instead, which changed nothing visible and
+     * still grew the annotation list, so the tap looked broken.
+     *
+     * The write itself goes through the reader's own colour/style handlers so there is one rule for
+     * how a highlight's colour is stored — including the named colour that consumers of [UserHighlight]
+     * still read, and the WebView bridge update when that surface happens to be the visible one.
+     */
+    val onHighlightRecolored: (String, Int, HighlightStyle) -> Unit = { highlightId, colorArgb, style ->
+        val existing = userHighlights.firstOrNull { it.id == highlightId }
+        if (existing == null) {
+            Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).w(
+                "recolor_miss highlightId=$highlightId colorArgb=$colorArgb totalCount=${userHighlights.size}"
+            )
+        } else {
+            Timber.tag(TAG_PAGINATED_HIGHLIGHT_DIAG).d(
+                "recolor_applied highlightId=$highlightId colorArgb=$colorArgb style=${style.id} " +
+                    "totalCount=${userHighlights.size} cfi=${existing.cfi}"
+            )
+            onHighlightColorChangeFn(existing, colorArgb)
+            if (existing.style != style) onHighlightStyleChangeFn(existing, style)
+        }
+    }
+
+    // One set of chapter indexes for the whole reader, shared by every surface.
+    //
+    // A highlight made in the WebView carries only its selected text, so any other surface has to
+    // resolve that text against the whole chapter before it can be placed — and resolving needs the
+    // chapter's blocks, which come from the paginator. The paginator does not exist in WebView mode,
+    // so this runs where it does exist and is keyed on it: the first pass can legitimately find no
+    // blocks, and re-running when the paginator appears is what turns a highlight that was invisible
+    // everywhere into one that is anchored once and placed everywhere.
+    val chapterHighlightIndexes = rememberChapterHighlightIndexes(
+        highlights = userHighlights,
+        chapterBlocks = { chapterIndex -> paginator?.getChapterTextBlocks(chapterIndex) },
+        onHighlightsRepaired = onHighlightsRepaired
+    )
+
+    // The one live playback band, shared by every surface below. A media overlay wins when it has
+    // one, because it is the engine that is actually playing — read-aloud was stopped when it
+    // started and its last chunk is history, not a position.
+    val activePlaybackFragment = mediaOverlayFragment ?: SharedPlaybackFragment.ofLength(
+        blockCfi = ttsState.sourceCfi,
+        startAbs = ttsState.startOffsetInSource,
+        length = ttsState.currentText?.length ?: 0
+    ).takeIf { ttsState.currentText != null && ttsState.sourceCfi != null && ttsState.startOffsetInSource != -1 }
 
                 when (currentRenderMode) {
                     RenderMode.VERTICAL_SCROLL -> {
@@ -518,11 +644,8 @@ internal fun EpubReaderRenderSurfaces(
                                     bookReplacementFileId = bookId,
                                     activeHighlightPalette = currentHighlightPalette,
                                     onUpdatePalette = onUpdateHighlightPalette,
-                                    ttsHighlightInfo = TtsHighlightInfo(
-                                        text = ttsState.currentText ?: "",
-                                        cfi = ttsState.sourceCfi ?: "",
-                                        offset = ttsState.startOffsetInSource
-                                    ).takeIf { ttsState.currentText != null && ttsState.sourceCfi != null && ttsState.startOffsetInSource != -1 },
+                                    chapterHighlightIndexes = chapterHighlightIndexes,
+                                    ttsHighlightInfo = activePlaybackFragment,
                                     activeTextureId = activeTextureId,
                                     activeTextureAlpha = activeTextureAlpha,
                                     initialLocator = lastKnownLocator,
@@ -627,6 +750,7 @@ internal fun EpubReaderRenderSurfaces(
                                             navigation.highlightToNoteCfi = finalCfi
                                         }
                                     },
+                                    onHighlightRecolored = onHighlightRecolored,
                                     onNoteRequested = { cfi ->
                                         if (cfi != null) {
                                             navigation.highlightToNoteCfi = cfi
@@ -657,7 +781,24 @@ internal fun EpubReaderRenderSurfaces(
                                     },
                                     onHighlightDeleted = { cfi ->
                                         userHighlights.find { it.cfi == cfi }?.let { userHighlights.remove(it) }
-                                    }
+                                    },
+                                )
+                            } else if (!webViewProviderAvailable) {
+                                // No usable WebView provider on this device: the scroll
+                                // surface cannot render, so offer the natively rendered
+                                // pagination mode (same handoff as the in-reader V->P
+                                // switch).
+                                SharedMobileReaderRecoveryGate(
+                                    message = stringResource(R.string.error_webview_unavailable),
+                                    recovering = false,
+                                    isError = true,
+                                    actionLabel = stringResource(R.string.action_use_paginated_mode),
+                                    onAction = {
+                                        navigation.chapterToLoadOnSwitch = currentChapterIndex
+                                        isPagerInitialized = false
+                                        currentRenderMode = RenderMode.PAGINATED
+                                        onRenderModeChange(RenderMode.PAGINATED)
+                                    },
                                 )
                             } else {
                                 AnimatedContent(
@@ -751,6 +892,7 @@ internal fun EpubReaderRenderSurfaces(
                                             isDarkTheme,
                                             effectiveBg,
                                             effectiveText,
+                                            eInkCss,
                                         ) {
                                             val initialThemeClass =
                                                 if (isDarkTheme) "dark-theme" else "light-theme"
@@ -764,13 +906,14 @@ internal fun EpubReaderRenderSurfaces(
                                             )
                                             """
                                             <!DOCTYPE html>
-                                            <html class="$initialThemeClass">
+                                            <html class="$initialThemeClass${if (eInk) " reader-eink" else ""}">
                                             <head>
                                                 $chapterHead
                                                 <style id="readerThemeStyle">
-                                                    :root{--reader-bg:$initialBgHex;--reader-text:$initialTextHex;}
+                                                    :root{--reader-bg:$initialBgHex;--reader-text:$initialTextHex;--reader-fg:$initialTextHex;--reader-highlight:${eInkHighlightCssColor(isDarkTheme)};}
                                                     html.$initialThemeClass,html.$initialThemeClass body{background-color:$initialBgHex!important;color:$initialTextHex!important;}
                                                 </style>
+                                                <style id="readerEInkStyle">$eInkCss</style>
                                             </head>
                                             <body>
                                                 <div id="content-top-sentinel" style="height: 1px; width: 100%;"></div>
@@ -828,8 +971,12 @@ internal fun EpubReaderRenderSurfaces(
                                         val baseUrl =
                                             "file://${epubBook.extractionBasePath}/$chapterDirectoryPath/"
 
-                                        val topPaddingPx =
-                                            with(LocalDensity.current) { 16.dp.toPx() }
+                                        // The page lays its CSS pixels out one per dp, so the number
+                                        // the page reads is the dp value itself. Dp.toPx() scales by
+                                        // the display density, which hands the page a reading-area
+                                        // top several times too large and pushes every line lookup
+                                        // below the first lines of the chapter.
+                                        val topPaddingCssPx = 16.dp.value
 
                                         var isWebViewReady by remember(chapterKeyForWebView) {
                                             mutableStateOf(
@@ -846,15 +993,14 @@ internal fun EpubReaderRenderSurfaces(
                                                 delay(200)
                                                 val webView = webViewRefForTts
                                                 if (webView != null) {
-                                                    val escapedQuery = escapeJsString(target.query)
-                                                    val targetChunk = target.chunkIndex
-
-                                                    val relativeIdx = searchState.searchResults
-                                                        .filter { it.locationInSource == target.locationInSource && it.chunkIndex == targetChunk }
-                                                        .indexOf(target)
-                                                        .coerceAtLeast(0)
-
-                                                    val js = "javascript:window.CURRENT_SEARCH_QUERY = '${escapedQuery}'; window.highlightAllOccurrences('${escapedQuery}'); window.scrollToChunkOccurrence($targetChunk, $relativeIdx);"
+                                                    // Chunk-scoped paint + quote-anchored scroll: the
+                                                    // ordinal only survives while the searched and the
+                                                    // painted text are identical, so the hit's context is
+                                                    // what actually finds the occurrence.
+                                                    val js = epubSearchHighlightAndScrollScript(
+                                                        searchState.searchResults,
+                                                        target
+                                                    )
                                                     Timber.tag("NavDiag").d("Executing search highlight/scroll JS: $js")
                                                     webView.evaluateJavascript(js) { result ->
                                                         Timber.tag("NavDiag").d("JS highlight/scroll result: $result")
@@ -916,6 +1062,20 @@ internal fun EpubReaderRenderSurfaces(
                                                     navigation.pendingNoteForNewHighlight = false
                                                     navigation.highlightToNoteCfi = finalCfi
                                                 }
+                                                // Resolve the stored text into absolute offsets and write them
+                                                // back. Without them the highlight can only be placed by
+                                                // searching text, which loses multi-paragraph selections and
+                                                // duplicates repeated sentences. Persisting the offsets lets the
+                                                // paginated surfaces place it exactly and never re-search.
+                                                scope.launch {
+                                                    val created = userHighlights.lastOrNull { it.cfi == finalCfi }
+                                                    val chapterBlocks =
+                                                        paginator?.getChapterTextBlocks(currentChapterIndex)
+                                                    resolveWebViewHighlightAnchor(created, chapterBlocks)?.let { resolved ->
+                                                        val index = userHighlights.indexOfFirst { it.id == resolved.id }
+                                                        if (index >= 0) userHighlights[index] = resolved
+                                                    }
+                                                }
                                             },
                                             onNoteRequested = { cfi ->
                                                 if (cfi != null) {
@@ -947,6 +1107,13 @@ internal fun EpubReaderRenderSurfaces(
                                                     imageToLoad = null
                                                     Timber.d("Initial scroll consumed for chapter $targetChapterIndex. Was CFI scroll: $wasCfiScroll, Was image scroll: $wasImageScroll")
                                                     isWebViewReady = true
+                                                    // The document for this chapter (re)loaded, so any TTS highlight that
+                                                    // was applied to the previous document has to be re-applied.
+                                                    webViewContentRevisionState.intValue += 1
+                                                    logTtsChapterDiag(
+                                                        "Vertical chapter content ready. revision=${webViewContentRevisionState.intValue} " +
+                                                            "renderedChapter=$targetChapterIndex"
+                                                    )
 
                                                     if (wasCfiScroll) {
                                                         scope.launch {
@@ -1019,7 +1186,13 @@ internal fun EpubReaderRenderSurfaces(
                                                 Timber.d("Screen: onAutoScrollChapterEnd triggered. Current Index: $currentChapterIndex")
 
                                                 scope.launch {
-                                                    if (currentChapterIndex < chapters.size - 1) {
+                                                    val shouldAdvance =
+                                                        readerAutoScrollBoundaryAction(
+                                                            currentChapterIndex = currentChapterIndex,
+                                                            chapterCount = chapters.size,
+                                                            autoAdvanceChapters = autoScrollAdvanceChaptersState.value,
+                                                        ) == ReaderAutoScrollBoundaryAction.NEXT_CHAPTER
+                                                    if (shouldAdvance) {
                                                         clearPendingTtsRelocationState("auto_scroll_chapter_end")
                                                         Timber.tag(TAG_LINK_NAV)
                                                             .d("[CHAPTER-NAV] source=AUTO_SCROLL_END, from=$currentChapterIndex, to=${currentChapterIndex + 1}")
@@ -1031,7 +1204,7 @@ internal fun EpubReaderRenderSurfaces(
                                                         logTtsChapterDiag("Auto-scroll moved vertical reader to next chapter. newChapter=$currentChapterIndex")
                                                         isAutoScrollPlaying = true
                                                     } else {
-                                                        Timber.d("Screen: Reached end of book. Stopping auto-scroll.")
+                                                        Timber.d("Screen: Stopping auto-scroll at chapter end (advance disabled or last chapter).")
                                                         isAutoScrollPlaying = false
                                                     }
                                                 }
@@ -1151,6 +1324,21 @@ internal fun EpubReaderRenderSurfaces(
                                                     currentScrollYPosition = scrollY
                                                     currentScrollHeightValue = scrollHeight
                                                     currentClientHeightValue = clientHeight
+                                                    if (eInkProfile.enabled && eInkRefreshInterval > 0 && clientHeight > 0) {
+                                                        // Bucketing the scroll position rather than counting
+                                                        // callbacks means a slow drag and a hard flick of the same
+                                                        // distance both count as one turn, and scrolling back
+                                                        // within the page does not.
+                                                        val bucket = scrollY / clientHeight
+                                                        if (bucket != eInkScrollBucket) {
+                                                            eInkScrollBucket = bucket
+                                                            eInkTurns.intValue += 1
+                                                            if (shouldFullRefresh(eInkTurns.intValue - eInkTurnsAtLastRefresh, eInkRefreshInterval)) {
+                                                                eInkTurnsAtLastRefresh = eInkTurns.intValue
+                                                                eInkController.requestFullRefresh()
+                                                            }
+                                                        }
+                                                    }
 
                                                     if (navigation.activeFragmentId != fragId) {
                                                         Timber.tag("FRAG_NAV_DEBUG").d("State updated to: $fragId")
@@ -1231,23 +1419,41 @@ internal fun EpubReaderRenderSurfaces(
                                                         }
                                                     }
 
+                                                    // A Word TOC entry can sit in its own imported page while the
+                                                    // heading it names was split into another one, and an office
+                                                    // import gives no chapter a baseHref — so the link's path may
+                                                    // resolve to a page that does not define the anchor. The anchor
+                                                    // itself is the reliable identity there.
+                                                    val anchorTargetChapterIndex = fragmentPart?.let { fragment ->
+                                                        // Chapter HTML lives in files here; scanning them is disk work.
+                                                        withContext(Dispatchers.IO) {
+                                                            EpubFragmentLookup.findChapterIndexContainingAnchor(
+                                                                chapters = chapters,
+                                                                extractionBasePath = epubBook.extractionBasePath,
+                                                                anchor = fragment,
+                                                                preferredIndex = resolvedTargetChapterIndex.takeIf { it >= 0 } ?: targetChapterIndex,
+                                                            )
+                                                        }
+                                                    }
+                                                    val targetChapterForLink = anchorTargetChapterIndex ?: resolvedTargetChapterIndex
+
                                                     Timber.tag(TAG_LINK_NAV).d("InternalLinkClick -> url: $url")
                                                     Timber.tag(TAG_LINK_NAV).d("InternalLinkClick -> basePath: $basePath")
                                                     Timber.tag(TAG_LINK_NAV).d("InternalLinkClick -> relativeUrl: $relativeUrl")
                                                     Timber.tag(TAG_LINK_NAV).d("InternalLinkClick -> pathPart: $pathPart")
                                                     Timber.tag(TAG_LINK_NAV).d("InternalLinkClick -> decodedPath: $decodedPath")
                                                     Timber.tag(TAG_LINK_NAV).d("InternalLinkClick -> fragmentPart: $fragmentPart")
-                                                    Timber.tag(TAG_LINK_NAV).d("InternalLinkClick -> targetChapterIndex: $resolvedTargetChapterIndex (current is $currentChapterIndex)")
+                                                    Timber.tag(TAG_LINK_NAV).d("InternalLinkClick -> targetChapterIndex: $resolvedTargetChapterIndex (anchor is in $anchorTargetChapterIndex, current is $currentChapterIndex)")
 
-                                                    if (resolvedTargetChapterIndex != -1) {
-                                                        recordEpubJump(fragmentJumpLocator(resolvedTargetChapterIndex, fragmentPart, chapters.getOrNull(resolvedTargetChapterIndex)?.absPath ?: decodedPath))
-                                                        if (resolvedTargetChapterIndex != currentChapterIndex) {
-                                                            Timber.tag(TAG_LINK_NAV).d("[CHAPTER-NAV] source=INTERNAL_LINK, from=$currentChapterIndex, to=$resolvedTargetChapterIndex, fragment='$fragmentPart'")
+                                                    if (targetChapterForLink != -1) {
+                                                        recordEpubJump(fragmentJumpLocator(targetChapterForLink, fragmentPart, chapters.getOrNull(targetChapterForLink)?.absPath ?: decodedPath))
+                                                        if (targetChapterForLink != currentChapterIndex) {
+                                                            Timber.tag(TAG_LINK_NAV).d("[CHAPTER-NAV] source=INTERNAL_LINK, from=$currentChapterIndex, to=$targetChapterForLink, fragment='$fragmentPart'")
                                                             initialScrollTargetForChapter = null
                                                             fragmentToLoad = fragmentPart
                                                             currentScrollYPosition = 0
                                                             currentScrollHeightValue = 0
-                                                            currentChapterIndex = resolvedTargetChapterIndex
+                                                            currentChapterIndex = targetChapterForLink
                                                         } else {
                                                             Timber.tag(TAG_LINK_NAV).d("InternalLinkClick -> Target is current chapter. Evaluating JS for fragment.")
                                                             if (fragmentPart != null) {
@@ -1296,7 +1502,7 @@ internal fun EpubReaderRenderSurfaces(
                                                     )
                                                 }
                                                 webView.evaluateJavascript(
-                                                    "javascript:window.setViewportPadding(${topPaddingPx}, 0);",
+                                                    "javascript:window.setViewportPadding(${topPaddingCssPx}, 0);",
                                                     null
                                                 )
                                             },
@@ -1308,6 +1514,12 @@ internal fun EpubReaderRenderSurfaces(
                                             onScrollFinished = { success ->
                                                 Timber.tag("BookmarkDiagnosis").d("Scroll finished callback. Success: $success")
                                                 navigation.isNavigatingToPosition = false
+                                                if (!isVerticalRestoreSettled) {
+                                                    Timber.tag(TAG_EPUB_VERTICAL_OPEN_DIAG).d(
+                                                        "restore_settled chapter=$targetChapterIndex success=$success"
+                                                    )
+                                                    isVerticalRestoreSettled = true
+                                                }
                                             },
                                             ttsScope = scope,
                                             onTtsTextReady = { jsonString ->
@@ -1326,18 +1538,22 @@ internal fun EpubReaderRenderSurfaces(
                                                             Timber.tag("TTS_LIST_DIAG").d("Processing Chunk[$i]: text='${text.take(40)}...' cfi='$cfi'")
                                                             val baseOffset = jsonObject.optInt("startOffset", 0)
 
+                                                            // The document reports where its text
+                                                            // starts, so every sub-chunk is placed
+                                                            // relative to that instead of by
+                                                            // accumulating lengths, which skips the
+                                                            // whitespace the split removed.
                                                             val subChunks =
-                                                                splitTextIntoChunks(text)
-                                                            var currentOffset = baseOffset
+                                                                splitTextIntoChunksWithSourceOffsets(text)
                                                             for (subChunk in subChunks) {
                                                                 ttsChunks.add(
                                                                     TtsChunk(
-                                                                        text = subChunk,
+                                                                        text = subChunk.text,
                                                                         sourceCfi = cfi,
-                                                                        startOffsetInSource = currentOffset
+                                                                        startOffsetInSource =
+                                                                            baseOffset + subChunk.startOffsetInSource
                                                                     )
                                                                 )
-                                                                currentOffset += subChunk.length
                                                             }
                                                         }
 
@@ -1624,6 +1840,7 @@ internal fun EpubReaderRenderSurfaces(
                                                     chapterIndex = currentChapterIndex
                                                 )
                                                 bookmarks = bookmarks + newBookmark
+                                                onBookmarksUserEdited()
                                                 Timber.d("Vertical add: Created bookmark: $newBookmark"
                                                 )
                                             },
@@ -1666,10 +1883,10 @@ internal fun EpubReaderRenderSurfaces(
                                 }
 
                                 if (prefs.pullToTurnEnabled && currentChapterIndex > 0) {
-                                    ChapterChangeIndicator(
-                                        text = stringResource(R.string.release_for_previous_chapter),
+                                    SharedMobileEpubChapterChangeIndicator(
+                                        direction = "previous",
                                         progress = pullToPrevProgress,
-                                        isPullingDown = true,
+                                        releaseLabel = stringResource(R.string.release_for_previous_chapter),
                                         modifier = Modifier
                                             .align(Alignment.TopCenter)
                                             .padding(top = 8.dp)
@@ -1677,10 +1894,10 @@ internal fun EpubReaderRenderSurfaces(
                                 }
 
                                 if (prefs.pullToTurnEnabled && currentChapterIndex < chapters.size - 1) {
-                                    ChapterChangeIndicator(
-                                        text = stringResource(R.string.release_for_next_chapter),
+                                    SharedMobileEpubChapterChangeIndicator(
+                                        direction = "next",
                                         progress = pullToNextProgress,
-                                        isPullingDown = false,
+                                        releaseLabel = stringResource(R.string.release_for_next_chapter),
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
                                             .padding(bottom = 8.dp)
@@ -1696,7 +1913,11 @@ internal fun EpubReaderRenderSurfaces(
                         ) pageInfoBarHeight else 0.dp
                         val contentTopPadding = if (prefs.pageInfoPosition == PageInfoPosition.TOP) pageInfoReserve else 0.dp
                         val contentBottomPadding = if (prefs.pageInfoPosition == PageInfoPosition.BOTTOM) pageInfoReserve else 0.dp
-
+                        // Chrome paints over the page. Reserving its height in the page
+                        // box left a blank band above every page, even with chrome
+                        // hidden, so the pager keeps the full page height and the
+                        // transient chrome simply draws on top. Page position and page
+                        // breaks stay fixed when chrome toggles.
                         BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1730,12 +1951,8 @@ internal fun EpubReaderRenderSurfaces(
                                 bookReplacementFileId = bookId,
                                 activeHighlightPalette = currentHighlightPalette,
                                 onUpdatePalette = onUpdateHighlightPalette,
-                                isPageTurnAnimationEnabled = prefs.isPageTurnAnimationEnabled,
-                                ttsHighlightInfo = TtsHighlightInfo(
-                                    text = ttsState.currentText ?: "",
-                                    cfi = ttsState.sourceCfi ?: "",
-                                    offset = ttsState.startOffsetInSource
-                                ).takeIf { ttsState.currentText != null && ttsState.sourceCfi != null && ttsState.startOffsetInSource != -1 },
+                                isPageTurnAnimationEnabled = prefs.isPageTurnAnimationEnabled && !motionPolicy.eInk,
+                                ttsHighlightInfo = activePlaybackFragment,
                                 activeTextureId = activeTextureId,
                                 activeTextureAlpha = activeTextureAlpha,
                                 initialChapterIndexInBook = lastKnownLocator?.chapterIndex,
@@ -1882,6 +2099,7 @@ internal fun EpubReaderRenderSurfaces(
                                         navigation.highlightToNoteCfi = finalCfi
                                     }
                                 },
+                                onHighlightRecolored = onHighlightRecolored,
                                 onNoteRequested = { cfi ->
                                     if (cfi != null) {
                                         navigation.highlightToNoteCfi = cfi
@@ -1934,7 +2152,8 @@ internal fun EpubReaderRenderSurfaces(
                                             "delete_request cfi=$cfi matchedId=null beforeCount=$beforeCount"
                                         )
                                     }
-                                }
+                                },
+                                chapterHighlightIndexes = chapterHighlightIndexes
                             )
                             if (!isPagerInitialized) {
                                 Box(

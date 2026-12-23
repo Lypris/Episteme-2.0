@@ -24,6 +24,7 @@
 
 package com.aryan.reader.epubreader
 
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -31,6 +32,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
@@ -44,7 +46,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -53,44 +54,36 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
-import androidx.compose.foundation.layout.windowInsetsEndWidth
-import androidx.compose.foundation.layout.windowInsetsStartWidth
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -121,6 +114,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -130,7 +126,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -156,6 +151,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.util.UnstableApi
 import com.aryan.reader.shared.AiDefinitionResult
+import com.aryan.reader.shared.EInkAppearance
+import com.aryan.reader.shared.LocalEInkDisplay
+import com.aryan.reader.shared.toEInkGrey
 import com.aryan.reader.cardTitle
 import com.aryan.reader.BuildConfig
 import com.aryan.reader.copyPlainTextToClipboard
@@ -163,6 +161,10 @@ import com.aryan.reader.BookWordReplacementsSheet
 import com.aryan.reader.BuiltInThemes
 import com.aryan.reader.MainViewModel
 import com.aryan.reader.R
+import com.aryan.reader.cardTitle
+import com.aryan.reader.shared.ReaderTabKind
+import com.aryan.reader.shared.isDerivedReflowBookId
+import com.aryan.reader.shared.readerTabKind
 import com.aryan.reader.ReaderBrightnessEffect
 import com.aryan.reader.ReaderFileInfoDialogs
 import com.aryan.reader.ReaderBrightnessSheet
@@ -170,12 +172,25 @@ import com.aryan.reader.ReaderScreenOrientationEffect
 import com.aryan.reader.ReaderScreenOrientationSheet
 import com.aryan.reader.ReaderThemePanel
 import com.aryan.reader.RenderMode
+import com.aryan.reader.audiobook.ACTION_AUDIOBOOK_STOP
+import com.aryan.reader.audiobook.AudiobookPlaybackService
 import com.aryan.reader.shared.SearchResult
+import com.aryan.reader.shared.recordedJumpQuote
+import com.aryan.reader.shared.search.bestReaderResultForLibraryHit
+import com.aryan.reader.shared.search.navigationQuote
 import com.aryan.reader.shared.SummarizationResult
+import com.aryan.reader.shared.AnnotationExportFormat
+import com.aryan.reader.shared.AnnotationExportFormatter
+import com.aryan.reader.shared.FileType
 import com.aryan.reader.shared.hasSpendableBalance
+import com.aryan.reader.shared.readerAiFeatureRequiresCreditBalance
+import com.aryan.reader.shared.readerAiFeatureRequiresPro
 import com.aryan.reader.shared.spendableDisplayText
 import com.aryan.reader.shared.parseSpendGuardSentinel
 import com.aryan.reader.shared.formatSpendGuardCountdown
+import com.aryan.reader.shared.highlightFillCss
+import com.aryan.reader.shared.shouldApplyAnnotationSnapshot
+import com.aryan.reader.shared.shouldSkipEmptyAnnotationSave
 import com.aryan.reader.SummaryCacheManager
 import com.aryan.reader.TtsSettingsSheet
 import com.aryan.reader.TtsWordReplacementsSheet
@@ -184,6 +199,13 @@ import com.aryan.reader.isByokCloudTtsAvailable
 import com.aryan.reader.isByokModelReady
 import com.aryan.reader.isByokTtsReady
 import com.aryan.reader.shared.ReaderAiFeature as AiFeature
+import com.aryan.reader.shared.ui.animatedPadding
+import com.aryan.reader.shared.ui.rememberAnimatedDpState
+import com.aryan.reader.shared.ui.DebugMarketingTheme
+import com.aryan.reader.shared.ui.DebugMarketingThemeState
+import com.aryan.reader.shared.ui.SharedAnnotationExportFormatDialog
+import com.aryan.reader.shared.ui.rememberSharedReaderClockTime
+import com.aryan.reader.shared.ui.sharedAnnotationExportFormatOptions
 import com.aryan.reader.data.CustomFontEntity
 import com.aryan.reader.epub.EpubBook
 import com.aryan.reader.epub.hasReadableExtractedContent
@@ -240,6 +262,7 @@ import com.aryan.reader.shared.ReaderTtsReplacementPreferences
 import com.aryan.reader.shared.ReaderLocator as SharedReaderLocator
 import com.aryan.reader.shared.EpubBlockPosition
 import com.aryan.reader.shared.EpubVisibleTextRange
+import com.aryan.reader.shared.readerAutoScrollManualStartAdvancesChapter
 import com.aryan.reader.shared.findEpubBookmarkForLocation
 import com.aryan.reader.tts.SpeakerSamplePlayer
 import com.aryan.reader.tts.TtsPlaybackManager
@@ -251,6 +274,9 @@ import com.aryan.reader.tts.saveReaderTtsOverlaySize
 import com.aryan.reader.tts.splitTextIntoChunks
 import com.aryan.reader.withTtsReplacements
 import com.aryan.reader.shared.reader.ReaderJumpHistory
+import com.aryan.reader.shared.reader.SharedMediaOverlayProjection
+import com.aryan.reader.shared.ui.SharedMobileAutoScrollChapterAdvance
+import com.aryan.reader.shared.ui.SharedMobileEpubMediaOverlayBar
 import com.aryan.reader.shared.reader.mobileEpubChapterScrollFraction
 import com.aryan.reader.shared.reader.mobileEpubCharacterProgress
 import com.aryan.reader.shared.reader.mobileEpubCharacterDisplayProgress
@@ -259,21 +285,41 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.jsoup.Jsoup
 import com.aryan.reader.shared.ui.SharedMobileReaderDrawer
 import com.aryan.reader.shared.ui.SharedMobileReaderScaffold
 import com.aryan.reader.shared.ui.SharedMobileReaderRecoveryGate
 import com.aryan.reader.shared.ui.rememberReaderMotionPolicy
+import com.aryan.reader.shared.ui.SharedPerceptionLinesOverlay
+import com.aryan.reader.shared.ui.SharedPerceptionLinesSheet
+import com.aryan.reader.shared.ui.SharedReaderPageInfoBarRow
+import com.aryan.reader.shared.ui.SharedReaderPageInfoBarSidePadding
+import com.aryan.reader.shared.ui.sharedMobileEpubBottomChromePadding
+import com.aryan.reader.shared.ui.sharedMobileEpubMediaOverlayBottomPadding
+import com.aryan.reader.shared.ui.sharedMobileEpubPageInfoBarContentHeight
+import com.aryan.reader.shared.ui.sharedMobileEpubPageInfoCornerClearance
+import com.aryan.reader.shared.SharedNowListeningBarState
+import com.aryan.reader.shared.sharedReaderTtsAvailability
+import com.aryan.reader.shared.ui.SharedMobileEpubLoading
+import com.aryan.reader.shared.ui.SharedMobileNowListeningBarHost
 import com.aryan.reader.shared.reader.MobileEpubReaderBackAction
+import com.aryan.reader.shared.reader.MobileEpubTocChapterRef
+import com.aryan.reader.shared.reader.mobileEpubTocFallbackRows
+import com.aryan.reader.shared.reader.resolveMobileEpubTocChapterIndex
 import com.aryan.reader.shared.reader.selectMobileEpubReaderBackAction
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import timber.log.Timber
 import java.io.File
 import kotlin.math.abs
@@ -305,6 +351,7 @@ private const val TTS_LOCATE_REASON_LIFECYCLE_RESUME = "lifecycle_resume"
 private const val TTS_LOCATE_REASON_OVERLAY = "overlay"
 
 private const val TAG_LINK_NAV = "LINK_NAV"
+private const val TAG_TOC_NAV = "TOC_NAV_DEBUG"
 private const val TAG_VERTICAL_JITTER = "EpubVerticalJitter"
 private const val TAG_STABLE_PAGE_NAV = "StablePageNav"
 private const val TAG_PAGINATED_HIGHLIGHT_DIAG = "PaginatedHighlightDiag"
@@ -327,9 +374,48 @@ fun EpubReaderScreen(
     customFonts: List<CustomFontEntity>,
     onImportFonts: (List<Uri>) -> Unit,
     viewModel: MainViewModel,
+    /**
+     * The live listen session, when something is playing or paused.
+     *
+     * The app host owns the session; the reader only renders its transport, keeps it audible, and
+     * refuses to start a second voice over it. Null means read-aloud is free, so every caller that
+     * does not wire a host keeps today's behaviour.
+     */
+    nowListening: SharedNowListeningBarState? = null,
+    onNowListeningTogglePlayback: () -> Unit = {},
+    onNowListeningSkipBack: () -> Unit = {},
+    onNowListeningSkipForward: () -> Unit = {},
+    /** One spoken passage either way; only a generated narration offers these. */
+    onNowListeningSkipChunkBack: () -> Unit = {},
+    onNowListeningSkipChunkForward: () -> Unit = {},
+    onNowListeningStop: () -> Unit = {},
     onOpenWhiteBearUi: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val originalPdfMissing = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_up_original_pdf_missing)
+
+    // One object for the whole listen surface. It is created here, above the reader body, so the
+    // body captures a single value: see [EpubReaderListenUi] for why the capture count matters.
+    // The transport is boxed in `State`s so the object survives recomposition (it owns the deferred
+    // read-aloud start) while still seeing the latest session and callbacks.
+    val listenSessionState = rememberUpdatedState(nowListening)
+    val listenToggleState = rememberUpdatedState(onNowListeningTogglePlayback)
+    val listenSkipBackState = rememberUpdatedState(onNowListeningSkipBack)
+    val listenSkipForwardState = rememberUpdatedState(onNowListeningSkipForward)
+    val listenSkipChunkBackState = rememberUpdatedState(onNowListeningSkipChunkBack)
+    val listenSkipChunkForwardState = rememberUpdatedState(onNowListeningSkipChunkForward)
+    val listenStopState = rememberUpdatedState(onNowListeningStop)
+    val listenUi = remember {
+        EpubReaderListenUi(
+            sessionState = listenSessionState,
+            togglePlaybackState = listenToggleState,
+            skipBackState = listenSkipBackState,
+            skipForwardState = listenSkipForwardState,
+            skipChunkBackState = listenSkipChunkBackState,
+            skipChunkForwardState = listenSkipChunkForwardState,
+            stopState = listenStopState,
+        )
+    }
 
     val isReflowFile = uiState.selectedBookId?.endsWith("_reflow") == true
     val originalBookId = if (isReflowFile) uiState.selectedBookId!!.removeSuffix("_reflow") else null
@@ -340,7 +426,7 @@ fun EpubReaderScreen(
             if (originalItem != null) {
                 viewModel.switchToFileSeamlessly(originalItem, currentChapter)
             } else {
-                viewModel.showBanner("Original PDF not found.", true)
+                viewModel.showBanner(originalPdfMissing, true)
             }
         }
     } else null
@@ -362,9 +448,9 @@ fun EpubReaderScreen(
     if (!hasValidExtractionBasePath) {
         val isRecovering = uiState.isLoading || (requestedContentRecovery && uiState.errorMessage == null)
         val message = uiState.errorMessage ?: if (isRecovering) {
-            "Recovering book content..."
+            com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_recovering)
         } else {
-            "Book content not found. Reopen the book to recreate its cache."
+            com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_content_missing)
         }
 
         SharedMobileReaderRecoveryGate(
@@ -412,7 +498,8 @@ fun EpubReaderScreen(
             }
         } else null,
         stableBookId = uiState.selectedBookId,
-        viewModel = viewModel
+        viewModel = viewModel,
+        listenUi = listenUi,
     )
 }
 
@@ -446,7 +533,8 @@ fun EpubReaderHost(
     onToggleReflow: ((Int) -> Unit)? = null,
     onDeleteReflow: (() -> Unit)? = null,
     stableBookId: String? = null,
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    listenUi: EpubReaderListenUi,
 ) {
     val view = LocalView.current
     val context = LocalContext.current
@@ -459,6 +547,18 @@ fun EpubReaderHost(
     var showBrightnessSheet by remember { mutableStateOf(false) }
     ReaderBrightnessEffect(window, readerBrightnessSettings)
 
+    // Perception lines: a global, host-persisted overlay preference (not a format setting), so the
+    // reader can flip it per page without touching a single pagination key.
+    var perceptionLines by remember { mutableStateOf(loadPerceptionLinesSettings(context)) }
+    var showPerceptionLinesSheet by remember { mutableStateOf(false) }
+    val updatePerceptionLines: (ReaderPerceptionLinesSettings) -> Unit = { settings ->
+        val sanitized = settings.sanitized()
+        if (sanitized != perceptionLines) {
+            perceptionLines = sanitized
+            savePerceptionLinesSettings(context, sanitized)
+        }
+    }
+
     val updateReaderBrightness: (com.aryan.reader.ReaderBrightnessSettings) -> Unit = { settings ->
         readerBrightnessSettings = settings
         saveReaderBrightnessSettings(context, settings)
@@ -466,22 +566,22 @@ fun EpubReaderHost(
 
     // 白い熊 UI: reading gesture config (tap thirds turn pages; side vertical swipes change
     // font size / brightness). Stepping helpers close over the reader state below.
-    val whiteBearGestures = remember { com.aryan.reader.whitebear.WhiteBearGestureState.get(context) }
-    val whiteBearParallel = remember { com.aryan.reader.whitebear.WhiteBearParallelState.get(context) }
-    var wbTabInfoBookId by remember { mutableStateOf<String?>(null) }
+    // One holder for every piece of 白い熊 reader state, on purpose: the reader's content
+    // lambda may capture at most 254 argument words, and each local captured there costs one.
+    // See [WhiteBearReaderHostState].
+    val wb = remember { WhiteBearReaderHostState(context) }
+    wb.onOpenUi = onOpenWhiteBearUi
     LaunchedEffect(Unit) {
         // Preload page-turn sounds so the first tap isn't silent.
-        if (whiteBearGestures.pageTurnSound in 1..com.aryan.reader.whitebear.WhiteBearSound.SOUND_COUNT) {
+        if (wb.gestures.pageTurnSound in 1..com.aryan.reader.whitebear.WhiteBearSound.SOUND_COUNT) {
             com.aryan.reader.whitebear.WhiteBearSound.get(context)
         }
     }
     // Live overlay shown while swiping to change font size / brightness.
-    var whiteBearOverlayLabel by remember { mutableStateOf<String?>(null) }
-    var whiteBearOverlayTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(whiteBearOverlayTick) {
-        if (whiteBearOverlayLabel != null) {
+    LaunchedEffect(wb.overlayTick) {
+        if (wb.overlayLabel != null) {
             delay(650)
-            whiteBearOverlayLabel = null
+            wb.overlayLabel = null
         }
     }
 
@@ -525,7 +625,9 @@ fun EpubReaderHost(
         )
     }
 
-    val userHighlights = remember(epubBook.title) {
+    // Keyed on the stable book id, not the title: two books can share a title,
+    // and a title-keyed remember would leak one book's highlights into another.
+    val userHighlights = remember(readerCacheBookId) {
         mutableStateListOf<UserHighlight>().apply {
             if (initialHighlightsJson != null) {
                 addAll(parseHighlightsJson(initialHighlightsJson))
@@ -534,8 +636,45 @@ fun EpubReaderHost(
             }
         }
     }
+    // Authoritative-state flag for this session: true once a non-empty snapshot
+    // loaded or the reader ever held non-empty local highlights. It separates
+    // "the stored snapshot has not arrived / the book has none" from a real
+    // delete-all, so an empty save is not dropped (which resurrects deleted
+    // highlights on reopen) and a late snapshot cannot revert an intentional
+    // clear.
+    var highlightsHaveLocalState by remember(readerCacheBookId) {
+        mutableStateOf(userHighlights.isNotEmpty())
+    }
+
+    // Late snapshot fill: the open and seamless-switch paths load
+    // `initialHighlightsJson` asynchronously, so the first composition may run
+    // against the prefs fallback (usually empty). Apply the real snapshot once
+    // it arrives, but never re-seed after anything touched the list.
+    LaunchedEffect(initialHighlightsJson, readerCacheBookId) {
+        val snapshotJson = initialHighlightsJson ?: return@LaunchedEffect
+        if (highlightsHaveLocalState || userHighlights.isNotEmpty()) return@LaunchedEffect
+        val parsed = parseHighlightsJson(snapshotJson)
+        if (shouldApplyAnnotationSnapshot(
+                hasLocalEdits = false,
+                localCount = userHighlights.size,
+                snapshotJson = snapshotJson,
+                snapshotCount = parsed.size,
+            )
+        ) {
+            userHighlights.addAll(parsed)
+            highlightsHaveLocalState = true
+        }
+    }
 
     LaunchedEffect(userHighlights.size, userHighlights.toList()) {
+        // Any non-empty local state means the stored snapshot is loaded or the
+        // user authored highlights, so an empty set is a real delete-all.
+        if (userHighlights.isNotEmpty()) highlightsHaveLocalState = true
+        // Skip the empty set that exists only because the async snapshot had not
+        // arrived yet; that write is what wiped highlights on open.
+        if (shouldSkipEmptyAnnotationSave(highlightsHaveLocalState, userHighlights.size)) {
+            return@LaunchedEffect
+        }
         val json = highlightsToJson(userHighlights)
         onHighlightsChanged(json)
 
@@ -575,7 +714,7 @@ fun EpubReaderHost(
             // Smart Dictionary is Pro-only (worker enforces it too). No
             // upsell when the user's own key covers definitions: the request
             // routes through BYOK and never touches credits.
-            if (BuildConfig.FLAVOR != "oss" && !isProUser && !isByokModelReady(context, AiFeature.DEFINE)) {
+            if (BuildConfig.FLAVOR != "oss" && readerAiFeatureRequiresPro(AiFeature.DEFINE) && !isProUser && !isByokModelReady(context, AiFeature.DEFINE)) {
                 showDictionaryUpsellDialog = true
             } else {
                 dictTools.selectedTextForAi = word
@@ -658,7 +797,9 @@ fun EpubReaderHost(
     val roundedCornerBottomPadding = rememberBottomRoundedCornerPadding(view)
     val pageInfoCornerBottomPadding = roundedCornerBottomPadding.coerceAtMost(8.dp)
 
-    val bookmarksState = remember(epubBook.title) {
+    // Keyed on the stable book id, not the title: two books can share a title,
+    // and a title-keyed remember would leak one book's bookmarks into another.
+    val bookmarksState = remember(readerCacheBookId) {
         mutableStateOf(
             loadBookmarks(context, epubBook.title, epubBook.chapters, initialBookmarksJson).also {
                 Timber.d("Initial load for '${epubBook.title}': ${it.size} bookmarks loaded -> $it")
@@ -666,10 +807,50 @@ fun EpubReaderHost(
         )
     }
     var bookmarks by bookmarksState
+    // User edits are authoritative for this session. The initial save-back below
+    // must not persist a prefs-fallback empty set over the DB before the async
+    // `initialBookmarksJson` snapshot arrives.
+    var bookmarksDirty by remember(readerCacheBookId) { mutableStateOf(false) }
+    var lastAppliedBookmarksJson by remember(readerCacheBookId) { mutableStateOf(initialBookmarksJson) }
+    fun updateBookmarks(next: Set<Bookmark>) {
+        bookmarksDirty = true
+        bookmarks = next
+    }
+
+    // Late snapshot fill: openBook loads `initialBookmarksJson` asynchronously,
+    // so the first composition may run with null. Fill once the real value
+    // arrives, but never wipe user edits (see shared shouldApplyAnnotationSnapshot).
+    LaunchedEffect(initialBookmarksJson, readerCacheBookId) {
+        if (bookmarksDirty) return@LaunchedEffect
+        val snapshotJson = initialBookmarksJson ?: return@LaunchedEffect
+        if (snapshotJson == lastAppliedBookmarksJson) return@LaunchedEffect
+        lastAppliedBookmarksJson = snapshotJson
+        val parsed = loadBookmarks(context, epubBook.title, epubBook.chapters, snapshotJson)
+        if (shouldApplyAnnotationSnapshot(
+                hasLocalEdits = false,
+                localCount = bookmarks.size,
+                snapshotJson = snapshotJson,
+                snapshotCount = parsed.size,
+            ) && bookmarks.isEmpty()
+        ) {
+            bookmarks = parsed
+        }
+    }
 
     LaunchedEffect(bookmarks) {
+        // Skip the initial save-back while the snapshot has not arrived yet:
+        // persisting the prefs-fallback empty set here is what wiped bookmarks.
+        if (initialBookmarksJson == null && !bookmarksDirty) return@LaunchedEffect
         Timber.d("Bookmarks changed, saving...")
-        onBookmarksChanged(bookmarksToJson(bookmarks))
+        val json = bookmarksToJson(bookmarks)
+        // Explicit user edits bypass the stale-snapshot wipe guard so that
+        // delete-all persists; anything else stays on the protected path.
+        val editingBookId = uiState.selectedBookId ?: stableBookId
+        if (bookmarksDirty && editingBookId != null) {
+            viewModel.saveBookmarksUserEdit(editingBookId, json, uiState.selectedEpubUri)
+        } else {
+            onBookmarksChanged(json)
+        }
     }
 
     var activeBookmarkInVerticalView by remember { mutableStateOf<Bookmark?>(null) }
@@ -677,6 +858,11 @@ fun EpubReaderHost(
     var addBookmarkRequest by addBookmarkRequestState
     val isChapterReadyForBookmarkCheckState = remember { mutableStateOf(false) }
     var isChapterReadyForBookmarkCheck by isChapterReadyForBookmarkCheckState
+    // Incremented by the WebView renderer each time the visible chapter's document is ready (a
+    // chapter hand-off replaces the WebView, so a TTS highlight requested before the new document
+    // exists is dropped). TTS highlighting watches it to re-apply on the new document.
+    val webViewContentRevisionState = remember { mutableIntStateOf(0) }
+    val webViewContentRevision by webViewContentRevisionState
     var lastBookmarkCheckTime by remember { mutableLongStateOf(0L) }
     val isSwitchingToPaginatedState = remember { mutableStateOf(false) }
     var isSwitchingToPaginated by isSwitchingToPaginatedState
@@ -687,6 +873,14 @@ fun EpubReaderHost(
                 it,
                 view
             ).isAppearanceLightStatusBars
+        } == true
+    }
+    val initialIsAppearanceLightNavigationBars = remember(window, view) {
+        window?.let {
+            WindowCompat.getInsetsController(
+                it,
+                view
+            ).isAppearanceLightNavigationBars
         } == true
     }
     val initialSystemBarsBehavior = remember(window, view) {
@@ -721,6 +915,28 @@ fun EpubReaderHost(
     val webViewRefForTtsState = remember { mutableStateOf<WebView?>(null) }
     var webViewRefForTts by webViewRefForTtsState
 
+    val isVerticalRestoreSettledState = remember { mutableStateOf(true) }
+    var isVerticalRestoreSettled by isVerticalRestoreSettledState
+    var verticalRestoreStartedAtMillis by remember { mutableLongStateOf(0L) }
+
+    // Last position handed to the persistence layer. The locator doubles as the dedupe key for
+    // the background flush so lifecycle events never re-write a position already stored, and the
+    // CFI is retained separately because the vertical surface restores from it: writing a position
+    // without one would fall the next open back to a chapter-start restore.
+    val lastPersistedLocatorState = remember { mutableStateOf(initialLocator) }
+    var lastPersistedLocator by lastPersistedLocatorState
+    val lastPersistedCfiState = remember { mutableStateOf(initialCfi) }
+    var lastPersistedCfi by lastPersistedCfiState
+    var lastPersistedCfiChapter by remember { mutableIntStateOf(initialLocator?.chapterIndex ?: -1) }
+    val emitReadingPosition by rememberUpdatedState<(Locator, String?, Float) -> Unit>({ locator, cfi, progress ->
+        lastPersistedLocator = locator
+        if (!cfi.isNullOrBlank()) {
+            lastPersistedCfi = cfi
+            lastPersistedCfiChapter = locator.chapterIndex
+        }
+        onSavePosition(locator, cfi, progress)
+    })
+
     val showAiHubSheetState = remember { mutableStateOf(false) }
     var showAiHubSheet by showAiHubSheetState
     val summarizationResultState = remember { mutableStateOf<SummarizationResult?>(null) }
@@ -736,9 +952,23 @@ fun EpubReaderHost(
     val isRequestingRecapCfiState = remember { mutableStateOf(false) }
     var isRequestingRecapCfi by isRequestingRecapCfiState
 
-    val epubSearcher = remember(epubBook) { createEpubSearcher(epubBook) }
+    // Declared before the searcher: search must scan the text the reader
+    // actually renders, replacements included, or every occurrence ordinal
+    // after a replaced phrase points at a neighbouring hit.
+    val bookReplacementPreferencesState = remember { mutableStateOf(loadBookReplacementPreferences(context)) }
+    var bookReplacementPreferences by bookReplacementPreferencesState
+    val epubSearcher = remember(epubBook) {
+        createEpubSearcher(
+            epubBook = epubBook,
+            replacementPreferences = { bookReplacementPreferences },
+            replacementFileId = bookId,
+        )
+    }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    // A reflowed PDF is a reading mode of a fixed-layout document, not a book of its own: neither
+    // the drawer nor the tab strip may offer or own a text tab while one is open.
+    val reflowSession = uiState.selectedBookId?.isDerivedReflowBookId() == true
     val showBarsState = remember { mutableStateOf(false) }
     var showBars by showBarsState
     val chapters = remember(epubBook.chapters) { epubBook.chapters }
@@ -815,12 +1045,11 @@ fun EpubReaderHost(
 
     // 白い熊 UI: per-book writing direction; tategaki chapters flow horizontally, so the
     // scroll-driven chunk loading is bypassed by loading every chunk up front.
-    var wbWritingMode by remember(readerCacheBookId) {
-        mutableStateOf(com.aryan.reader.whitebear.WhiteBearWritingMode.load(context, readerCacheBookId))
-    }
-    var wbChapterIsVertical by remember { mutableStateOf(false) }
-    var wbRubySpace by remember {
-        mutableStateOf(com.aryan.reader.whitebear.WhiteBearWritingMode.loadRubySpace(context))
+    // Per book: reload when the book behind this host changes. Written before anything in
+    // this composition has read it.
+    if (wb.writingModeBookId != readerCacheBookId) {
+        wb.writingModeBookId = readerCacheBookId
+        wb.writingMode = com.aryan.reader.whitebear.WhiteBearWritingMode.load(context, readerCacheBookId)
     }
 
     val chapterChunksState = remember(currentChapterIndex) { mutableStateOf<List<String>>(emptyList()) }
@@ -832,10 +1061,10 @@ fun EpubReaderHost(
     val chapterHeadState = remember(currentChapterIndex) { mutableStateOf("") }
     var chapterHead by chapterHeadState
 
-    LaunchedEffect(wbChapterIsVertical, chapterChunks.size) {
+    LaunchedEffect(wb.chapterIsVertical, chapterChunks.size) {
         // Tategaki: the document scrolls on X, so Y-scroll chunk loading never fires —
         // load the whole chapter instead.
-        if (wbChapterIsVertical && chapterChunks.isNotEmpty()) {
+        if (wb.chapterIsVertical && chapterChunks.isNotEmpty()) {
             loadUpToChunkIndex = chapterChunks.lastIndex
             loadedChunkCount = chapterChunks.size
         }
@@ -992,10 +1221,11 @@ fun EpubReaderHost(
     val format = remember(isFormatLocal, bookId) { EpubReaderFormatState(context, bookId, isFormatLocal) }
     // 白い熊 UI: 0 = "original image sizes" (no forced resizing in the WebView renderer);
     // the native renderers have no such mode, so they fall back to the 1.0 default.
-    val wbNativeImageSize = if (format.currentImageSize == 0f) 1f else format.currentImageSize
 
     var showFontSelectionSheet by remember { mutableStateOf(false) }
     val fontSheetState = rememberModalBottomSheetState()
+    var showNewTabSheet by remember { mutableStateOf(false) }
+    val newTabSheetState = rememberModalBottomSheetState()
 
     LaunchedEffect(format.currentFontSizeEm, format.currentLineHeight, format.currentParagraphGap, format.currentImageSize, format.currentHorizontalMargin, format.currentVerticalMargin, format.currentFontFamily, format.currentCustomFontPath, format.currentTextAlign, format.currentFontWeight, format.currentLetterSpacing, format.currentSpreadGapDp, isFormatLocal) {
         if (isFormatLocal) {
@@ -1110,6 +1340,9 @@ fun EpubReaderHost(
     }
 
     val searchState = rememberSearchState(scope = scope, searcher = epubSearcher)
+    // Deep-links must not steal field focus (no keyboard on open); manual
+    // search opens set this back to true (see onToggleSearch call sites).
+    var searchAutoFocusEnabled by remember(bookId) { mutableStateOf(true) }
     val isEpubSliderReady = when {
         isNativeVerticalMode -> nativeVerticalTotalPages > 0
         currentRenderMode == RenderMode.VERTICAL_SCROLL -> true
@@ -1142,6 +1375,7 @@ fun EpubReaderHost(
     val isMusicianModeState = remember { mutableStateOf(loadMusicianMode(context)) }
     var isMusicianMode by isMusicianModeState
     var autoScrollUseSlider by remember { mutableStateOf(loadAutoScrollUseSlider(context)) }
+    var autoScrollAdvanceChapters by remember { mutableStateOf(loadAutoScrollAdvanceChapters(context)) }
 
     var isKeepScreenOn by remember { mutableStateOf(loadKeepScreenOn(context)) }
 
@@ -1181,6 +1415,24 @@ fun EpubReaderHost(
         }
     }
 
+    fun advanceToNextChapterForManualAutoScrollStart() {
+        // Only the explicit off state creates the dead end this recovers from;
+        // leaving automatic advance on keeps the existing JS boundary path.
+        if (isNativeVerticalMode || autoScrollAdvanceChapters) return
+        val atChapterEnd = currentClientHeightValue > 0 &&
+            currentScrollHeightValue > 0 &&
+            currentScrollYPosition + currentClientHeightValue >= currentScrollHeightValue - 2
+        if (!readerAutoScrollManualStartAdvancesChapter(atChapterEnd, currentChapterIndex, chapters.size)) {
+            return
+        }
+        Timber.d("Screen: Manual auto-scroll start at chapter end; moving to next chapter.")
+        initialScrollTargetForChapter = ChapterScrollPosition.START
+        currentScrollYPosition = 0
+        currentScrollHeightValue = 0
+        currentChapterIndex++
+        isAutoScrollTempPaused = false
+    }
+
     LaunchedEffect(isAutoScrollModeActive, isAutoScrollPlaying, autoScroll.autoScrollSpeed, isAutoScrollTempPaused, isNativeVerticalMode) {
         if (isNativeVerticalMode) {
             webViewRefForTts?.evaluateJavascript("javascript:window.autoScroll.stop();", null)
@@ -1217,8 +1469,6 @@ fun EpubReaderHost(
         ttsReplacementPreferences = next
         saveTtsReplacementPreferences(context, next)
     }
-    val bookReplacementPreferencesState = remember { mutableStateOf(loadBookReplacementPreferences(context)) }
-    var bookReplacementPreferences by bookReplacementPreferencesState
     val updateBookReplacementPreferences: (ReaderBookReplacementPreferences) -> Unit = { next ->
         bookReplacementPreferences = next
         saveBookReplacementPreferences(context, next)
@@ -1227,36 +1477,68 @@ fun EpubReaderHost(
         bookReplacementPreferences.signatureForFile(bookId)
     }
 
-    var currentThemeId by remember { mutableStateOf(loadReaderThemeId(context)) }
+    var isThemeLocal by remember { mutableStateOf(loadThemeIsLocal(context, bookId)) }
+    var currentThemeId by remember {
+        mutableStateOf(
+            if (loadThemeIsLocal(context, bookId)) {
+                loadLocalThemeId(context, bookId) ?: loadReaderThemeId(context)
+            } else {
+                loadReaderThemeId(context)
+            }
+        )
+    }
     var customThemes by remember { mutableStateOf(loadCustomThemes(context)) }
-    var globalTextureTransparency by remember { mutableFloatStateOf(loadGlobalTextureTransparency(context)) }
+    val debugMarketingThemeEnabled by DebugMarketingThemeState.enabled.collectAsStateWithLifecycle()
+    var globalTextureTransparency by remember {
+        mutableFloatStateOf(
+            if (loadThemeIsLocal(context, bookId)) {
+                loadLocalThemeTransparency(context, bookId) ?: loadGlobalTextureTransparency(context)
+            } else {
+                loadGlobalTextureTransparency(context)
+            }
+        )
+    }
 
-    val activeTheme = remember(currentThemeId, customThemes) {
-        BuiltInThemes.find { it.id == currentThemeId }
-            ?: customThemes.find { it.id == currentThemeId }
-            ?: BuiltInThemes[0]
+    val activeTheme = remember(currentThemeId, customThemes, debugMarketingThemeEnabled) {
+        if (debugMarketingThemeEnabled) {
+            DebugMarketingTheme.readerTheme
+        } else {
+            BuiltInThemes.find { it.id == currentThemeId }
+                ?: customThemes.find { it.id == currentThemeId }
+                ?: BuiltInThemes[0]
+        }
     }
 
     val systemIsDark = isSystemInDarkTheme()
-    val isDarkTheme = if (activeTheme.id == "system") systemIsDark else activeTheme.isDark
-
-    val effectiveBg = remember(activeTheme, systemIsDark) {
-        if (activeTheme.id == "system") {
-            if (systemIsDark) Color(0xFF121212) else Color(0xFFFFFFFF)
-        } else activeTheme.backgroundColor
+    val eInkProfile = LocalEInkDisplay.current
+    val eInkInk = eInkProfile.appearance == EInkAppearance.INK
+    // An explicit reader theme is the reader's choice and is mapped, not replaced. The
+    // "system" theme has no colour of its own, so paper/ink decides its polarity.
+    val isDarkTheme = when {
+        eInkProfile.enabled && activeTheme.id == "system" -> eInkInk
+        else -> if (activeTheme.id == "system") systemIsDark else activeTheme.isDark
     }
-    val effectiveText = remember(activeTheme, systemIsDark) {
-        if (activeTheme.id == "system") {
-            if (systemIsDark) Color(0xFFE0E0E0) else Color(0xFF000000)
+
+    val effectiveBg = remember(activeTheme, activeTheme.id, systemIsDark, eInkProfile) {
+        val saved = if (activeTheme.id == "system") {
+            if (isDarkTheme) Color(0xFF000000) else Color(0xFFFFFFFF)
+        } else activeTheme.backgroundColor
+        if (eInkProfile.monochromeContent) saved.toEInkGrey() else saved
+    }
+    val effectiveText = remember(activeTheme, activeTheme.id, systemIsDark, eInkProfile) {
+        val saved = if (activeTheme.id == "system") {
+            if (isDarkTheme) Color(0xFFFFFFFF) else Color(0xFF000000)
         } else activeTheme.textColor
+        if (eInkProfile.monochromeContent) saved.toEInkGrey() else saved
     }
     val epubReaderSliderColors = readerSliderChromeColors(
         pageBackground = effectiveBg,
         pageText = effectiveText,
         themePrimary = MaterialTheme.colorScheme.primary
     )
-    val activeTextureId = activeTheme.textureId
-    val activeTextureAlpha = 1f - globalTextureTransparency
+    // A texture is extra dithering and ghosting on this panel, not paper feel.
+    val activeTextureId = if (eInkProfile.enabled) null else activeTheme.textureId
+    val activeTextureAlpha = if (eInkProfile.enabled) 0f else 1f - globalTextureTransparency
     val activeTextureBitmap = remember(activeTextureId) {
         loadReaderTextureBitmap(context, activeTextureId)
     }
@@ -1270,14 +1552,8 @@ fun EpubReaderHost(
         }
     } ?: Modifier
 
-    val infoBarBgColor = remember(effectiveBg, isDarkTheme) {
-        val overlayAlpha = if (isDarkTheme) 0.08f else 0.06f
-        val overlayColor = if (isDarkTheme) Color.White else Color.Black
-        val outR = overlayColor.red * overlayAlpha + effectiveBg.red * (1 - overlayAlpha)
-        val outG = overlayColor.green * overlayAlpha + effectiveBg.green * (1 - overlayAlpha)
-        val outB = overlayColor.blue * overlayAlpha + effectiveBg.blue * (1 - overlayAlpha)
-        Color(outR, outG, outB).copy(alpha = 0.95f)
-    }
+    // Fork: the bar's fill is [pageInfoBarBackground], computed where it is drawn — a local
+    // here would cost the reader's content lambda two of its 255 argument words.
 
     val currentChapterInPaginatedMode by remember {
         derivedStateOf {
@@ -1369,7 +1645,180 @@ fun EpubReaderHost(
 
         Timber.tag("TTS_LOCATE")
             .d("Saving resolved locator position. chapter=${locator.chapterIndex}, block=${locator.blockIndex}, progress=$progress")
-        onSavePosition(locator, cfiForWebView, progress)
+        emitReadingPosition(locator, cfiForWebView, progress)
+    }
+
+    /**
+     * Persists the last locator this reader is certain about, without waiting on the WebView.
+     *
+     * The live position for the vertical surfaces can only be resolved by a JavaScript round trip
+     * that needs the main looper. Android freezes cached processes shortly after the app leaves the
+     * foreground, so that round trip is regularly cut short and the session's last position is lost.
+     * Writing the locator we already resolved in memory keeps a durable record; whenever the
+     * JavaScript path does complete it lands afterwards and overwrites this with the exact value.
+     */
+    fun flushInMemoryReadingPosition(reason: String) {
+        val locator = if (isNativeVerticalMode) currentNativeVerticalLocator() else lastKnownLocator
+        if (locator == null || locator == lastPersistedLocator) {
+            Timber.tag(TAG_EPUB_VERTICAL_OPEN_DIAG).d(
+                "flush_skip reason=$reason locator=${locator ?: "none"} persisted=${lastPersistedLocator ?: "none"}"
+            )
+            return
+        }
+
+        val chapterLengthChars = chapters.getOrNull(locator.chapterIndex)?.plainTextCharacterCount()?.toLong() ?: 0L
+        val boundedOffset = locator.charOffset.toLong().coerceIn(0L, chapterLengthChars)
+        val completedCharsInPreviousChapters =
+            chapters.take(locator.chapterIndex).sumOf { it.plainTextCharacterCount().toLong() }
+        val progress = if (totalBookLengthChars > 0) {
+            mobileEpubCharacterProgress(
+                totalBookCharacters = totalBookLengthChars,
+                completedChapterCharacters = completedCharsInPreviousChapters,
+                currentChapterOffset = boundedOffset,
+                isAtEndOfBook = locator.chapterIndex == chapters.lastIndex && chapterLengthChars > 0 && boundedOffset >= chapterLengthChars
+            )
+        } else {
+            0f
+        }
+        // Only reuse a retained CFI when it was resolved for this same chapter; a CFI from another
+        // chapter would resolve against the wrong document and drop the next open to chapter start.
+        val cfiForFlushedLocator = lastPersistedCfi.takeIf { lastPersistedCfiChapter == locator.chapterIndex }
+
+        Timber.tag(TAG_EPUB_VERTICAL_OPEN_DIAG).d(
+            "flush reason=$reason locator=$locator progress=$progress"
+        )
+        emitReadingPosition(locator, cfiForFlushedLocator, progress)
+    }
+
+    /**
+     * Persists the paginated surface's current spread, resolving its locator and character
+     * progress from the paginator. Returns false when the paginator cannot answer, so the caller
+     * can fall back to the in-memory flush instead of inventing a position.
+     */
+    fun savePaginatedPositionAt(spreadIndex: Int, spreadPageCount: Int): Boolean {
+        val bookPaginator = paginator as? BookPaginator ?: return false
+        val bookPage = spreadToBookPage(spreadIndex)
+        val locator = bookPaginator.getLocatorForPage(bookPage)
+        val chapterIndex = bookPaginator.findChapterIndexForPage(bookPage)
+        if (locator == null || chapterIndex == null) {
+            Timber.w("Could not auto-save paginated position. Locator or chapterIndex was null.")
+            Timber.tag(TAG_EPUB_PAGINATED_OPEN_DIAG).w(
+                "save_failed page=$bookPage locator=$locator chapter=$chapterIndex"
+            )
+            return false
+        }
+        lastKnownLocator = locator
+        val progress = if (totalBookLengthChars > 0) {
+            val completedCharsInPreviousChapters =
+                chapters.take(chapterIndex).sumOf { it.plainTextCharacterCount().toLong() }
+            val currentPageInChapter =
+                (bookPaginator.chapterStartPageIndices[chapterIndex] ?: 0).let { bookPage - it }
+            val charsScrolledInCurrentChapter =
+                bookPaginator.getCharactersScrolledInChapter(chapterIndex, currentPageInChapter)
+            mobileEpubCharacterProgress(
+                totalBookCharacters = totalBookLengthChars,
+                completedChapterCharacters = completedCharsInPreviousChapters,
+                currentChapterOffset = charsScrolledInCurrentChapter,
+                isAtEndOfBook = spreadIndex == spreadPageCount - 1,
+            )
+        } else {
+            0f
+        }
+        Timber.d("Auto-saving paginated position. Page: $spreadIndex, Locator: $locator, Progress: $progress%")
+        Timber.tag(TAG_EPUB_PAGINATED_OPEN_DIAG).d(
+            "save_position page=$spreadIndex locator=$locator chapter=$chapterIndex progress=$progress"
+        )
+        emitReadingPosition(locator, null, progress)
+        return true
+    }
+
+    /**
+     * Persists the *live* reading position, the one a tab switch must not lose.
+     *
+     * The in-memory flush is built for lifecycle events, where a WebView round trip cannot be
+     * waited on. A tab switch is the opposite situation: the reader is about to be torn down while
+     * its host reads the stored row, so the position has to be both current and already written.
+     * The flush alone fails both ways in the WebView renderer — its locator is whatever the
+     * debounced save last resolved (1.5s after scrolling settles), and the write races the reopen's
+     * row read. This resolves the live position instead: native surfaces already know it on the
+     * main thread, paginated surfaces derive it from the pager, and the WebView is asked for its
+     * current CFI and waited on. If the round trip fails or takes too long, the flush is the
+     * fallback and the pending-write join before reopen still guarantees ordering.
+     */
+    suspend fun captureLiveReadingPosition(reason: String): Boolean {
+        when {
+            currentRenderMode == RenderMode.VERTICAL_SCROLL && isNativeVerticalMode -> {
+                val locator = currentNativeVerticalLocator()
+                if (locator == null) {
+                    flushInMemoryReadingPosition(reason)
+                    return false
+                }
+                saveResolvedLocatorPosition(locator, null)
+                return true
+            }
+
+            currentRenderMode == RenderMode.PAGINATED -> {
+                // The pager is not a source of truth until it has restored its page: querying it
+                // mid-restore reports spread 0 and would persist the chapter start over the
+                // position the user left the tab at.
+                val spread = paginatedPagerState.currentPage
+                val canSave = shouldSavePaginatedOpenPosition(
+                    isPaginatedMode = true,
+                    hasPaginator = paginator != null,
+                    isPagerInitialized = isPagerInitialized,
+                    isReconfigurationRestoring = navigation.isPaginatedReconfigurationRestoring,
+                    pageCount = paginatedPagerState.pageCount,
+                    pageToSave = spread,
+                )
+                if (!canSave || !savePaginatedPositionAt(spread, paginatedPagerState.pageCount)) {
+                    flushInMemoryReadingPosition(reason)
+                    return false
+                }
+                return true
+            }
+
+            else -> {
+                val webView = webViewRefForTts
+                if (webView == null) {
+                    flushInMemoryReadingPosition(reason)
+                    return false
+                }
+                // A settled restore must not be re-saved from a half-laid-out page: getCurrentCfi
+                // answers from whatever is currently under the viewport, so a page still restoring
+                // would answer with its target, not where the user is.
+                if (!isVerticalRestoreSettled) {
+                    flushInMemoryReadingPosition(reason)
+                    return false
+                }
+                val rawResponse = withTimeoutOrNull(CAPTURE_LIVE_POSITION_TIMEOUT_MS) {
+                    suspendCancellableCoroutine { continuation ->
+                        // A teardown can destroy the WebView between the tap and this call; the
+                        // flush fallback is the right answer then, not a crash.
+                        runCatching {
+                            webView.evaluateJavascript(
+                                "javascript:window.getCurrentCfi();",
+                            ) { result -> continuation.resume(result) }
+                        }.onFailure {
+                            if (continuation.isActive) continuation.resume(null)
+                        }
+                    }
+                }
+                val cfi = readingPositionCfiFromJavascriptResult(rawResponse)
+                val locator = cfi?.let { locatorConverter.getLocatorFromCfi(epubBook, currentChapterIndex, it) }
+                if (locator == null) {
+                    Timber.tag(TAG_EPUB_VERTICAL_OPEN_DIAG).d(
+                        "capture_live_miss reason=$reason cfi=${cfi?.take(48) ?: "timeout"}"
+                    )
+                    flushInMemoryReadingPosition(reason)
+                    return false
+                }
+                Timber.tag(TAG_EPUB_VERTICAL_OPEN_DIAG).d(
+                    "capture_live reason=$reason locator=$locator cfi=${cfi?.take(48)}"
+                )
+                saveResolvedLocatorPosition(locator, cfi)
+                return true
+            }
+        }
     }
 
     fun ensureVerticalChunksLoaded(targetChunk: Int) {
@@ -1534,13 +1983,19 @@ fun EpubReaderHost(
     }
 
     val onHighlightColorChange: (UserHighlight, Int) -> Unit = { targetHighlight, newColorArgb ->
-        val index = userHighlights.indexOfFirst { it.cfi == targetHighlight.cfi }
+        val index = userHighlights.indexOfFirst { it.id == targetHighlight.id }
         if (index != -1) {
             val legacyColor = legacyHighlightColorForArgb(newColorArgb)
-            userHighlights[index] = targetHighlight.copy(color = legacyColor, colorArgb = newColorArgb)
+            // Applied to the entry in the list, not to the snapshot the sheet was opened with: a
+            // locator repaired while the sheet was open would otherwise be reverted by this write.
+            userHighlights[index] = userHighlights[index].recoloredTo(newColorArgb)
             if (currentRenderMode == RenderMode.VERTICAL_SCROLL && targetHighlight.chapterIndex == currentChapterIndex) {
                 val cssClass = legacyColor.cssClass
-                val colorCss = String.format("#%06X", 0xFFFFFF and newColorArgb)
+                // The shared fill rule, not a local #RRGGBB. The bridge applies this as an inline
+                // background-color with !important, so an opaque hex here beat the stylesheet's
+                // tinted rule and a recoloured highlight jumped to a solid slab in a different tone
+                // from the same highlight in pagination — while an unrecoloured one stayed correct.
+                val colorCss = newColorArgb.highlightFillCss()
                 val jsCommand = "javascript:window.HighlightBridgeHelper.updateHighlightStyle('${escapeJsString(targetHighlight.cfi)}', '$cssClass', '$newColorArgb', '$colorCss', '${targetHighlight.style.id}');"
                 webViewRefForTts?.evaluateJavascript(jsCommand, null)
             }
@@ -1548,21 +2003,38 @@ fun EpubReaderHost(
     }
 
     val onHighlightStyleChange: (UserHighlight, HighlightStyle) -> Unit = { targetHighlight, newStyle ->
-        val index = userHighlights.indexOfFirst { it.cfi == targetHighlight.cfi }
+        val index = userHighlights.indexOfFirst { it.id == targetHighlight.id }
         if (index != -1) {
             val current = userHighlights[index]
             userHighlights[index] = current.copy(style = newStyle)
             if (currentRenderMode == RenderMode.VERTICAL_SCROLL && targetHighlight.chapterIndex == currentChapterIndex) {
                 val colorArgb = current.colorArgb ?: current.color.color.toArgb()
                 val cssClass = current.color.cssClass
-                val colorCss = String.format("#%06X", 0xFFFFFF and colorArgb)
+                // Same shared rule as the recolour above; see the note there.
+                val colorCss = colorArgb.highlightFillCss()
                 val jsCommand = "javascript:window.HighlightBridgeHelper.updateHighlightStyle('${escapeJsString(targetHighlight.cfi)}', '$cssClass', '$colorArgb', '$colorCss', '${newStyle.id}');"
                 webViewRefForTts?.evaluateJavascript(jsCommand, null)
             }
         }
     }
 
+    val listenSession = listenUi.session
+    // The read-aloud gate is the whole rule: a live listen session owns the audio, so starting
+    // speech would put two voices over the same book. The dialog keeps that escapable from here.
+    LaunchedEffect(listenSession != null) {
+        if (listenSession != null) {
+            listenUi.revealBar = true
+            kotlinx.coroutines.delay(4_000)
+            listenUi.revealBar = false
+        }
+    }
+
+    // A live listen session owns the audio, so read-aloud simply does not start here: asking the
+    // reader to confirm stopping it was one tap too many, and the listen bar's stop button is the
+    // visible way out. The chrome renders this same state as unavailable, so the press is never a
+    // surprise.
     fun startTts() {
+        if (listenUi.readAloudBlocked) return
         // BYOK TTS never spends credits, so it bypasses the balance gate.
         if (BuildConfig.FLAVOR != "oss" && prefs.currentTtsMode == TtsPlaybackManager.TtsMode.CLOUD && !hasSpendableBalance(credits, walletMicros) && !isByokTtsReady(context)) {
             navigation.showInsufficientCreditsDialog = true
@@ -1689,6 +2161,66 @@ fun EpubReaderHost(
         }
     )
 
+    var showAnnotationExportDialog by remember { mutableStateOf(false) }
+    var pendingAnnotationExportText by remember { mutableStateOf<String?>(null) }
+    val saveMarkdownAnnotationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(AnnotationExportFormat.MARKDOWN.mimeType)
+    ) { uri ->
+        val exportText = pendingAnnotationExportText
+        pendingAnnotationExportText = null
+        if (uri != null && exportText != null) viewModel.saveAnnotationExport(exportText, uri)
+    }
+    val saveTextAnnotationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(AnnotationExportFormat.TEXT.mimeType)
+    ) { uri ->
+        val exportText = pendingAnnotationExportText
+        pendingAnnotationExportText = null
+        if (uri != null && exportText != null) viewModel.saveAnnotationExport(exportText, uri)
+    }
+    val saveJsonAnnotationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(AnnotationExportFormat.JSON.mimeType)
+    ) { uri ->
+        val exportText = pendingAnnotationExportText
+        pendingAnnotationExportText = null
+        if (uri != null && exportText != null) viewModel.saveAnnotationExport(exportText, uri)
+    }
+    val saveCsvAnnotationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(AnnotationExportFormat.CSV.mimeType)
+    ) { uri ->
+        val exportText = pendingAnnotationExportText
+        pendingAnnotationExportText = null
+        if (uri != null && exportText != null) viewModel.saveAnnotationExport(exportText, uri)
+    }
+
+    fun exportReaderAnnotations(format: AnnotationExportFormat) {
+        val currentHighlights = userHighlights.toList()
+        val sourceType = uiState.recentFiles.firstOrNull { it.bookId == (uiState.selectedBookId ?: stableBookId) }?.type
+            ?: FileType.EPUB
+        val document = AnnotationExportFormatter.fromEpubHighlights(
+            bookTitle = epubBook.title,
+            sourceType = sourceType,
+            highlights = currentHighlights
+        )
+        val exportText = AnnotationExportFormatter.render(document, format)
+        if (exportText.isBlank()) {
+            viewModel.showBanner(context.getString(R.string.banner_no_annotations_to_export), isError = true)
+            return
+        }
+        pendingAnnotationExportText = exportText
+        val fileName = AnnotationExportFormatter.suggestedFileName(document.bookTitle, format)
+        try {
+            when (format) {
+                AnnotationExportFormat.MARKDOWN -> saveMarkdownAnnotationsLauncher.launch(fileName)
+                AnnotationExportFormat.TEXT -> saveTextAnnotationsLauncher.launch(fileName)
+                AnnotationExportFormat.JSON -> saveJsonAnnotationsLauncher.launch(fileName)
+                AnnotationExportFormat.CSV -> saveCsvAnnotationsLauncher.launch(fileName)
+            }
+        } catch (_: android.content.ActivityNotFoundException) {
+            pendingAnnotationExportText = null
+            viewModel.showBanner(context.getString(R.string.document_picker_unavailable), isError = true)
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { _ ->
@@ -1699,8 +2231,9 @@ fun EpubReaderHost(
     fun startTtsFromSelectionPaginated(
         baseCfi: String,
         startOffset: Int,
-        chapterIndexOverride: Int? = null
+        chapterIndexOverride: Int? = null,
     ) {
+        if (listenUi.readAloudBlocked) return
         // BYOK TTS never spends credits, so it bypasses the balance gate.
         if (BuildConfig.FLAVOR != "oss" && prefs.currentTtsMode == TtsPlaybackManager.TtsMode.CLOUD && !hasSpendableBalance(credits, walletMicros) && !isByokTtsReady(context)) {
             navigation.showInsufficientCreditsDialog = true
@@ -1838,8 +2371,212 @@ fun EpubReaderHost(
         ttsChapterIndex = ttsChapterIndex,
         scope = scope,
         isTwoPageSpread = isTwoPageSpread,
-        totalBookPageCount = totalBookPageCount()
+        totalBookPageCount = totalBookPageCount(),
+        webViewContentRevision = webViewContentRevision,
+        loadedChunkCount = loadedChunkCount
     )
+
+    // --- EPUB media overlays: the publisher's own narration -------------------------------------
+    //
+    // One engine, one projection, one follow rule, mirroring the read-aloud wiring directly above.
+    // The two never run at once (starting narration stops read-aloud and vice versa), so the
+    // surfaces' single playback fragment parameter always holds the live engine's position.
+
+    val mediaOverlayBookFile = remember(uiState.selectedEpubUri, epubBook.fileName) {
+        mediaOverlayArchiveFile(uiState.selectedEpubUri?.toString())
+    }
+    val mediaOverlaySession = rememberEpubMediaOverlaySession(
+        bookId = bookId,
+        bookTitle = epubBook.title,
+        narrator = epubBook.mediaOverlays.narrator,
+        totalDurationMs = epubBook.mediaOverlays.totalDurationMs,
+        overlayIndex = epubBook.mediaOverlays,
+        chapters = chapters,
+        archiveFile = mediaOverlayBookFile,
+        blocksForChapter = { chapterIndex -> paginator?.getChapterTextBlocks(chapterIndex) }
+    )
+    val mediaOverlayPlaybackState by (mediaOverlaySession?.engine?.state ?: EmptyMediaOverlayPlaybackState)
+        .collectAsStateWithLifecycle()
+    var mediaOverlayProjection by remember(bookId) { mutableStateOf<SharedMediaOverlayProjection?>(null) }
+    // Which chapter the WebView last followed, so the follow-scroll fires on a chapter change and
+    // not on every clip. Nothing else reads it; it is the WebView's counterpart to a surface's own
+    // rectangle check.
+    var lastMediaOverlayWebViewChapter by remember(bookId) { mutableStateOf<Int?>(null) }
+    // The chapter narration asked the reader to show, so the rule below can tell "the reader
+    // navigated" apart from "narration moved and we followed it". Without it, carrying narration into
+    // the next chapter would look like a manual navigation — and the answer to that is to restart the
+    // chapter narration just began, so following forward would rewind to the top of every chapter.
+    // Consumed on the first use: a change that is *not* the follow is the reader's, by definition.
+    var mediaOverlayFollowedChapter by remember(bookId) { mutableStateOf<Int?>(null) }
+
+    // Playback position -> reader coordinates. Keyed on the clip, so a chapter's anchors resolve
+    // once and a clip advance within the chapter is a map lookup.
+    LaunchedEffect(mediaOverlaySession, mediaOverlayPlaybackState.spineItemIndex, mediaOverlayPlaybackState.clipIndex) {
+        val session = mediaOverlaySession ?: return@LaunchedEffect
+        val spineItemIndex = mediaOverlayPlaybackState.spineItemIndex
+        // `session.project` records the chapter it resolved, which is what the follow rule below
+        // compares against the visible one; the screen keeps no second copy of that.
+        mediaOverlayProjection = spineItemIndex?.let { session.project(it, mediaOverlayPlaybackState.clipIndex) }
+    }
+
+    // One line per clip, next to the chapter the reader is showing. The failures this feature has are
+    // all disagreements *between* those two numbers — a clip that advances while the reader stays put, a
+    // chapter that loads and never plays, a follow that bounces back — and every one of them is
+    // invisible in a screenshot and obvious in this line.
+    LaunchedEffect(
+        mediaOverlayPlaybackState.spineItemIndex,
+        mediaOverlayPlaybackState.clipIndex,
+        mediaOverlayPlaybackState.isPlaying
+    ) {
+        Timber.tag("MediaOverlayDiag").d(
+            "state spine=${mediaOverlayPlaybackState.spineItemIndex} clip=${mediaOverlayPlaybackState.clipIndex} " +
+                "playing=${mediaOverlayPlaybackState.isPlaying} chapter=$currentChapterIndex"
+        )
+    }
+
+    fun readerOffsetForChapter(chapterIndex: Int): Int? =
+        lastKnownLocator
+            ?.takeIf { it.chapterIndex == chapterIndex }
+            ?.charOffset
+            ?.takeIf { it >= 0 }
+
+    // Narration drives the reader: when the narrated chapter is not the visible one, follow it.
+    // Within a chapter each surface does better than any rule here — the WebView keeps the line
+    // on screen, the paginated reader turns the page — so only a chapter change navigates.
+    LaunchedEffect(
+        mediaOverlayPlaybackState.spineItemIndex,
+        mediaOverlayPlaybackState.clipIndex,
+        currentChapterIndex
+    ) {
+        val session = mediaOverlaySession ?: return@LaunchedEffect
+        val target = session.chapterIndex ?: return@LaunchedEffect
+        if (!mediaOverlayPlaybackState.hasBook) return@LaunchedEffect
+        if (target == currentChapterIndex) return@LaunchedEffect
+        Timber.tag("MediaOverlayDiag").d("Narration moved to chapter $target; following")
+        mediaOverlayFollowedChapter = target
+        if (isNativeVerticalMode) {
+            requestNativeVerticalLocatorScroll(
+                locator = Locator(target, 0, 0),
+                fallbackChapterIndex = target
+            )
+            verticalScrollRequests.nativeVerticalProgressScrollRequest = null
+        } else {
+            initialScrollTargetForChapter = ChapterScrollPosition.START
+            cfiToLoad = null
+            currentScrollYPosition = 0
+            currentScrollHeightValue = 0
+            currentChapterIndex = target
+        }
+    }
+
+    // The reader drives the narration: navigating away while narration plays resumes it there.
+    // `RS §9.3.1` requires this — a reader who jumps to another chapter must hear that chapter,
+    // not the one they left.
+    LaunchedEffect(currentChapterIndex) {
+        val session = mediaOverlaySession ?: return@LaunchedEffect
+        if (mediaOverlayFollowedChapter == currentChapterIndex) {
+            mediaOverlayFollowedChapter = null
+            return@LaunchedEffect
+        }
+        mediaOverlayFollowedChapter = null
+        if (!mediaOverlayPlaybackState.hasBook) return@LaunchedEffect
+        val narratedChapter = session.chapterIndex ?: return@LaunchedEffect
+        if (narratedChapter == currentChapterIndex) return@LaunchedEffect
+        Timber.tag("MediaOverlayDiag").d("Reader navigated to $currentChapterIndex; seeking narration")
+        // The reader moved deliberately, so the visible position is the intent — never the narration
+        // position this chapter was left at. That is the difference between following a chapter jump
+        // and resuming a book.
+        session.start(
+            chapterIndex = currentChapterIndex,
+            readerOffset = readerOffsetForChapter(currentChapterIndex),
+            resumeSavedNarration = false
+        )
+    }
+
+    // The band on the WebView vertical surface, and its follow-scroll. A chapter change scrolls;
+    // within a chapter the JS keeps the line on screen only when it has left the viewport, so a
+    // new line — every couple of seconds — does not re-centre the page.
+    val mediaOverlayElementId = mediaOverlayProjection?.elementId
+    LaunchedEffect(mediaOverlayElementId, mediaOverlayProjection?.chapterIndex, webViewRefForTts) {
+        if (isNativeVerticalMode || currentRenderMode != RenderMode.VERTICAL_SCROLL) return@LaunchedEffect
+        val webView = webViewRefForTts ?: return@LaunchedEffect
+        val elementId = mediaOverlayElementId
+        if (elementId == null) {
+            webView.evaluateJavascript("javascript:window.readerMediaOverlay && window.readerMediaOverlay.clear();", null)
+            return@LaunchedEffect
+        }
+        val activeClass = epubBook.mediaOverlays.activeClass
+        val follow = mediaOverlayProjection?.chapterIndex != lastMediaOverlayWebViewChapter
+        lastMediaOverlayWebViewChapter = mediaOverlayProjection?.chapterIndex
+        val script = buildString {
+            append("javascript:window.readerMediaOverlay && window.readerMediaOverlay.show(")
+            append("'").append(escapeJsString(elementId)).append("', ")
+            append(activeClass?.let { "'" + escapeJsString(it) + "'" } ?: "null").append(", ")
+            append(if (follow) "true" else "false")
+            append(");")
+        }
+        webView.evaluateJavascript(script, null)
+    }
+
+    // Paginated follow: the clip's page, in the pager's spread space. Page changes within a
+    // chapter scroll only when the target page is not already visible.
+    LaunchedEffect(
+        mediaOverlayProjection?.chapterIndex,
+        mediaOverlayProjection?.fragment?.blockCfi,
+        mediaOverlayProjection?.fragment?.startAbs,
+        paginator,
+        isTwoPageSpread
+    ) {
+        if (currentRenderMode != RenderMode.PAGINATED) return@LaunchedEffect
+        val session = mediaOverlaySession ?: return@LaunchedEffect
+        if (!mediaOverlayPlaybackState.hasBook) return@LaunchedEffect
+        val chapterIndex = mediaOverlayProjection?.chapterIndex ?: return@LaunchedEffect
+        if (chapterIndex != currentChapterIndex) return@LaunchedEffect
+        val fragment = mediaOverlayProjection?.fragment ?: return@LaunchedEffect
+        val cfi = fragment.blockCfi ?: return@LaunchedEffect
+        val pag = paginator ?: return@LaunchedEffect
+        val targetPage = pag.findPageForCfiAndOffset(chapterIndex, cfi, fragment.startAbs) ?: return@LaunchedEffect
+        val totalBookPages = totalBookPageCount()
+        val targetPagerPage = if (isTwoPageSpread && totalBookPages > 0) {
+            EpubPageSpread.bookPageToSpread(targetPage, totalBookPages, true)
+        } else {
+            targetPage
+        }
+        val isVisible = if (isTwoPageSpread && totalBookPages > 0) {
+            targetPage in EpubPageSpread.visibleBookPages(paginatedPagerState.currentPage, totalBookPages, true)
+        } else {
+            targetPage == paginatedPagerState.currentPage
+        }
+        if (!isVisible) {
+            paginatedPagerState.scrollToPage(targetPagerPage)
+        }
+    }
+
+    // Native vertical follow: a locator scroll that only moves when the line has left the screen.
+    LaunchedEffect(
+        mediaOverlayProjection?.chapterIndex,
+        mediaOverlayProjection?.fragment?.blockCfi,
+        mediaOverlayProjection?.fragment?.startAbs,
+        isNativeVerticalMode
+    ) {
+        if (!isNativeVerticalMode) return@LaunchedEffect
+        val session = mediaOverlaySession ?: return@LaunchedEffect
+        if (!mediaOverlayPlaybackState.hasBook) return@LaunchedEffect
+        val chapterIndex = mediaOverlayProjection?.chapterIndex ?: return@LaunchedEffect
+        if (chapterIndex != currentChapterIndex) return@LaunchedEffect
+        val fragment = mediaOverlayProjection?.fragment ?: return@LaunchedEffect
+        val cfi = fragment.blockCfi ?: return@LaunchedEffect
+        val locator = locatorConverter.getLocatorFromCfi(epubBook, chapterIndex, cfi, bookId) ?: return@LaunchedEffect
+        val target = locator.copy(charOffset = fragment.startAbs)
+        val fallbackPage = (paginator as? BookPaginator)?.findStablePageForLocator(target)
+            ?: (paginator as? BookPaginator)?.findStableChapterStartPage(chapterIndex)
+        requestNativeVerticalLocatorScroll(
+            locator = target,
+            fallbackPage = fallbackPage,
+            fallbackChapterIndex = chapterIndex,
+            keepVisible = true
+        )
+    }
 
     LaunchedEffect(
         isNativeVerticalMode,
@@ -1887,7 +2624,8 @@ fun EpubReaderHost(
         searchState = searchState,
         webViewRef = if (isNativeVerticalMode) null else webViewRefForTts,
         currentChapterIndex = currentChapterIndex,
-        focusRequester = searchFocusRequester
+        focusRequester = searchFocusRequester,
+        autoFocus = searchAutoFocusEnabled,
     )
 
     val totalPagesInCurrentChapter = remember(currentScrollHeightValue, currentClientHeightValue) {
@@ -1990,7 +2728,7 @@ fun EpubReaderHost(
 
     fun toggleEpubPageSlider() {
         if (!isPageSliderVisible && currentRenderMode == RenderMode.PAGINATED && paginatedPagerState.pageCount <= 0) {
-            showBanner("Book is not paginated yet.")
+            showBanner(context.getString(com.aryan.reader.R.string.wb_up_not_paginated))
             return
         }
 
@@ -2150,6 +2888,9 @@ fun EpubReaderHost(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestWebViewRefForTts by rememberUpdatedState(webViewRefForTts)
+    val latestFlushInMemoryReadingPosition by rememberUpdatedState<(String) -> Unit>({ reason ->
+        flushInMemoryReadingPosition(reason)
+    })
     val latestIsActiveReaderTtsForCurrentBook by rememberUpdatedState(isActiveReaderTtsForCurrentBook())
     val latestSaveActiveTtsPosition by rememberUpdatedState<suspend (String) -> Boolean>({ reason ->
         saveActiveTtsPosition(reason)
@@ -2167,20 +2908,35 @@ fun EpubReaderHost(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                if (latestIsActiveReaderTtsForCurrentBook) {
-                    scope.launch {
-                        if (!latestSaveActiveTtsPosition("lifecycle_pause")) {
-                            Timber.d("ON_PAUSE detected. Falling back to WebView CFI save.")
-                            latestWebViewRefForTts?.evaluateJavascript("javascript:CfiBridge.onCfiExtracted(window.getCurrentCfi());", null)
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    latestFlushInMemoryReadingPosition("lifecycle_pause")
+                    if (latestIsActiveReaderTtsForCurrentBook) {
+                        scope.launch {
+                            if (!latestSaveActiveTtsPosition("lifecycle_pause")) {
+                                Timber.d("ON_PAUSE detected. Falling back to WebView CFI save.")
+                                latestWebViewRefForTts?.evaluateJavascript("javascript:CfiBridge.onCfiExtracted(window.getCurrentCfi());", null)
+                            }
                         }
+                    } else {
+                        Timber.d("ON_PAUSE detected. Requesting final CFI for robust save.")
+                        latestWebViewRefForTts?.evaluateJavascript("javascript:CfiBridge.onCfiExtracted(window.getCurrentCfi());", null)
                     }
-                } else {
-                    Timber.d("ON_PAUSE detected. Requesting final CFI for robust save.")
-                    latestWebViewRefForTts?.evaluateJavascript("javascript:CfiBridge.onCfiExtracted(window.getCurrentCfi());", null)
                 }
-            } else if (event == Lifecycle.Event.ON_RESUME && latestIsActiveReaderTtsForCurrentBook) {
-                latestQueueLifecycleTtsLocate()
+
+                Lifecycle.Event.ON_STOP -> {
+                    // ON_PAUSE is not guaranteed to reach the persistence layer before Android
+                    // freezes the process, so the last in-memory position is written again here.
+                    latestFlushInMemoryReadingPosition("lifecycle_stop")
+                }
+
+                Lifecycle.Event.ON_RESUME -> {
+                    if (latestIsActiveReaderTtsForCurrentBook) {
+                        latestQueueLifecycleTtsLocate()
+                    }
+                }
+
+                else -> Unit
             }
         }
 
@@ -2194,6 +2950,7 @@ fun EpubReaderHost(
     DisposableEffect(Unit) {
         onDispose {
             Timber.d("Disposing reader. Last known chapter was ${latestChapterIndex}. Position saved periodically.")
+            flushInMemoryReadingPosition("reader_dispose")
             webViewRefForTts = null
             chapterHead = ""
             chapterChunks = emptyList()
@@ -2204,10 +2961,38 @@ fun EpubReaderHost(
         }
     }
 
-    LaunchedEffect(currentScrollYPosition, isChapterReadyForBookmarkCheck) {
+    LaunchedEffect(verticalRestoreStartedAtMillis, isVerticalRestoreSettled) {
+        if (isVerticalRestoreSettled || verticalRestoreStartedAtMillis <= 0L) return@LaunchedEffect
+        delay(VERTICAL_RESTORE_SETTLE_TIMEOUT_MILLIS)
+        if (isVerticalRestoreSettled) return@LaunchedEffect
+        Timber.tag(TAG_EPUB_VERTICAL_OPEN_DIAG).w(
+            "restore_settle_timeout chapter=$currentChapterIndex afterMs=${VERTICAL_RESTORE_SETTLE_TIMEOUT_MILLIS}"
+        )
+        isVerticalRestoreSettled = true
+    }
+
+    LaunchedEffect(currentScrollYPosition, isChapterReadyForBookmarkCheck, isVerticalRestoreSettled) {
         if (!isChapterReadyForBookmarkCheck) return@LaunchedEffect
+        if (!shouldSaveVerticalOpenPosition(
+                isVerticalMode = currentRenderMode == RenderMode.VERTICAL_SCROLL && !isNativeVerticalMode,
+                hasWebView = webViewRefForTts != null,
+                isChapterReady = isChapterReadyForBookmarkCheck,
+                isRestoreSettled = isVerticalRestoreSettled
+            )
+        ) {
+            Timber.tag(TAG_EPUB_VERTICAL_OPEN_DIAG).d(
+                "save_skip mode=$currentRenderMode native=$isNativeVerticalMode " +
+                    "hasWebView=${webViewRefForTts != null} chapterReady=$isChapterReadyForBookmarkCheck " +
+                    "restoreSettled=$isVerticalRestoreSettled y=$currentScrollYPosition"
+            )
+            return@LaunchedEffect
+        }
 
         delay(1500L)
+        if (!isVerticalRestoreSettled) {
+            Timber.tag(TAG_EPUB_VERTICAL_OPEN_DIAG).d("save_skip_after_delay restore_settled=false")
+            return@LaunchedEffect
+        }
         Timber.d("User stopped scrolling. Requesting CFI for auto-save...")
         webViewRefForTts?.evaluateJavascript("javascript:CfiBridge.onCfiExtracted(window.getCurrentCfi());", null)
     }
@@ -2216,7 +3001,7 @@ fun EpubReaderHost(
         showAiHubSheet = true
         isRecapLoading = true
         recapResult = null
-        recapProgressMessage = "Checking past chapters..."
+        recapProgressMessage = com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_checking_chapters)
 
         scope.launch {
             val token = viewModel.getAuthToken()
@@ -2269,6 +3054,15 @@ fun EpubReaderHost(
         isChapterReadyForBookmarkCheck = false
         navigation.activeFragmentId = null
 
+        val restoringFromCfi = !cfiToLoad.isNullOrBlank()
+        if (restoringFromCfi) {
+            verticalRestoreStartedAtMillis = System.currentTimeMillis()
+            isVerticalRestoreSettled = false
+            Timber.tag(TAG_EPUB_VERTICAL_OPEN_DIAG).d(
+                "restore_pending chapter=$currentChapterIndex cfi=${cfiToLoad?.take(80)}"
+            )
+        }
+
         val result = loadChapterContent(
             context = context,
             epubBook = epubBook,
@@ -2312,8 +3106,9 @@ fun EpubReaderHost(
         view = view,
         showBars = showBars,
         initialIsAppearanceLightStatusBars = initialIsAppearanceLightStatusBars,
+        initialIsAppearanceLightNavigationBars = initialIsAppearanceLightNavigationBars,
         initialSystemBarsBehavior = initialSystemBarsBehavior,
-        isDarkTheme = isDarkTheme,
+        readerBackground = effectiveBg,
         systemUiMode = prefs.systemUiMode
     )
 
@@ -2478,44 +3273,18 @@ fun EpubReaderHost(
             return@LaunchedEffect
         }
 
-        val bookPageToSave = spreadToBookPage(pageToSave)
-        val locator = (paginator as? BookPaginator)?.getLocatorForPage(bookPageToSave)
-        val chapterIndex = paginator!!.findChapterIndexForPage(bookPageToSave)
-
-        if (locator != null && chapterIndex != null) {
-            lastKnownLocator = locator
-            val bookPaginator = paginator as? BookPaginator
-            val progress = if (totalBookLengthChars > 0 && bookPaginator != null) {
-                val completedCharsInPreviousChapters = chapters.take(chapterIndex).sumOf { it.plainTextCharacterCount().toLong() }
-                val currentPageInChapter = (bookPaginator.chapterStartPageIndices[chapterIndex] ?: 0).let { bookPageToSave - it }
-                val charsScrolledInCurrentChapter = bookPaginator.getCharactersScrolledInChapter(chapterIndex, currentPageInChapter)
-                val isLastPageOfBook = pageToSave == paginatedPagerState.pageCount - 1
-                mobileEpubCharacterProgress(
-                    totalBookCharacters = totalBookLengthChars,
-                    completedChapterCharacters = completedCharsInPreviousChapters,
-                    currentChapterOffset = charsScrolledInCurrentChapter,
-                    isAtEndOfBook = isLastPageOfBook
-                )
-
-            } else {
-                0f
-            }
-
-            Timber.d("Auto-saving paginated position. Page: $pageToSave, Locator: $locator, Progress: $progress%"
-            )
-            Timber.tag(TAG_EPUB_PAGINATED_OPEN_DIAG).d(
-                "save_position page=$pageToSave locator=$locator chapter=$chapterIndex progress=$progress"
-            )
-            onSavePosition(locator, null, progress)
-        } else {
-            Timber.w("Could not auto-save paginated position. Locator or chapterIndex was null.")
-            Timber.tag(TAG_EPUB_PAGINATED_OPEN_DIAG).w(
-                "save_failed page=$pageToSave locator=$locator chapter=$chapterIndex"
-            )
-        }
+        savePaginatedPositionAt(pageToSave, paginatedPagerState.pageCount)
     }
 
-    val pageInfoBarHeight = PAGE_INFO_BAR_HEIGHT + pageInfoCornerBottomPadding
+    val pageInfoBarContentHeight = sharedMobileEpubPageInfoBarContentHeight(compact = prefs.pageInfoBarCompact)
+    val pageInfoCornerClearance = sharedMobileEpubPageInfoCornerClearance()
+    // Fork: the compact bar carries no vertical padding at all, the rounded-corner
+    // allowance included; the corners are cleared sideways by pageInfoCornerClearance.
+    val pageInfoBarHeight = pageInfoBarContentHeight +
+        if (prefs.pageInfoBarCompact) 0.dp else pageInfoCornerBottomPadding
+    // Read from the holder inside the content lambda (one captured word fewer); writing an
+    // equal value is a no-op, and nothing has read it yet at this point of the composition.
+    wb.pageInfoBarHeight = pageInfoBarHeight
 
     val isPageInfoVisible = shouldShowEpubPageInfoBar(
         pageInfoMode = prefs.pageInfoMode,
@@ -2660,7 +3429,7 @@ fun EpubReaderHost(
                                 }
 
                                 Timber.d("Final save for native vertical view. Page: $pageToSave, Locator: $locator, Progress: $progress%")
-                                onSavePosition(locator, null, progress)
+                                emitReadingPosition(locator, null, progress)
                             } else {
                                 Timber.w("Final save for native vertical view failed. Locator is null.")
                             }
@@ -2711,7 +3480,7 @@ fun EpubReaderHost(
 
                             Timber.d("Final save for paginated view. Page: $pageToSave, Locator: $locator, Progress: $progress%"
                             )
-                            onSavePosition(locator, null, progress)
+                            emitReadingPosition(locator, null, progress)
                         } else {
                             Timber.w("Final save for paginated view failed. Locator is null."
                             )
@@ -2885,12 +3654,13 @@ fun EpubReaderHost(
         }
     }
 
+    /** Scrolls the pager to [pageIndex]; false when the paginator has no pages to land on yet. */
     suspend fun scrollPaginatedToJumpPage(
         pageIndex: Int,
         targetLocator: Locator? = null,
         fallbackToChapterStart: Boolean = false
-    ) {
-        if (totalBookPageCount() <= 0) return
+    ): Boolean {
+        if (totalBookPageCount() <= 0) return false
         val targetPageIndex = pageIndex.coerceIn(0, totalBookPageCount() - 1)
         val bookPaginator = paginator as? BookPaginator
         val resolvedLocator = targetLocator
@@ -2917,6 +3687,7 @@ fun EpubReaderHost(
         Timber.tag(TAG_STABLE_PAGE_NAV).d(
             "external_scroll_complete targetPage=$targetPageIndex currentPage=${paginatedPagerState.currentPage} anchor=$resolvedLocator epoch=$navigationEpoch"
         )
+        return true
     }
 
     fun SharedReaderLocator.epubJumpLabel(): String {
@@ -3118,22 +3889,37 @@ fun EpubReaderHost(
                             val targetChunk = parts.getOrNull(1)?.toIntOrNull() ?: 0
                             val occurrence = parts.getOrNull(2)?.toIntOrNull() ?: 0
                             initialScrollTargetForChapter = null
+                            val targetResult = searchState.searchResults.firstOrNull {
+                                it.locationInSource == chapterIndex &&
+                                    it.chunkIndex == targetChunk &&
+                                    it.occurrenceIndexInLocation == occurrence
+                            }
                             if (chapterIndex != null && chapterIndex != currentChapterIndex) {
                                 navigation.chunkTargetOverride = targetChunk.coerceAtLeast(0)
-                                searchHighlightTarget = searchState.searchResults.firstOrNull {
-                                    it.locationInSource == chapterIndex &&
-                                        it.chunkIndex == targetChunk &&
-                                        it.occurrenceIndexInLocation == occurrence
-                                }
+                                searchHighlightTarget = targetResult
                                 currentScrollYPosition = 0
                                 currentScrollHeightValue = 0
                                 currentChapterIndex = chapterIndex
                             } else {
                                 injectVerticalChunksThrough(targetChunk)
-                                webViewRefForTts?.evaluateJavascript(
-                                    "javascript:window.scrollToOccurrence($occurrence);",
-                                    null
-                                )
+                                webViewRefForTts?.let { webView ->
+                                    if (targetResult != null) {
+                                        webView.evaluateJavascript(
+                                            epubSearchHighlightAndScrollScript(
+                                                searchState.searchResults,
+                                                targetResult
+                                            ),
+                                            null
+                                        )
+                                    } else {
+                                        // Results were cleared (process death, new
+                                        // query): the chunk is still the best landing.
+                                        webView.evaluateJavascript(
+                                            "javascript:window.scrollToChunkOccurrence($targetChunk, 0);",
+                                            null
+                                        )
+                                    }
+                                }
                             }
                         }
                         cfi.startsWith("android-locator:") -> {
@@ -3239,7 +4025,7 @@ fun EpubReaderHost(
         navigateToEpubJumpLocator(target)
     }
 
-    fun navigateToSearchResult(index: Int) {
+    fun navigateToSearchResult(index: Int, recordHistory: Boolean = true) {
         Timber.tag("NavDiag").d("navigateToSearchResult index: $index")
         val targetResult = searchState.searchResults.getOrNull(index)
         if (targetResult != null && currentRenderMode == RenderMode.VERTICAL_SCROLL) {
@@ -3262,10 +4048,12 @@ fun EpubReaderHost(
                     val scrollLocator = exactLocator
                         ?: bookPaginator.getLocatorForPage(pageIdx)
                         ?: Locator(targetResult.locationInSource, targetResult.chunkIndex.coerceAtLeast(0) * 20, 0)
-                    recordEpubJump(
-                        scrollLocator.toEpubJumpLocator(pageIndex = pageIdx)
-                            .copy(textQuote = targetResult.snippet.text)
-                    )
+                    if (recordHistory) {
+                        recordEpubJump(
+                            scrollLocator.toEpubJumpLocator(pageIndex = pageIdx)
+                                .copy(textQuote = targetResult.recordedJumpQuote())
+                        )
+                    }
                     requestNativeVerticalLocatorScroll(
                         locator = scrollLocator,
                         fallbackPage = pageIdx,
@@ -3276,13 +4064,15 @@ fun EpubReaderHost(
                 }
                 return
             }
-            recordEpubJump(
-                SharedReaderLocator(
-                    chapterIndex = targetResult.locationInSource,
-                    cfi = "android-search:${targetResult.chunkIndex}:${targetResult.occurrenceIndexInLocation}",
-                    textQuote = targetResult.snippet.text
+            if (recordHistory) {
+                recordEpubJump(
+                    SharedReaderLocator(
+                        chapterIndex = targetResult.locationInSource,
+                        cfi = "android-search:${targetResult.chunkIndex}:${targetResult.occurrenceIndexInLocation}",
+                        textQuote = targetResult.recordedJumpQuote()
+                    )
                 )
-            )
+            }
         }
         if (targetResult != null && currentRenderMode == RenderMode.PAGINATED) {
             scope.launch {
@@ -3293,9 +4083,11 @@ fun EpubReaderHost(
                     val pageIdx = bookPaginator.findStablePageForSearchResult(targetResult) ?: return@launch
                     Timber.tag("NavDiag").d("onPaginatedScrollToPage pageIdx=$pageIdx")
                     val targetLocator = bookPaginator.getLocatorForPage(pageIdx)
-                    paginatedJumpLocatorForPage(pageIdx, targetLocator)
-                        ?.copy(textQuote = targetResult.snippet.text)
-                        ?.let { recordEpubJump(it) }
+                    if (recordHistory) {
+                        paginatedJumpLocatorForPage(pageIdx, targetLocator)
+                            ?.copy(textQuote = targetResult.recordedJumpQuote())
+                            ?.let { recordEpubJump(it) }
+                    }
                     scrollPaginatedToJumpPage(pageIdx, targetLocator)
                 } finally {
                     navigation.isNavigatingToPosition = false
@@ -3344,12 +4136,58 @@ fun EpubReaderHost(
             onPaginatedScrollToPage = { pageIdx ->
                 Timber.tag("NavDiag").d("onPaginatedScrollToPage pageIdx=$pageIdx")
                 val targetLocator = (paginator as? BookPaginator)?.getLocatorForPage(pageIdx)
-                paginatedJumpLocatorForPage(pageIdx, targetLocator)
-                    ?.copy(textQuote = searchState.searchResults.getOrNull(index)?.snippet?.text)
-                    ?.let { recordEpubJump(it) }
+                if (recordHistory) {
+                    paginatedJumpLocatorForPage(pageIdx, targetLocator)
+                        ?.copy(textQuote = searchState.searchResults.getOrNull(index)?.snippet?.text)
+                        ?.let { recordEpubJump(it) }
+                }
                 scrollPaginatedToJumpPage(pageIdx, targetLocator)
             }
         )
+    }
+
+    // Library inside-files deep-link: the book already opened at the hit's
+    // chapter (initialLocator). Seed jump history with the saved position so
+    // Back returns to it, pre-load the library query in the reader's own
+    // search UI, then auto-step once to the matching occurrence without
+    // recording a second history entry (Back goes straight to the origin).
+    val librarySearch = uiState.librarySearchDeepLink?.takeIf { it.bookId == bookId }
+    var librarySearchAutoStepDone by remember(bookId) { mutableStateOf(false) }
+    var pendingLibraryQuote by remember(bookId) { mutableStateOf<String?>(null) }
+    var pendingLibraryQuery by remember(bookId) { mutableStateOf<String?>(null) }
+    var pendingLibraryChapter by remember(bookId) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(librarySearch?.hit, bookId) {
+        val deepLink = librarySearch ?: return@LaunchedEffect
+        librarySearchAutoStepDone = false
+        deepLink.epubOrigin?.let { origin ->
+            val chapter = initialLocator?.chapterIndex ?: deepLink.hit.chapterIndex
+            if (chapter != null) {
+                recordEpubJump(chapterStartJumpLocator(chapter), currentLocator = origin)
+            }
+        }
+        pendingLibraryQuote = deepLink.hit.navigationQuote()
+        pendingLibraryQuery = deepLink.query
+        pendingLibraryChapter = deepLink.hit.chapterIndex
+        // Mirror a manual search open exactly (bars + query + results panel)
+        // so the deep-link lands in the real reader search UI — except field
+        // focus: popping the keyboard unprompted on open is wrong.
+        searchAutoFocusEnabled = false
+        searchState.onQueryChange(deepLink.query)
+        searchState.isSearchActive = true
+        searchState.showSearchResultsPanel = true
+        showBars = true
+        viewModel.consumeLibrarySearchDeepLink()
+    }
+    LaunchedEffect(searchState.searchResults) {
+        if (librarySearchAutoStepDone) return@LaunchedEffect
+        val quote = pendingLibraryQuote ?: return@LaunchedEffect
+        if (searchState.searchQuery != pendingLibraryQuery) return@LaunchedEffect
+        val results = searchState.searchResults
+        if (results.isEmpty()) return@LaunchedEffect
+        librarySearchAutoStepDone = true
+        val match = bestReaderResultForLibraryHit(quote, results.map { it.snippet.text })
+            ?: results.indexOfFirst { it.locationInSource == pendingLibraryChapter }.takeIf { it >= 0 }
+        if (match != null) navigateToSearchResult(match, recordHistory = false)
     }
 
     LaunchedEffect(paginatedPagerState.currentPage, currentRenderMode) {
@@ -3382,6 +4220,194 @@ fun EpubReaderHost(
         }
     }
 
+    /** Paginator, waiting briefly for the paginated renderer to finish building one. */
+    suspend fun awaitBookPaginator(): BookPaginator? {
+        (paginator as? BookPaginator)?.let { return it }
+        return withTimeoutOrNull(5_000) {
+            snapshotFlow { paginator }.filterIsInstance<BookPaginator>().first()
+        }
+    }
+
+    /** Vertical WebView, waiting briefly for the chapter surface to attach. */
+    suspend fun awaitVerticalWebView(): WebView? {
+        webViewRefForTts?.let { return it }
+        return withTimeoutOrNull(2_000) {
+            snapshotFlow { webViewRefForTts }.filterNotNull().first()
+        }
+    }
+
+    /**
+     * Scrolls a vertical WebView to [fragmentId] inside the chapter already on screen. Chunked
+     * books only hold the chunks loaded so far in the DOM, so the anchor is looked up in those
+     * first and the owning chunk is injected before the scroll.
+     */
+    fun scrollVerticalWebViewToFragment(webView: WebView, fragmentId: String) {
+        // 白い熊: one routine for every fragment jump — window.readerJumpToAnchor waits for the
+        // target, places it at the reading edge and holds it there until the layout settles.
+        val js = "window.readerJumpToAnchor('${escapeJsString(fragmentId)}', false)"
+        webView.evaluateJavascript(js) { result ->
+            val chunkIdx = (result?.toIntOrNull() ?: -1).let { jsIdx ->
+                if (jsIdx == -1) readerChunkIndexForFragment(chapterChunks, fragmentId) else jsIdx
+            }
+            if (chunkIdx >= 0) {
+                if (chunkIdx >= loadedChunkCount) {
+                    (loadedChunkCount..chunkIdx).forEach { idx ->
+                        val content = chapterChunks.getOrNull(idx)
+                        if (content != null) {
+                            webView.evaluateJavascript(
+                                "javascript:window.virtualization.appendChunk($idx, '${escapeJsString(content)}');",
+                                null
+                            )
+                        }
+                    }
+                    loadUpToChunkIndex = chunkIdx
+                    loadedChunkCount = max(loadedChunkCount, chunkIdx + 1)
+                }
+            } else if (chunkIdx == -1) {
+                webView.evaluateJavascript("javascript:window.readerCancelAnchorJump();window.scrollTo(0,0);", null)
+            }
+        }
+    }
+
+    /**
+     * Moves the reader to [chapterIndex] and, when the row names one, to [fragmentId]. Returns
+     * false only when the active renderer cannot produce a destination at all.
+     */
+    suspend fun jumpToTocTarget(chapterIndex: Int, fragmentId: String?, targetPath: String): Boolean {
+        val origin = currentEpubJumpLocator()
+        when (currentRenderMode) {
+            RenderMode.VERTICAL_SCROLL -> {
+                if (isNativeVerticalMode) {
+                    val bookPaginator = awaitBookPaginator() ?: return false
+                    val targetLocator = bookPaginator.findStableLocatorForAnchor(chapterIndex, fragmentId)
+                    val targetPage = targetLocator?.let { bookPaginator.findStablePageForLocator(it) }
+                        ?: bookPaginator.findStablePageForAnchor(chapterIndex, fragmentId)
+                        ?: bookPaginator.findStableChapterStartPage(chapterIndex)
+                        ?: return false
+                    recordEpubJump(
+                        fragmentJumpLocator(chapterIndex, fragmentId, targetPath).copy(pageIndex = targetPage),
+                        currentLocator = origin
+                    )
+                    requestNativeVerticalLocatorScroll(
+                        locator = targetLocator ?: bookPaginator.getLocatorForPage(targetPage),
+                        fallbackPage = targetPage,
+                        fallbackChapterIndex = chapterIndex
+                    )
+                    return true
+                }
+                val webView = awaitVerticalWebView() ?: return false
+                recordEpubJump(
+                    fragmentJumpLocator(chapterIndex, fragmentId, targetPath),
+                    currentLocator = origin
+                )
+                clearPendingTtsRelocationState("toc_entry_vertical")
+                fragmentToLoad = fragmentId
+                if (chapterIndex != currentChapterIndex) {
+                    Timber.tag(TAG_LINK_NAV)
+                        .d("[CHAPTER-NAV] source=TOC_ENTRY, from=$currentChapterIndex, to=$chapterIndex, fragment='$fragmentId', path='$targetPath'")
+                    initialScrollTargetForChapter = null
+                    currentScrollYPosition = 0
+                    currentScrollHeightValue = 0
+                    currentChapterIndex = chapterIndex
+                    logTtsChapterDiag("Manual vertical chapter switch via TOC entry. targetChapter=$chapterIndex fragment=$fragmentId")
+                } else if (fragmentId != null) {
+                    scrollVerticalWebViewToFragment(webView, fragmentId)
+                } else {
+                    webView.evaluateJavascript("javascript:window.scrollTo(0,0);", null)
+                }
+                return true
+            }
+            RenderMode.PAGINATED -> {
+                val bookPaginator = awaitBookPaginator() ?: return false
+                navigation.isNavigatingByToc = true
+                try {
+                    val targetPage = bookPaginator.findStablePageForAnchor(chapterIndex, fragmentId)
+                        ?: bookPaginator.findStableChapterStartPage(chapterIndex)
+                        ?: return false
+                    val targetLocator = bookPaginator.getLocatorForPage(targetPage)
+                        ?: if (fragmentId == null) Locator(chapterIndex, 0, 0) else null
+                    val scrolled = scrollPaginatedToJumpPage(
+                        targetPage,
+                        targetLocator,
+                        fallbackToChapterStart = fragmentId == null
+                    )
+                    if (!scrolled) return false
+                    recordEpubJump(
+                        fragmentJumpLocator(chapterIndex, fragmentId, targetPath).copy(pageIndex = targetPage),
+                        currentLocator = origin
+                    )
+                    Timber.tag(TAG_LINK_NAV)
+                        .d("[CHAPTER-NAV] source=TOC_ENTRY_PAGINATED, from=$currentChapterIndex, to=$chapterIndex, page=$targetPage, anchor='$fragmentId', path='$targetPath'")
+                    return true
+                } finally {
+                    navigation.isNavigatingByToc = false
+                }
+            }
+        }
+    }
+
+    /**
+     * Resolves a TOC row and jumps to it. A row that names a document the spine does not contain
+     * must not answer the tap with silence: the row's parent heading, then its neighbours, are
+     * tried in turn, which is what a reader expects from a broken-but-recoverable navigation file.
+     */
+    suspend fun jumpToTocRow(tocIndex: Int): Boolean {
+        val tocEntries = epubBook.tableOfContents
+        if (tocIndex !in tocEntries.indices) return false
+        val chapterRefs = chapters.map { MobileEpubTocChapterRef(it.absPath) }
+        val candidates = buildList {
+            add(tocIndex)
+            addAll(mobileEpubTocFallbackRows(tocEntries, tocIndex) { it.depth })
+        }
+        for (candidate in candidates) {
+            val row = tocEntries.getOrNull(candidate) ?: continue
+            val chapterIndex = resolveMobileEpubTocChapterIndex(chapterRefs, row.absolutePath, row.fragmentId)
+            if (chapterIndex < 0) continue
+            if (candidate != tocIndex) {
+                Timber.tag(TAG_TOC_NAV).w(
+                    "TOC row '${tocEntries[tocIndex].label}' points at an unknown document; using row '${row.label}'."
+                )
+            }
+            val jumped = jumpToTocTarget(chapterIndex, row.fragmentId, row.absolutePath)
+            if (!jumped) {
+                Timber.tag(TAG_TOC_NAV).w("TOC navigation failed: chapter $chapterIndex for row '${row.label}' has no reachable page.")
+            }
+            return jumped
+        }
+        Timber.tag(TAG_TOC_NAV).w(
+            "TOC navigation failed: no chapter resolves row '${tocEntries[tocIndex].label}' (${tocEntries[tocIndex].absolutePath})."
+        )
+        return false
+    }
+
+    // Read-aloud entry point, built once for both reading modes. Hoisted out of the page chrome
+    // on purpose: that code lives in lambdas that already sit at the JVM method-size ceiling and
+    // close to the 255-argument dex cap, and an inline copy of the permission dance costs both.
+    // One copy also keeps the horizontal and vertical modes from drifting apart.
+    val isTtsSessionActive =
+        (ttsState.currentText != null || ttsState.isLoading) && ttsState.playbackSource == "READER"
+    val readAloudAvailability = listenUi.availability
+    val onToggleReadAloud: () -> Unit = {
+        if (isTtsSessionActive) {
+            Timber.d("TTS button clicked: Stopping TTS")
+            userStoppedTts = true
+            ttsController.stop()
+        } else if (listenUi.readAloudBlocked) {
+            // Muted and inert while a listen session owns the audio: the chrome already says why,
+            // and the listen bar's stop button is how the reader frees read-aloud.
+        } else {
+            when {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED -> startTts()
+                activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true ->
+                    showPermissionRationaleDialog = true
+                else -> permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     SharedMobileReaderDrawer(
         drawerState = drawerState,
         gesturesEnabled = drawerState.isOpen,
@@ -3400,6 +4426,23 @@ fun EpubReaderHost(
                 activeHighlightPalette = currentHighlightPalette,
                 onOpenPaletteManager = { showPaletteManager = true },
                 onHighlightColorChange = onHighlightColorChange,
+                onExportAnnotations = { showAnnotationExportDialog = true },
+                textTabs = if (uiState.isTabsEnabled && !reflowSession) uiState.textOpenTabs else emptyList(),
+                activeTextTabBookId = uiState.activeTextTabBookId,
+                useFileNameAsDisplayName = uiState.usePdfFileNameAsDisplayName,
+                onTextTabSelected = { tabBookId ->
+                    if (tabBookId != uiState.selectedBookId) {
+                        // Same rule as the strip: the live WebView position is the only record of
+                        // where this tab was left, so capture it before reopening the target.
+                        scope.launch {
+                            captureLiveReadingPosition("tab_switch")
+                            viewModel.switchTab(tabBookId)
+                        }
+                    }
+                    scope.launch { drawerState.close() }
+                },
+                onTextTabClosed = { tabBookId -> viewModel.closeTab(tabBookId) },
+                onNewTextTab = { showNewTabSheet = true },
                 onNavigateToImage = { image ->
                     scope.launch {
                         drawerState.close()
@@ -3450,116 +4493,10 @@ fun EpubReaderHost(
                     pendingImageDownload = image
                     imageSaveLauncher.launch(image.suggestedDownloadFileName())
                 },
-                onNavigateToTocEntry = { entry ->
+                onNavigateToTocEntry = { tocIndex, _ ->
                     scope.launch {
                         drawerState.close()
-                        val targetChapterIndex = chapters.indexOfFirst { it.absPath == entry.absolutePath }
-
-                        if (targetChapterIndex != -1) {
-                            if (currentRenderMode == RenderMode.VERTICAL_SCROLL) {
-                                if (isNativeVerticalMode) {
-                                    val bookPaginator = paginator as? BookPaginator
-                                    val targetLocator = bookPaginator?.findStableLocatorForAnchor(
-                                        targetChapterIndex,
-                                        entry.fragmentId
-                                    )
-                                    val targetPage = targetLocator?.let { bookPaginator.findStablePageForLocator(it) }
-                                        ?: bookPaginator?.findStablePageForAnchor(
-                                            targetChapterIndex,
-                                            entry.fragmentId
-                                        )
-                                        ?: bookPaginator?.findStableChapterStartPage(targetChapterIndex)
-                                    if (targetPage != null) {
-                                        recordEpubJump(
-                                            fragmentJumpLocator(targetChapterIndex, entry.fragmentId, entry.absolutePath)
-                                                .copy(pageIndex = targetPage)
-                                        )
-                                        requestNativeVerticalLocatorScroll(
-                                            locator = targetLocator ?: bookPaginator?.getLocatorForPage(targetPage),
-                                            fallbackPage = targetPage,
-                                            fallbackChapterIndex = targetChapterIndex
-                                        )
-                                    }
-                                    if (showBars) showBars = false
-                                    return@launch
-                                }
-                                recordEpubJump(fragmentJumpLocator(targetChapterIndex, entry.fragmentId, entry.absolutePath))
-                                clearPendingTtsRelocationState("toc_entry_vertical")
-                                fragmentToLoad = entry.fragmentId
-                                if (targetChapterIndex != currentChapterIndex) {
-                                    Timber.tag(TAG_LINK_NAV)
-                                        .d("[CHAPTER-NAV] source=TOC_ENTRY, from=$currentChapterIndex, to=$targetChapterIndex, fragment='${entry.fragmentId}', label='${entry.label}'")
-                                    initialScrollTargetForChapter = null
-                                    currentScrollYPosition = 0
-                                    currentScrollHeightValue = 0
-                                    currentChapterIndex = targetChapterIndex
-                                    logTtsChapterDiag("Manual vertical chapter switch via TOC entry. targetChapter=$targetChapterIndex fragment=${entry.fragmentId}")
-                                } else {
-                                    if (entry.fragmentId != null) {
-                                        val js = "window.readerJumpToAnchor('${escapeJsString(entry.fragmentId.orEmpty())}', false)"
-                                        webViewRefForTts?.evaluateJavascript(js) { result ->
-                                            val chunkIdx = (result?.toIntOrNull() ?: -1).let { jsIdx ->
-                                                if (jsIdx == -1) readerChunkIndexForFragment(chapterChunks, entry.fragmentId) else jsIdx
-                                            }
-                                            if (chunkIdx >= 0) {
-                                                if (chunkIdx >= loadedChunkCount) {
-                                                    val chunksToInject = (loadedChunkCount..chunkIdx)
-                                                    chunksToInject.forEach { idx ->
-                                                        val content = chapterChunks.getOrNull(idx)
-                                                        if (content != null) {
-                                                            val escaped = escapeJsString(content)
-                                                            webViewRefForTts?.evaluateJavascript(
-                                                                "javascript:window.virtualization.appendChunk($idx, '$escaped');",
-                                                                null
-                                                            )
-                                                        }
-                                                    }
-                                                    loadUpToChunkIndex = chunkIdx
-                                                    loadedChunkCount = max(loadedChunkCount, chunkIdx + 1)
-                                                }
-                                            } else if (chunkIdx == -1) {
-                                                webViewRefForTts?.evaluateJavascript("javascript:window.readerCancelAnchorJump();window.scrollTo(0,0);", null)
-                                            }
-                                        }
-                                    } else {
-                                        webViewRefForTts?.evaluateJavascript("javascript:window.scrollTo(0,0);", null)
-                                    }
-                                }
-                            } else {
-                                val bookPaginator = paginator as? BookPaginator
-                                if (bookPaginator != null) {
-                                    Timber.tag("TOC_NAV_DEBUG").d("TOC Entry Clicked: ${entry.label}, targetChapter: $targetChapterIndex, anchor: ${entry.fragmentId}")
-
-                                    navigation.isNavigatingByToc = true
-                                    try {
-                                        val targetPage = bookPaginator.findStablePageForAnchor(targetChapterIndex, entry.fragmentId)
-                                        if (targetPage != null) {
-                                            recordEpubJump(
-                                                fragmentJumpLocator(targetChapterIndex, entry.fragmentId, entry.absolutePath)
-                                                    .copy(pageIndex = targetPage)
-                                            )
-                                            Timber.tag(TAG_LINK_NAV)
-                                                .d("[CHAPTER-NAV] source=TOC_ENTRY_PAGINATED, from=$currentChapterIndex, to=$targetChapterIndex, page=$targetPage, anchor='${entry.fragmentId}', label='${entry.label}'")
-                                            Timber.tag("TOC_NAV_DEBUG").d("Scrolling Pager to page: $targetPage")
-                                            val targetLocator = bookPaginator.getLocatorForPage(targetPage)
-                                                ?: if (entry.fragmentId == null) Locator(targetChapterIndex, 0, 0) else null
-                                            scrollPaginatedToJumpPage(
-                                                targetPage,
-                                                targetLocator,
-                                                fallbackToChapterStart = entry.fragmentId == null
-                                            )
-                                        }
-                                    } finally {
-                                        navigation.isNavigatingByToc = false
-                                    }
-                                } else {
-                                    Timber.tag("TOC_NAV_DEBUG").w("Paginator not ready for TOC navigation.")
-                                }
-                            }
-                        } else {
-                            Timber.w("TOC navigation failed: Could not find chapter for path ${entry.absolutePath}")
-                        }
-
+                        jumpToTocRow(tocIndex)
                         if (showBars) showBars = false
                     }
                 },
@@ -3867,14 +4804,16 @@ fun EpubReaderHost(
                     }
                 },
                 onDeleteBookmark = { bookmarkToDelete ->
-                    bookmarks = bookmarks - bookmarkToDelete
+                    updateBookmarks(bookmarks - bookmarkToDelete)
                     bookmarkPageMap = bookmarkPageMap - bookmarkToDelete.cfi
                     bookmarkLocatorMap = bookmarkLocatorMap - bookmarkToDelete.cfi
                 },
                 onRenameBookmark = { bookmark, newLabel ->
-                    bookmarks = bookmarks.map {
-                        if (it.cfi == bookmark.cfi) it.copy(label = newLabel) else it
-                    }.toSet()
+                    updateBookmarks(
+                        bookmarks.map {
+                            if (it.cfi == bookmark.cfi) it.copy(label = newLabel) else it
+                        }.toSet()
+                    )
                 },
                 onDeleteHighlight = { highlightToDelete ->
                     userHighlights.remove(highlightToDelete)
@@ -3894,8 +4833,6 @@ fun EpubReaderHost(
             )
         }
     ) {
-        val isTtsSessionActive = (ttsState.currentText != null || ttsState.isLoading) && ttsState.playbackSource == "READER"
-
         val audioManager = remember(context) {
             context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         }
@@ -4023,7 +4960,7 @@ fun EpubReaderHost(
         val handleGenerateSummary: (Boolean) -> Unit = { force ->
             // No upsell when the user's own key covers summaries: the
             // request routes through BYOK and never touches credits.
-            if (BuildConfig.FLAVOR != "oss" && !isProUser && !hasSpendableBalance(credits, walletMicros) && !isByokModelReady(context, AiFeature.SUMMARIZE)) {
+            if (BuildConfig.FLAVOR != "oss" && readerAiFeatureRequiresCreditBalance(AiFeature.SUMMARIZE, isProUser, credits, walletMicros) && !isByokModelReady(context, AiFeature.SUMMARIZE)) {
                 navigation.showInsufficientCreditsDialog = true
                 showAiHubSheet = false
             } else {
@@ -4161,7 +5098,7 @@ fun EpubReaderHost(
         val handleGenerateRecap: () -> Unit = {
             // No upsell when the user's own key covers recaps: the request
             // routes through BYOK and never touches credits.
-            if (BuildConfig.FLAVOR != "oss" && !hasSpendableBalance(credits, walletMicros) && !isByokModelReady(context, AiFeature.RECAP)) {
+            if (BuildConfig.FLAVOR != "oss" && readerAiFeatureRequiresCreditBalance(AiFeature.RECAP, isProUser, credits, walletMicros) && !isByokModelReady(context, AiFeature.RECAP)) {
                 navigation.showInsufficientCreditsDialog = true
                 showAiHubSheet = false
             } else {
@@ -4184,7 +5121,7 @@ fun EpubReaderHost(
                                     }
                                 runRecap(chapterIndex, charsScrolled)
                             } else {
-                                showBanner("Wait for book to load fully.", isError = true)
+                                showBanner(context.getString(com.aryan.reader.R.string.wb_up_wait_load), isError = true)
                             }
                         } else {
                             isRequestingRecapCfi = true
@@ -4208,7 +5145,7 @@ fun EpubReaderHost(
                             )
                             runRecap(chapterIndex, charsScrolled.toInt())
                         } else {
-                            showBanner("Wait for book to load fully.", isError = true)
+                            showBanner(context.getString(com.aryan.reader.R.string.wb_up_wait_load), isError = true)
                         }
                     }
                 }
@@ -4318,20 +5255,20 @@ fun EpubReaderHost(
             fun whiteBearStepFont(dir: Int) {
                 val next = ((format.currentFontSizeEm + dir * 0.1f).coerceIn(0.5f, 3.0f) * 100f).roundToInt() / 100f
                 format.currentFontSizeEm = next
-                whiteBearOverlayLabel = "Font  ${(next * 100f).roundToInt()}%"
-                whiteBearOverlayTick++
+                wb.overlayLabel = com.aryan.reader.wbString(com.aryan.reader.R.string.wb_overlay_font, (next * 100f).roundToInt())
+                wb.overlayTick++
             }
             fun whiteBearStepBrightness(dir: Int) {
                 val base = readerBrightnessSettings.safeCustomBrightness
-                val stepped = com.aryan.reader.stepReaderBrightness(base, dir * 8)
+                val stepped = com.aryan.reader.stepReaderBrightness(base, dir)
                 updateReaderBrightness(
                     readerBrightnessSettings.copy(useSystemBrightness = false, customBrightness = stepped)
                 )
-                whiteBearOverlayLabel = "Brightness  ${(stepped * 100f).roundToInt()}%"
-                whiteBearOverlayTick++
+                wb.overlayLabel = com.aryan.reader.wbString(com.aryan.reader.R.string.wb_overlay_brightness, (stepped * 100f).roundToInt())
+                wb.overlayTick++
             }
             fun whiteBearPlayPageSound() {
-                val sound = whiteBearGestures.pageTurnSound
+                val sound = wb.gestures.pageTurnSound
                 if (sound in 1..com.aryan.reader.whitebear.WhiteBearSound.SOUND_COUNT) {
                     com.aryan.reader.whitebear.WhiteBearSound.get(context).play(sound)
                 }
@@ -4366,7 +5303,7 @@ fun EpubReaderHost(
             // link under the finger is opened instead of turning (links take precedence).
             fun whiteBearTurnPage(dir: Int, tapAt: androidx.compose.ui.geometry.Offset? = null) {
                 if (currentRenderMode == RenderMode.VERTICAL_SCROLL && !isNativeVerticalMode) {
-                    val fraction = whiteBearGestures.pageTurnStepPercent.coerceIn(50, 100) / 100.0
+                    val fraction = wb.gestures.pageTurnStepPercent.coerceIn(50, 100) / 100.0
                     val webView = webViewRefForTts
                     if (webView == null) {
                         navigateReaderPageBy(dir)
@@ -4385,7 +5322,7 @@ fun EpubReaderHost(
                         }
                         return
                     }
-                    val wbAnim = whiteBearGestures.pageTurnAnimation
+                    val wbAnim = wb.gestures.pageTurnAnimation
                     val wbCaptured = if (wbAnim.usesOverlay) {
                         com.aryan.reader.whitebear.captureWhiteBearPageBitmap(webView)
                     } else {
@@ -4419,7 +5356,7 @@ fun EpubReaderHost(
                 } else {
                     // Forced Vertical keeps the Japanese tap convention (left = forward)
                     // in the native/paginated renderers; Auto/Horizontal stay Western.
-                    val wbEffDir = if (wbWritingMode == com.aryan.reader.whitebear.WhiteBearWritingMode.VERTICAL) -dir else dir
+                    val wbEffDir = if (wb.writingMode == com.aryan.reader.whitebear.WhiteBearWritingMode.VERTICAL) -dir else dir
                     navigateReaderPageBy(wbEffDir)
                     whiteBearPlayPageSound()
                 }
@@ -4428,9 +5365,9 @@ fun EpubReaderHost(
             // neighbouring book of the active set, wrap-around, at its saved position.
             fun whiteBearParallelFlip(dir: Int) {
                 val currentId = uiState.selectedBookId?.removeSuffix("_reflow") ?: bookId
-                val target = whiteBearParallel.neighborOf(currentId, dir) ?: return
-                whiteBearOverlayLabel = whiteBearParallel.positionLabel(target)?.let { "本 $it" }
-                whiteBearOverlayTick++
+                val target = wb.parallel.neighborOf(currentId, dir) ?: return
+                wb.overlayLabel = wb.parallel.positionLabel(target)?.let { "本 $it" }
+                wb.overlayTick++
                 viewModel.openBookForParallelFlip(target)
             }
 
@@ -4454,12 +5391,12 @@ fun EpubReaderHost(
             // vertical list, and the WebView renderer alike. Side-third taps turn pages;
             // side-third vertical swipes step font (right) / brightness (left); everything
             // else (center taps → chrome, center scroll, horizontal page-swipes) passes through.
-            val whiteBearTapTurn = whiteBearGestures.enabled && whiteBearGestures.tapToTurnPages
-            val whiteBearRightSwipeFont = whiteBearGestures.enabled && whiteBearGestures.rightSwipeFontSize
-            val whiteBearLeftSwipeBrightness = whiteBearGestures.enabled && whiteBearGestures.leftSwipeBrightness
+            val whiteBearTapTurn = wb.gestures.enabled && wb.gestures.tapToTurnPages
+            val whiteBearRightSwipeFont = wb.gestures.enabled && wb.gestures.rightSwipeFontSize
+            val whiteBearLeftSwipeBrightness = wb.gestures.enabled && wb.gestures.leftSwipeBrightness
             // Disable the gesture layer while the top/bottom bars are shown, so their icons
             // stay tappable (the layer intercepts in the Initial pass, ahead of the bars).
-            val whiteBearParallelOn = whiteBearParallel.bookIds.size >= 2
+            val whiteBearParallelOn = wb.parallel.bookIds.size >= 2
             val whiteBearGestureModifier = if (
                 whiteBearScreenWidthPx > 0f &&
                 !showBars && !navigation.showFormatAdjustmentBars &&
@@ -4469,7 +5406,9 @@ fun EpubReaderHost(
                     whiteBearTapTurn, whiteBearRightSwipeFont, whiteBearLeftSwipeBrightness,
                     whiteBearParallelOn, whiteBearScreenWidthPx
                 ) {
-                    val stepPx = 48.dp.toPx()
+                    val fontStepPx = 48.dp.toPx()
+                    // Brightness moves one percent per step: at night a single percent is visible.
+                    val brightnessStepPx = 8.dp.toPx()
                     val flipThresholdPx = 56.dp.toPx()
                     val slop = viewConfiguration.touchSlop
                     awaitEachGesture {
@@ -4584,6 +5523,7 @@ fun EpubReaderHost(
                                 change.consume()
                                 accumulated += change.position.y - lastY
                                 lastY = change.position.y
+                                val stepPx = if (zone == 1) fontStepPx else brightnessStepPx
                                 while (accumulated <= -stepPx) {
                                     accumulated += stepPx
                                     if (zone == 1) whiteBearStepFont(1) else whiteBearStepBrightness(1)
@@ -4603,12 +5543,12 @@ fun EpubReaderHost(
             // two parallel companion panes according to the chosen layout; the dividers
             // between panes are draggable.
             val wbSplitCurrentId = uiState.selectedBookId?.removeSuffix("_reflow") ?: bookId
-            val wbSplitCompanion1Id = whiteBearParallel.neighborOf(wbSplitCurrentId, 1)
-            val wbSplitCompanion2Id = whiteBearParallel.neighborOf(wbSplitCurrentId, 2)
+            val wbSplitCompanion1Id = wb.parallel.neighborOf(wbSplitCurrentId, 1)
+            val wbSplitCompanion2Id = wb.parallel.neighborOf(wbSplitCurrentId, 2)
                 ?.takeIf { it != wbSplitCompanion1Id }
             val wbCompanionIds = listOfNotNull(wbSplitCompanion1Id, wbSplitCompanion2Id)
             val wbEffectiveLayout = com.aryan.reader.whitebear.effectiveParallelLayout(
-                whiteBearParallel.layout,
+                wb.parallel.layout,
                 1 + wbCompanionIds.size
             )
             val wbCompanionPaneFor: (String) -> (@androidx.compose.runtime.Composable (Modifier) -> Unit) =
@@ -4632,7 +5572,7 @@ fun EpubReaderHost(
                             fontSizeMultiplier = format.currentFontSizeEm,
                             lineHeightMultiplier = format.currentLineHeight,
                             paragraphGapMultiplier = format.currentParagraphGap,
-                            imageSizeMultiplier = wbNativeImageSize,
+                            imageSizeMultiplier = if (format.currentImageSize == 0f) 1f else format.currentImageSize,
                             horizontalMarginMultiplier = format.currentHorizontalMargin,
                             verticalMarginMultiplier = format.currentVerticalMargin,
                             fontFamily = format.activeFontFamily,
@@ -4740,10 +5680,10 @@ fun EpubReaderHost(
                 // the parallel companion pane; the gesture layer sits on each pane.
                 com.aryan.reader.whitebear.WhiteBearSplitContainer(
                     layout = wbEffectiveLayout,
-                    mainRatio = whiteBearParallel.mainRatio,
-                    subRatio = whiteBearParallel.subRatio,
-                    onMainRatioChange = { whiteBearParallel.updateMainRatio(it) },
-                    onSubRatioChange = { whiteBearParallel.updateSubRatio(it) },
+                    mainRatio = wb.parallel.mainRatio,
+                    subRatio = wb.parallel.subRatio,
+                    onMainRatioChange = { wb.parallel.updateMainRatio(it) },
+                    onSubRatioChange = { wb.parallel.updateSubRatio(it) },
                     companions = wbCompanionIds.map { wbCompanionPaneFor(it) }
                 ) { wbPaneModifier ->
                 Box(
@@ -4756,9 +5696,9 @@ fun EpubReaderHost(
                         .then(whiteBearGestureModifier)
                 ) {
                 EpubReaderRenderSurfaces(
-                    whiteBearWritingMode = wbWritingMode,
-                    whiteBearRubySpace = wbRubySpace,
-                    onWhiteBearVerticalDetected = { wbChapterIsVertical = it },
+                    whiteBearWritingMode = wb.writingMode,
+                    whiteBearRubySpace = wb.rubySpace,
+                    onWhiteBearVerticalDetected = { wb.chapterIsVertical = it },
                     addBookmarkRequestState = addBookmarkRequestState,
                     bookReplacementPreferencesState = bookReplacementPreferencesState,
                     bookmarksState = bookmarksState,
@@ -4778,8 +5718,10 @@ fun EpubReaderHost(
                     initialScrollTargetForChapterState = initialScrollTargetForChapterState,
                     isAutoScrollModeActiveState = isAutoScrollModeActiveState,
                     isAutoScrollPlayingState = isAutoScrollPlayingState,
+                    autoScrollAdvanceChaptersState = rememberUpdatedState(autoScrollAdvanceChapters),
                     isChapterParsingState = isChapterParsingState,
                     isChapterReadyForBookmarkCheckState = isChapterReadyForBookmarkCheckState,
+                    webViewContentRevisionState = webViewContentRevisionState,
                     isMusicianModeState = isMusicianModeState,
                     isPagerInitializedState = isPagerInitializedState,
                     isRecapLoadingState = isRecapLoadingState,
@@ -4787,6 +5729,7 @@ fun EpubReaderHost(
                     isSavingAndExitingState = isSavingAndExitingState,
                     isSummarizationLoadingState = isSummarizationLoadingState,
                     isSwitchingToPaginatedState = isSwitchingToPaginatedState,
+                    isVerticalRestoreSettledState = isVerticalRestoreSettledState,
                     lastHighlightClickTimeState = lastHighlightClickTimeState,
                     lastKnownLocatorState = lastKnownLocatorState,
                     lastScrollHideTimeState = lastScrollHideTimeState,
@@ -4826,7 +5769,7 @@ fun EpubReaderHost(
                     epubFontFaceCss = epubFontFaceCss,
                     focusManager = focusManager,
                     format = format,
-                    pageInfoBarHeight = pageInfoBarHeight,
+                    pageInfoBarHeight = wb.pageInfoBarHeight,
                     prefs = prefs,
                     readerCacheBookId = readerCacheBookId,
                     scope = scope,
@@ -4849,12 +5792,13 @@ fun EpubReaderHost(
                     walletMicros = walletMicros,
                     walletMigrated = walletMigrated,
                     coverImagePath = coverImagePath,
-                    onSavePosition = onSavePosition,
+                    onSavePosition = { locator, cfi, progress -> emitReadingPosition(locator, cfi, progress) },
                     onRenderModeChange = onRenderModeChange,
                     onNavigateBack = onNavigateBack,
                     currentChapterInPaginatedMode = currentChapterInPaginatedMode,
                     latestChapterIndex = latestChapterIndex,
                     ttsState = ttsState,
+                    mediaOverlayFragment = mediaOverlayProjection?.fragment,
                     ttsController = ttsController,
                     ttsReplacementPreferences = ttsReplacementPreferences,
                     totalPagesInCurrentChapter = totalPagesInCurrentChapter,
@@ -4874,10 +5818,21 @@ fun EpubReaderHost(
                     onTranslateLookupFn = { p0 -> onTranslateLookup(p0) },
                     onDictionaryLookupFn = { p0 -> onDictionaryLookup(p0) },
                     onUpdateHighlightPaletteFn = { p0, p1 -> onUpdateHighlightPalette(p0, p1) },
-                    runRecapFn = { p0, p1 -> runRecap(p0, p1) }
+                    onHighlightColorChangeFn = onHighlightColorChange,
+                    onHighlightStyleChangeFn = onHighlightStyleChange,
+                    runRecapFn = { p0, p1 -> runRecap(p0, p1) },
+                    onBookmarksUserEdited = { bookmarksDirty = true }
                 )
                 }
                 }
+
+                // Perception lines sit above both render surfaces (WebView scroll and the Compose
+                // paginator) and below the chrome that follows in this Box, so the rails never cover
+                // the page-info bar or a toolbar. It is an overlay only: no layout, no reflow.
+                SharedPerceptionLinesOverlay(
+                    settings = perceptionLines,
+                    modifier = Modifier.fillMaxSize()
+                )
 
                 // 白い熊 UI: the captured old page animating away (Fade/Flip/Curl). The
                 // primary pane sits at the top-left corner in every split layout, so the
@@ -4885,10 +5840,10 @@ fun EpubReaderHost(
                 com.aryan.reader.whitebear.WhiteBearPageTurnOverlay(
                     bitmap = wbPageTurnBitmap,
                     tick = wbPageTurnTick,
-                    style = whiteBearGestures.pageTurnAnimation,
+                    style = wb.gestures.pageTurnAnimation,
                     forward = wbPageTurnForward,
                     onDone = { wbPageTurnBitmap = null },
-                    durationMs = whiteBearGestures.pageTurnAnimMs
+                    durationMs = wb.gestures.pageTurnAnimMs
                 )
 
                 val isBookmarked: Boolean
@@ -4934,7 +5889,7 @@ fun EpubReaderHost(
                             onBookmarkClick = {
                                 if (isBookmarked) {
                                     bookmarkedOnPage?.let { bookmarkToRemove ->
-                                        bookmarks = bookmarks - bookmarkToRemove
+                                        updateBookmarks(bookmarks - bookmarkToRemove)
                                         bookmarkPageMap = bookmarkPageMap - bookmarkToRemove.cfi
                                         bookmarkLocatorMap = bookmarkLocatorMap - bookmarkToRemove.cfi
                                         Timber.d("Native vertical click: Removing bookmark: $bookmarkToRemove")
@@ -4976,7 +5931,7 @@ fun EpubReaderHost(
                                                 totalPagesInChapter = totalPages,
                                                 chapterIndex = locator.chapterIndex
                                             )
-                                            bookmarks = bookmarks + newBookmark
+                                            updateBookmarks(bookmarks + newBookmark)
                                             bookmarkPageMap = bookmarkPageMap + (finalCfi to nativeVerticalCurrentPage)
                                             bookmarkLocatorMap = bookmarkLocatorMap + (finalCfi to locator)
                                             Timber.d("Native vertical click: Adding bookmark: $newBookmark")
@@ -5042,7 +5997,7 @@ fun EpubReaderHost(
                             if (isBookmarked) {
                                 activeBookmarkInVerticalView?.let { bookmarkToRemove ->
                                     Timber.d("Vertical click: Removing bookmark: $bookmarkToRemove")
-                                    bookmarks = bookmarks - bookmarkToRemove
+                                    updateBookmarks(bookmarks - bookmarkToRemove)
                                 }
                             } else {
                                 Timber.d("Vertical click: Adding bookmark. Requesting CFI.")
@@ -5072,7 +6027,7 @@ fun EpubReaderHost(
                         onBookmarkClick = {
                             if (isBookmarked) {
                                 bookmarkedOnPage.let { bookmarkToRemove ->
-                                    bookmarks = bookmarks - bookmarkToRemove
+                                    updateBookmarks(bookmarks - bookmarkToRemove)
                                     Timber.d("Paginated click: Removing bookmark: $bookmarkToRemove")
                                 }
                             } else {
@@ -5120,7 +6075,7 @@ fun EpubReaderHost(
                                             totalPagesInChapter = totalPages,
                                             chapterIndex = chapterIndex
                                         )
-                                        bookmarks = bookmarks + newBookmark
+                                        updateBookmarks(bookmarks + newBookmark)
                                         Timber.d("Paginated click: Adding bookmark: $newBookmark")
                                     }
                                 }
@@ -5129,13 +6084,20 @@ fun EpubReaderHost(
                     }
                 }
 
-                BookmarkButton(
+                com.aryan.reader.shared.ui.SharedReaderBookmarkButton(
                     isBookmarked = isBookmarked,
                     onClick = onBookmarkClick,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(end = 16.dp)
-                )
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.bookmark),
+                        contentDescription = stringResource(R.string.content_desc_bookmark_icon),
+                        modifier = Modifier.size(24.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
 
                 val pageInfoChromeTopPadding =
                     if (prefs.pageInfoPosition == PageInfoPosition.TOP && showBars) 55.dp else 0.dp
@@ -5145,7 +6107,7 @@ fun EpubReaderHost(
                     } else {
                         0.dp
                     }
-                val readerClockTime = rememberReaderClockTime()
+                val readerClockTime = rememberSharedReaderClockTime()
 
                 // Page Info Bar (Vertical)
                 AnimatedVisibility(
@@ -5167,14 +6129,36 @@ fun EpubReaderHost(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(pageInfoBarHeight)
-                            .background(infoBarBgColor)
+                            .height(wb.pageInfoBarHeight)
+                            .background(pageInfoBarBackground(prefs, effectiveBg, isDarkTheme))
                             .then(activeTextureModifier)
-                            .padding(horizontal = 16.dp),
+                            .pageInfoBarSeparator(prefs, effectiveText)
+                            // The clock and the percentage are pinned to the very
+                            // edges, so they are the only parts of the reader that can
+                            // sit under a cutout or a gesture-nav pill, and the only
+                            // ones the corner curve can slice. The toolbar beside this
+                            // bar already takes navigationBars horizontally
+                            // (EpubReaderControls); safeDrawing adds the cutout on top
+                            // of that and is what iOS's bar uses too.
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                            )
+                            // Plus the measured corner radius: safeDrawing covers
+                            // bars/cutouts/waterfall, never the rounded corners, which
+                            // on a bezel-less phone in portrait has no inset at all.
+                            // Per side: the corner radii and the system insets
+                            // both differ per edge, so a single symmetric value
+                            // would sit the labels off-centre.
+                            .padding(
+                                start = SharedReaderPageInfoBarSidePadding +
+                                    pageInfoCornerClearance.start,
+                                end = SharedReaderPageInfoBarSidePadding +
+                                    pageInfoCornerClearance.end
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         val chapterTitle =
-                            chapters.getOrNull(currentChapterIndex)?.title?.take(30)?.trim()
+                            chapters.getOrNull(currentChapterIndex)?.title?.trim()
                                 ?: "Chapter"
 
                         val displayPageInfo = when {
@@ -5184,34 +6168,22 @@ fun EpubReaderHost(
                             else -> " ($currentPageInChapter/$totalPagesInCurrentChapter)"
                         }
 
-                        Text(
-                            text = readerClockTime,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = effectiveText.copy(alpha = 0.8f),
-                            modifier = Modifier.align(Alignment.CenterStart)
-                        )
+                        val progressText =
+                            if (totalBookLengthChars > 0 && currentScrollHeightValue > 0 && (!isChapterParsing || isNativeVerticalMode)) {
+                                "%.1f%%".format(currentBookProgress)
+                            } else {
+                                null
+                            }
 
-                        Text(
-                            text = "$chapterTitle$displayPageInfo",
-                            style = MaterialTheme.typography.bodySmall,
+                        SharedReaderPageInfoBarRow(
+                            clockText = readerClockTime,
+                            titleText = "$chapterTitle$displayPageInfo",
+                            progressText = progressText,
                             color = effectiveText.copy(alpha = 0.8f),
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 48.dp)
+                            contentHeight = sharedMobileEpubPageInfoBarContentHeight(compact = prefs.pageInfoBarCompact),
+                            titleMaxLines = pageInfoBarTitleMaxLines(prefs),
+                            modifier = Modifier.fillMaxSize()
                         )
-
-                        if (totalBookLengthChars > 0 && currentScrollHeightValue > 0 && (!isChapterParsing || isNativeVerticalMode)) {
-                            Text(
-                                text = "%.1f%%".format(currentBookProgress),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = effectiveText.copy(alpha = 0.8f),
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.align(Alignment.CenterEnd)
-                            )
-                        }
                     }
                 }
 
@@ -5235,10 +6207,24 @@ fun EpubReaderHost(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(pageInfoBarHeight)
-                            .background(infoBarBgColor)
+                            .height(wb.pageInfoBarHeight)
+                            .background(pageInfoBarBackground(prefs, effectiveBg, isDarkTheme))
                             .then(activeTextureModifier)
-                            .padding(horizontal = 16.dp),
+                            .pageInfoBarSeparator(prefs, effectiveText)
+                            // Same edge handling as the vertical bar above; see the
+                            // comment there.
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                            )
+                            // Per side: the corner radii and the system insets
+                            // both differ per edge, so a single symmetric value
+                            // would sit the labels off-centre.
+                            .padding(
+                                start = SharedReaderPageInfoBarSidePadding +
+                                    pageInfoCornerClearance.start,
+                                end = SharedReaderPageInfoBarSidePadding +
+                                    pageInfoCornerClearance.end
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         val bookPaginator = paginator as? BookPaginator
@@ -5246,7 +6232,7 @@ fun EpubReaderHost(
 
                         val textToShow = if (bookPaginator != null && chapterIndex != null) {
                             val chapterTitle =
-                                chapters.getOrNull(chapterIndex)?.title?.take(30)?.trim()
+                                chapters.getOrNull(chapterIndex)?.title?.trim()
                                     ?: stringResource(R.string.chapter)
                             val totalPagesInChapter = bookPaginator.chapterPageCounts[chapterIndex]
                             val chapterStartPage = bookPaginator.chapterStartPageIndices[chapterIndex]
@@ -5274,27 +6260,8 @@ fun EpubReaderHost(
                             stringResource(R.string.page_number_of_total, currentSpreadFirstBookPage() + 1, totalBookPageCount())
                         }
 
-                        Text(
-                            text = readerClockTime,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = effectiveText.copy(alpha = 0.8f),
-                            modifier = Modifier.align(Alignment.CenterStart)
-                        )
-
-                        Text(
-                            text = textToShow,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = effectiveText.copy(alpha = 0.8f),
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 48.dp)
-                        )
-
                         // Right-aligned Percentage
-                        if (paginatedPagerState.pageCount > 0) {
+                        val progressText = if (paginatedPagerState.pageCount > 0) {
                             if (totalBookLengthChars > 0 && bookPaginator != null && chapterIndex != null) {
                                 val completedCharsInPreviousChapters = remember(chapters, chapterIndex) {
                                     chapters.take(chapterIndex).sumOf { it.plainTextCharacterCount().toLong() }
@@ -5314,13 +6281,7 @@ fun EpubReaderHost(
                                     isLastPageOfBook = isLastPageOfBook
                                 )
 
-                                Text(
-                                    text = "%.1f%%".format(displayProgress),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = effectiveText.copy(alpha = 0.8f),
-                                    textAlign = TextAlign.End,
-                                    modifier = Modifier.align(Alignment.CenterEnd)
-                                )
+                                "%.1f%%".format(displayProgress)
                             } else {
                                 val totalPages = if (currentRenderMode == RenderMode.VERTICAL_SCROLL) {
                                     totalPagesInCurrentChapter
@@ -5329,211 +6290,82 @@ fun EpubReaderHost(
                                 }
                                 val currentPageOneIndexed = paginatedPagerState.currentPage + 1
                                 val percentage = (currentPageOneIndexed.toFloat() / totalPages.toFloat()) * 100f
-                                Text(
-                                    text = "%.1f%%".format(percentage),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = effectiveText.copy(alpha = 0.8f),
-                                    textAlign = TextAlign.End,
-                                    modifier = Modifier.align(Alignment.CenterEnd)
-                                )
+                                "%.1f%%".format(percentage)
                             }
+                        } else {
+                            null
                         }
+
+                        SharedReaderPageInfoBarRow(
+                            clockText = readerClockTime,
+                            titleText = textToShow,
+                            progressText = progressText,
+                            color = effectiveText.copy(alpha = 0.8f),
+                            contentHeight = sharedMobileEpubPageInfoBarContentHeight(compact = prefs.pageInfoBarCompact),
+                            titleMaxLines = pageInfoBarTitleMaxLines(prefs),
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
 
                 if (isMusicianMode && isAutoScrollModeActive) {
-                    val density = LocalDensity.current
-
-                    var leftPulseTrigger by remember { mutableLongStateOf(0L) }
-                    var rightPulseTrigger by remember { mutableLongStateOf(0L) }
-
-                    var leftHoldProgress by remember { mutableFloatStateOf(0f) }
-                    var rightHoldProgress by remember { mutableFloatStateOf(0f) }
-
-                    val leftPulseAlpha by animateFloatAsState(
-                        targetValue = if (System.currentTimeMillis() - leftPulseTrigger < 150) 0.3f else 0f,
-                        animationSpec = tween(motionPolicy.durationMillis(150)), label = "leftPulse"
+                    EpubReaderMusicianAutoScrollOverlay(
+                        scope = scope,
+                        webViewRefForTts = webViewRefForTts,
+                        motionPolicy = motionPolicy,
+                        currentClientHeightValue = currentClientHeightValue,
+                        triggerAutoScrollTempPause = { triggerAutoScrollTempPause(it) }
                     )
-                    val rightPulseAlpha by animateFloatAsState(
-                        targetValue = if (System.currentTimeMillis() - rightPulseTrigger < 150) 0.3f else 0f,
-                        animationSpec = tween(motionPolicy.durationMillis(150)), label = "rightPulse"
-                    )
-
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        val regionHeight = Modifier.fillMaxHeight(0.4f)
-                        val regionWidth = Modifier.fillMaxWidth(0.25f)
-                        val topOffset = 100.dp
-
-                        // Left Region
-                        Box(
-                            modifier = regionWidth
-                                .then(regionHeight)
-                                .align(Alignment.TopStart)
-                                .offset(y = topOffset)
-                                .padding(start = 8.dp)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = leftPulseAlpha), RoundedCornerShape(12.dp))
-                                .border(2.dp, Color.Gray.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown()
-                                        var isLongPress = false
-                                        val job = scope.launch {
-                                            val startTime = System.currentTimeMillis()
-                                            while (isActive) {
-                                                val elapsed = System.currentTimeMillis() - startTime
-                                                if (elapsed >= 1000) {
-                                                    leftHoldProgress = 0f
-                                                    isLongPress = true
-                                                    leftPulseTrigger = System.currentTimeMillis()
-                                                    triggerAutoScrollTempPause(1000L)
-
-                                                    scope.launch {
-                                                        webViewRefForTts?.evaluateJavascript(
-                                                            "window.scrollTo({ top: 0, behavior: 'auto' });", null
-                                                        )
-                                                    }
-                                                    break
-                                                }
-                                                leftHoldProgress = elapsed / 1000f
-                                                delay(16)
-                                            }
-                                        }
-
-                                        val up = waitForUpOrCancellation()
-                                        job.cancel()
-                                        leftHoldProgress = 0f
-
-                                        if (!isLongPress && up != null) {
-                                            up.consume()
-                                            leftPulseTrigger = System.currentTimeMillis()
-                                            triggerAutoScrollTempPause(600L)
-                                            val amount = (currentClientHeightValue * 0.75f).toInt()
-                                            webViewRefForTts?.evaluateJavascript(
-                                                "window.scrollBy({ top: -${amount}, behavior: '${motionPolicy.webViewScrollBehavior()}' });", null
-                                            )
-                                        }
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (leftHoldProgress > 0f) {
-                                CircularProgressIndicator(
-                                    progress = { leftHoldProgress },
-                                    modifier = Modifier.size(48.dp).alpha(0.6f),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    trackColor = Color.Transparent,
-                                    strokeWidth = 4.dp
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ArrowUpward,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp).alpha(0.6f),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-
-                        // Right Region
-                        Box(
-                            modifier = regionWidth
-                                .then(regionHeight)
-                                .align(Alignment.TopEnd)
-                                .offset(y = topOffset)
-                                .padding(end = 8.dp)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = rightPulseAlpha), RoundedCornerShape(12.dp))
-                                .border(2.dp, Color.Gray.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown()
-                                        var isLongPress = false
-                                        val job = scope.launch {
-                                            val startTime = System.currentTimeMillis()
-                                            while (isActive) {
-                                                val elapsed = System.currentTimeMillis() - startTime
-                                                if (elapsed >= 1000) {
-                                                    rightHoldProgress = 0f
-                                                    isLongPress = true
-                                                    rightPulseTrigger = System.currentTimeMillis()
-                                                    triggerAutoScrollTempPause(1000L)
-
-                                                    scope.launch {
-                                                        webViewRefForTts?.evaluateJavascript(
-                                                            "window.scrollTo({ top: document.body.scrollHeight, behavior: 'auto' });", null
-                                                        )
-                                                    }
-                                                    break
-                                                }
-                                                rightHoldProgress = elapsed / 1000f
-                                                delay(16)
-                                            }
-                                        }
-
-                                        val up = waitForUpOrCancellation()
-                                        job.cancel()
-                                        rightHoldProgress = 0f
-
-                                        if (!isLongPress && up != null) {
-                                            up.consume()
-                                            rightPulseTrigger = System.currentTimeMillis()
-                                            triggerAutoScrollTempPause(600L)
-                                            val amount = (currentClientHeightValue * 0.75f).toInt()
-                                            webViewRefForTts?.evaluateJavascript(
-                                                "window.scrollBy({ top: ${amount}, behavior: '${motionPolicy.webViewScrollBehavior()}' });", null
-                                            )
-                                        }
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (rightHoldProgress > 0f) {
-                                CircularProgressIndicator(
-                                    progress = { rightHoldProgress },
-                                    modifier = Modifier.size(48.dp).alpha(0.6f),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    trackColor = Color.Transparent,
-                                    strokeWidth = 4.dp
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDownward,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp).alpha(0.6f),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     EpubReaderSearchOverlay(
                         searchState = searchState,
                         onNavigateResult = { index -> navigateToSearchResult(index) },
-                        bottomPadding = bottomPadding
+                        bottomPadding = bottomPadding,
                     )
                 }
 
-                val navBarScrimColor = MaterialTheme.colorScheme.surface
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .windowInsetsBottomHeight(WindowInsets.navigationBars)
-                        .background(navBarScrimColor)
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .fillMaxHeight()
-                        .windowInsetsStartWidth(WindowInsets.navigationBars)
-                        .background(navBarScrimColor)
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .windowInsetsEndWidth(WindowInsets.navigationBars)
-                        .background(navBarScrimColor)
-                )
+                EpubReaderNavBarScrims(MaterialTheme.colorScheme.surface)
+
+                // Only the reflow reader's own tab set, and never for a reflow view (see reflowSession).
+                val textTabStrip: (@Composable () -> Unit)? = if (
+                    uiState.isTabsEnabled && uiState.textOpenTabs.isNotEmpty() && !reflowSession
+                ) {
+                    {
+                        com.aryan.reader.shared.ui.SharedReaderTabStrip(
+                            tabs = remember(uiState.textOpenTabs, uiState.usePdfFileNameAsDisplayName) {
+                                uiState.textOpenTabs.map { tab ->
+                                    com.aryan.reader.shared.ui.SharedReaderTab(
+                                        bookId = tab.bookId,
+                                        title = tab.cardTitle(uiState.usePdfFileNameAsDisplayName),
+                                    )
+                                }
+                            },
+                            activeBookId = uiState.activeTextTabBookId,
+                            onSelect = { tabBookId ->
+                                if (tabBookId != uiState.selectedBookId) {
+                                    scope.launch {
+                                        // Capture first, then reopen: the WebView's live position is
+                                        // the only record of where this tab was left, and the reopen
+                                        // resolves it from the stored row, so the write has to win
+                                        // that race rather than meet it.
+                                        captureLiveReadingPosition("tab_switch")
+                                        viewModel.switchTab(tabBookId)
+                                    }
+                                }
+                            },
+                            onClose = { tabBookId -> viewModel.closeTab(tabBookId) },
+                            onNewTab = { showNewTabSheet = true },
+                            // The bar already paints the chrome surface; a second fill would stack.
+                            onSurface = true,
+                            newTabContentDescription = stringResource(R.string.content_desc_new_tab),
+                            closeTabContentDescription = stringResource(R.string.close_tab),
+                        )
+                    }
+                } else {
+                    null
+                }
 
                 // Animated Top Bar
                 EpubReaderTopBar(
@@ -5543,6 +6375,59 @@ fun EpubReaderHost(
                     currentRenderMode = currentRenderMode,
                     isBookmarked = isBookmarked,
                     isTtsActive = isTtsSessionActive,
+                    hasMediaOverlayNarration = mediaOverlaySession != null,
+                    isMediaOverlayActive = mediaOverlayPlaybackState.hasBook,
+                    onToggleMediaOverlay = {
+                        val session = mediaOverlaySession
+                        when {
+                            session == null -> Unit
+                            mediaOverlayPlaybackState.hasBook -> session.stop()
+                            else -> {
+                                // Arbitration before anything is loaded: read-aloud and the
+                                // audiobook own real audio on their own engines, and a narration
+                                // started over either would be two voices at once.
+                                if (isActiveReaderTtsForCurrentBook()) {
+                                    userStoppedTts = true
+                                    ttsController.stop()
+                                }
+                                runCatching {
+                                    context.startService(
+                                        Intent(context, AudiobookPlaybackService::class.java)
+                                            .setAction(ACTION_AUDIOBOOK_STOP)
+                                    )
+                                }
+                                // Listen narration shares the overlay service: starting here
+                                // replaces it, so drop its session rather than leaving
+                                // a mini player pointed at another book's audio.
+                                com.aryan.reader.audiobook.ListenOverlayHost.get(context).stop()
+                                scope.launch {
+                                    // A narration that cannot start is a banner, not a dead reader. The
+                                    // start path resolves the chapter's blocks through the paginator and
+                                    // asks the store for a saved position, and this coroutine belongs to
+                                    // the screen: an exception escaping it is a process crash on a play
+                                    // press. Cancellation is the composition saying it is done, so it is
+                                    // passed on rather than reported.
+                                    val started = try {
+                                        session.start(
+                                            currentChapterIndex,
+                                            readerOffsetForChapter(currentChapterIndex)
+                                        )
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        Timber.tag("MediaOverlayDiag").e(e, "Narration could not start")
+                                        false
+                                    }
+                                    if (!started) {
+                                        viewModel.showBanner(
+                                            context.getString(R.string.media_overlay_chapter_unavailable),
+                                            isError = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
                     isSliderActive = isPageSliderVisible,
                     tapToNavigateEnabled = prefs.tapToNavigateEnabled,
                     volumeScrollEnabled = prefs.volumeScrollEnabled,
@@ -5553,17 +6438,17 @@ fun EpubReaderHost(
                     toolOrder = dictTools.toolOrder,
                     bottomTools = dictTools.bottomTools,
                     onCustomizeTools = { dictTools.showCustomizeToolsSheet = true },
-                    onOpenWhiteBearUi = onOpenWhiteBearUi,
+                    onOpenWhiteBearUi = wb.openUi,
                     onNavigateBack = { triggerSaveAndExit() },
-                    whiteBearTategakiActive = wbWritingMode == com.aryan.reader.whitebear.WhiteBearWritingMode.VERTICAL ||
-                        (wbWritingMode == com.aryan.reader.whitebear.WhiteBearWritingMode.AUTO && wbChapterIsVertical),
+                    whiteBearTategakiActive = wb.writingMode == com.aryan.reader.whitebear.WhiteBearWritingMode.VERTICAL ||
+                        (wb.writingMode == com.aryan.reader.whitebear.WhiteBearWritingMode.AUTO && wb.chapterIsVertical),
                     onWhiteBearWritingChange = { newMode ->
-                        wbWritingMode = newMode
+                        wb.writingMode = newMode
                         com.aryan.reader.whitebear.WhiteBearWritingMode.save(context, readerCacheBookId, newMode)
                     },
-                    whiteBearRubySpace = wbRubySpace,
+                    whiteBearRubySpace = wb.rubySpace,
                     onWhiteBearRubySpaceChange = { enabled ->
-                        wbRubySpace = enabled
+                        wb.rubySpace = enabled
                         com.aryan.reader.whitebear.WhiteBearWritingMode.saveRubySpace(context, enabled)
                     },
                     isKeepScreenOn = isKeepScreenOn,
@@ -5702,11 +6587,18 @@ fun EpubReaderHost(
                         saveVolumeScrollSetting(context, enabled)
                     },
                     onStartAutoScroll = {
+                        advanceToNextChapterForManualAutoScrollStart()
                         isAutoScrollModeActive = true
                         isAutoScrollPlaying = true
                         showBars = !isMusicianMode
                     },
                     searchFocusRequester = searchFocusRequester,
+                    // This layer is inset by `effectiveTopPadding`; the bar lifts itself back to
+                    // the screen edge (see `hostTopInset`) and paints the status-bar strip inside
+                    // its own Surface, the way the PDF reader does. The ignoring-visibility inset
+                    // keeps the tool row put while transient system bars swipe in.
+                    topInset = stableChromeTopPadding,
+                    hostTopInset = effectiveTopPadding,
                     modifier = Modifier.align(Alignment.TopCenter),
                     reserveStatusBar = prefs.systemUiMode != SystemUiMode.DEFAULT,
                     onOpenTtsSettings = { showTtsSettingsSheet = true },
@@ -5717,6 +6609,8 @@ fun EpubReaderHost(
                     onOpenBrightness = { showBrightnessSheet = true },
                     onOpenVisualOptions = { prefs.showVisualOptionsSheet = true },
                     onOpenScreenOrientation = { prefs.showScreenOrientationSheet = true },
+                    onOpenPerceptionLines = { showPerceptionLinesSheet = true },
+                    perceptionLinesVisible = perceptionLines.enabled,
                     onOpenAiHub = { showAiHubSheet = true },
                     onOpenSlider = ::toggleEpubPageSlider,
                     onOpenDrawer = {
@@ -5733,33 +6627,14 @@ fun EpubReaderHost(
                         }
                     },
                     onToggleSearch = {
+                        searchAutoFocusEnabled = true
                         searchState.isSearchActive = true
                         searchState.showSearchResultsPanel = true
                         showBars = true
                         navigation.showFormatAdjustmentBars = false
                     },
-                    onToggleTts = {
-                        if (isTtsSessionActive) {
-                            Timber.d("TTS button clicked: Stopping TTS")
-                            userStoppedTts = true
-                            ttsController.stop()
-                        } else {
-                            when {
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                ) == PackageManager.PERMISSION_GRANTED -> {
-                                    startTts()
-                                }
-                                activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true -> {
-                                    showPermissionRationaleDialog = true
-                                }
-                                else -> {
-                                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            }
-                        }
-                    },
+                    readAloudAvailability = readAloudAvailability,
+                    onToggleTts = onToggleReadAloud,
                     onOpenFileInfo = { navigation.showFileInfoDialog = true },
                     onToggleReflow = if (onToggleReflow != null) {
                         {
@@ -5772,12 +6647,14 @@ fun EpubReaderHost(
                         }
                     } else null,
                     onDeleteReflow = onDeleteReflow,
+                    onExportAnnotations = { showAnnotationExportDialog = true },
                     readerMotionPolicy = motionPolicy,
+                    tabStrip = textTabStrip,
                     belowBarContent = {
                         // 白い熊 UI: parallel-reading tab bar (also for a single book, where
                         // it offers "Add book for parallel reading").
                         val wbCurrentId = uiState.selectedBookId?.removeSuffix("_reflow") ?: bookId
-                        val wbSetIds = whiteBearParallel.bookIds
+                        val wbSetIds = wb.parallel.bookIds
                         // A book outside the set stays free of it: it shows alone with only
                         // the "add" tab; the existing set is untouched until a new pairing
                         // is explicitly started from this book.
@@ -5794,29 +6671,28 @@ fun EpubReaderHost(
                             onSwitch = { targetId ->
                                 if (targetId != wbCurrentId) viewModel.openBookForParallelFlip(targetId)
                             },
-                            onReorder = { whiteBearParallel.updateSet(it) },
-                            onRemove = { whiteBearParallel.removeBook(it) },
-                            onInfo = { wbTabInfoBookId = it },
+                            onReorder = { wb.parallel.updateSet(it) },
+                            onRemove = { wb.parallel.removeBook(it) },
+                            onInfo = { wb.tabInfoBookId = it },
                             onAddBook = {
-                                if (wbCurrentId !in whiteBearParallel.bookIds) {
+                                if (wbCurrentId !in wb.parallel.bookIds) {
                                     // Starting parallel from a free book begins a NEW set.
-                                    whiteBearParallel.updateSet(listOf(wbCurrentId))
+                                    wb.parallel.updateSet(listOf(wbCurrentId))
                                 }
-                                whiteBearParallel.armPicking()
+                                wb.parallel.armPicking()
                                 viewModel.setMainScreenPage(1)
-                                viewModel.showBanner("Pick a book in the library to read in parallel.")
+                                viewModel.showBanner(context.getString(com.aryan.reader.R.string.wb_up_pick_parallel))
                                 triggerSaveAndExit()
                             },
-                            layout = whiteBearParallel.layout,
-                            onLayoutChange = { whiteBearParallel.updateLayout(it) }
+                            layout = wb.parallel.layout,
+                            onLayoutChange = { wb.parallel.updateLayout(it) }
                         )
                     }
                 )
 
-                val autoScrollPadding by animateDpAsState(
+                val autoScrollPadding = rememberAnimatedDpState(
                     targetValue = if (showBars) (bottomPadding + 45.dp + 16.dp) else 32.dp,
-                    animationSpec = tween(motionPolicy.durationMillis(200)),
-                    label = "AutoScrollPadding"
+                    durationMillis = motionPolicy.durationMillis(200),
                 )
 
                 val alignmentBias by animateFloatAsState(
@@ -5825,10 +6701,31 @@ fun EpubReaderHost(
                     label = "AutoScrollAlignAnimation"
                 )
 
-                val ttsOverlayPadding by animateDpAsState(
+                val ttsOverlayPadding = rememberAnimatedDpState(
                     targetValue = if (showBars) (bottomPadding + 45.dp + 16.dp) else 32.dp,
-                    animationSpec = tween(motionPolicy.durationMillis(200)),
-                    label = "TtsOverlayPadding"
+                    durationMillis = motionPolicy.durationMillis(200),
+                )
+
+                // The narration card's own lift, which unlike the read-aloud overlay's has to clear
+                // the jump bar and a bottom-positioned page info bar as well as the toolbar. It was
+                // sharing `ttsOverlayPadding`, which reserves for the toolbar only, so the jump bar
+                // painted over the card's lower ~24dp.
+                val mediaOverlayBottomPadding = rememberAnimatedDpState(
+                    targetValue = sharedMobileEpubMediaOverlayBottomPadding(
+                        bottomChromePadding = sharedMobileEpubBottomChromePadding(bottomPadding),
+                        // Same condition the page info bar itself uses to sit at the bottom, so the
+                        // reserve and the thing it reserves for can never disagree.
+                        pageInfoReserve = if (
+                            prefs.pageInfoPosition == PageInfoPosition.BOTTOM && showBars
+                        ) {
+                            wb.pageInfoBarHeight
+                        } else {
+                            0.dp
+                        },
+                        jumpBarVisible = isEpubJumpHistoryVisible,
+                        chromeVisible = showBars
+                    ),
+                    durationMillis = motionPolicy.durationMillis(200),
                 )
 
                 val ttsAlignmentBias by animateFloatAsState(
@@ -5854,7 +6751,7 @@ fun EpubReaderHost(
                     },
                     modifier = Modifier
                         .align(BiasAlignment(ttsAlignmentBias, 1f))
-                        .padding(bottom = ttsOverlayPadding)
+                        .animatedPadding(bottom = ttsOverlayPadding)
                         .padding(horizontal = 16.dp)
                 ) {
                     TtsOverlayControls(
@@ -5882,6 +6779,52 @@ fun EpubReaderHost(
                     )
                 }
 
+                // The narration bar. Same animation as the read-aloud overlay, and shown only
+                // while a narration session is loaded, so an idle reader is unchanged. Gated on
+                // `showBars` so it goes down with the bottom app bar rather than hanging on its own
+                // over the text, which is what iOS already does.
+                val mediaOverlayClipCount = mediaOverlaySession?.clipCount ?: 0
+                val mediaOverlayClipIndex = mediaOverlayPlaybackState.clipIndex
+                val mediaOverlayBarSubtitle = listOfNotNull(
+                    mediaOverlayPlaybackState.narrator?.takeIf { it.isNotBlank() },
+                    if (mediaOverlayClipCount > 0) "${mediaOverlayClipIndex + 1} / $mediaOverlayClipCount" else null
+                ).joinToString(" · ")
+                AnimatedVisibility(
+                    visible = mediaOverlayPlaybackState.hasBook && showBars,
+                    enter = if (motionPolicy.reduceMotion) {
+                        androidx.compose.animation.EnterTransition.None
+                    } else {
+                        slideInVertically(animationSpec = tween(200)) { it } + fadeIn(animationSpec = tween(200))
+                    },
+                    exit = if (motionPolicy.reduceMotion) {
+                        androidx.compose.animation.ExitTransition.None
+                    } else {
+                        slideOutVertically(animationSpec = tween(200)) { it } + fadeOut(animationSpec = tween(200))
+                    },
+                    modifier = Modifier
+                        .align(BiasAlignment(1f, 1f))
+                        .animatedPadding(bottom = mediaOverlayBottomPadding)
+                        .padding(horizontal = 16.dp)
+                ) {
+                    SharedMobileEpubMediaOverlayBar(
+                        title = epubBook.mediaOverlays.narrator
+                            ?.takeIf { it.isNotBlank() }
+                            ?: context.getString(R.string.media_overlay_title),
+                        subtitle = mediaOverlayBarSubtitle,
+                        isPlaying = mediaOverlayPlaybackState.isPlaying,
+                        isLoading = mediaOverlayPlaybackState.isLoading,
+                        speed = mediaOverlayPlaybackState.speed,
+                        canSkipPrevious = mediaOverlayClipIndex > 0,
+                        canSkipNext = mediaOverlayClipCount > 0 && mediaOverlayClipIndex < mediaOverlayClipCount - 1,
+                        onTogglePlayPause = { mediaOverlaySession?.togglePlayPause() },
+                        onPreviousClip = { mediaOverlaySession?.previousClip() },
+                        onNextClip = { mediaOverlaySession?.nextClip() },
+                        onSpeedSelected = { mediaOverlaySession?.setSpeed(it) },
+                        onStop = { mediaOverlaySession?.stop() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 val isAutoScrollControlsVisible = isAutoScrollModeActive
 
                 AnimatedVisibility(
@@ -5898,7 +6841,7 @@ fun EpubReaderHost(
                     },
                     modifier = Modifier
                         .align(BiasAlignment(alignmentBias, 1f))
-                        .padding(bottom = autoScrollPadding)
+                        .animatedPadding(bottom = autoScrollPadding)
                         .padding(horizontal = 16.dp)
                 ) {
                     AutoScrollControls(
@@ -5910,6 +6853,7 @@ fun EpubReaderHost(
                                 isAutoScrollTempPaused = false
                                 autoScrollResumeJob.value?.cancel()
                             } else {
+                                advanceToNextChapterForManualAutoScrollStart()
                                 isAutoScrollPlaying = true
                                 isAutoScrollTempPaused = false
                             }
@@ -5975,6 +6919,17 @@ fun EpubReaderHost(
                         },
                         isLocalMode = autoScroll.isAutoScrollLocal,
                         onLocalModeToggle = autoScroll::onToggleAutoScrollMode,
+                        chapterAdvance = if (isNativeVerticalMode) {
+                            null
+                        } else {
+                            SharedMobileAutoScrollChapterAdvance(
+                                enabled = autoScrollAdvanceChapters,
+                                onEnabledChange = { enabled ->
+                                    autoScrollAdvanceChapters = enabled
+                                    saveAutoScrollAdvanceChapters(context, enabled)
+                                }
+                            )
+                        },
                         onScrollToTop = {
                             if (isAutoScrollPlaying) {
                                 triggerAutoScrollTempPause(1000L)
@@ -5982,13 +6937,31 @@ fun EpubReaderHost(
                             scope.launch {
                                 if (isNativeVerticalMode) {
                                     val chapterIndex = currentNativeVerticalLocator()?.chapterIndex ?: currentChapterIndex
-                                    requestNativeVerticalLocatorScroll(
-                                        locator = Locator(chapterIndex, 0, 0),
-                                        fallbackPage = (paginator as? BookPaginator)?.findStableChapterStartPage(chapterIndex),
-                                        fallbackChapterIndex = chapterIndex
-                                    )
+                                    val chapterStartPage =
+                                        (paginator as? BookPaginator)?.findStableChapterStartPage(chapterIndex)
+                                    if (chapterStartPage != null) {
+                                        // A page request is the reliable path: the native reader resolves it
+                                        // against the rendered flow, while a locator request silently fails
+                                        // when the exact block has not been materialised yet.
+                                        verticalScrollRequests.nativeVerticalLocatorScrollRequest = null
+                                        verticalScrollRequests.nativeVerticalScrollRequest = chapterStartPage
+                                        currentChapterIndex = chapterIndex
+                                    } else {
+                                        requestNativeVerticalLocatorScroll(
+                                            locator = Locator(chapterIndex, 0, 0),
+                                            fallbackChapterIndex = chapterIndex
+                                        )
+                                    }
                                 } else {
-                                    webViewRefForTts?.evaluateJavascript("window.scrollTo({ top: 0, behavior: '${motionPolicy.webViewScrollBehavior()}' });", null)
+                                    val webView = webViewRefForTts
+                                    if (webView != null) {
+                                        webView.evaluateJavascript(
+                                            "javascript:window.scrollToChapterStart();",
+                                            null
+                                        )
+                                    } else {
+                                        Timber.w("Auto-scroll scroll-to-top ignored: WebView is not ready")
+                                    }
                                 }
                             }
                         },
@@ -6010,17 +6983,33 @@ fun EpubReaderHost(
                     readerMotionPolicy = motionPolicy,
                 )
 
+                // The listen transport, stacked above the toolbar. Its stop button is the way
+                // out of the read-aloud block without leaving the book.
+                SharedMobileNowListeningBarHost(
+                    visible = showBars || listenUi.revealBar,
+                    state = listenSession,
+                    onTogglePlayback = { listenUi.togglePlayback() },
+                    onSkipBack = { listenUi.skipBack() },
+                    onSkipForward = { listenUi.skipForward() },
+                    onSkipChunkBack = { listenUi.skipChunkBack() },
+                    onSkipChunkForward = { listenUi.skipChunkForward() },
+                    onStop = { listenUi.stop() },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            bottom = bottomPadding + if (showBars) 57.dp else 12.dp,
+                        ),
+                )
+
                 // Animated Bottom Bar
                 EpubReaderBottomBar(
                     isVisible = showBars,
-                    currentRenderMode = currentRenderMode,
                     isTtsSessionActive = isTtsSessionActive,
-                    ttsState = ttsState,
-                    isProUser = isProUser,
                     hiddenTools = dictTools.hiddenTools,
                     toolOrder = dictTools.toolOrder,
                     bottomTools = dictTools.bottomTools,
-                    currentTtsMode = prefs.currentTtsMode,
                     isSliderActive = isPageSliderVisible,
                     onOpenAiHub = { showAiHubSheet = true },
                     onOpenDictionarySettings = { dictTools.showDictionarySettingsSheet = true },
@@ -6033,6 +7022,8 @@ fun EpubReaderHost(
                         }
                     },
                     onOpenScreenOrientation = { prefs.showScreenOrientationSheet = true },
+                    onOpenPerceptionLines = { showPerceptionLinesSheet = true },
+                    perceptionLinesVisible = perceptionLines.enabled,
                     onToggleFormat = {
                         navigation.showFormatAdjustmentBars = !navigation.showFormatAdjustmentBars
                         if (navigation.showFormatAdjustmentBars) {
@@ -6042,36 +7033,19 @@ fun EpubReaderHost(
                         }
                     },
                     onToggleSearch = {
+                        searchAutoFocusEnabled = true
                         searchState.isSearchActive = true
                         searchState.showSearchResultsPanel = true
                         showBars = true
                         navigation.showFormatAdjustmentBars = false
                     },
-                    onToggleTts = {
-                        if (isTtsSessionActive) {
-                            Timber.d("TTS button clicked: Stopping TTS")
-                            userStoppedTts = true
-                            ttsController.stop()
-                        } else {
-                            when {
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                ) == PackageManager.PERMISSION_GRANTED -> {
-                                    startTts()
-                                }
-                                activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true -> {
-                                    showPermissionRationaleDialog = true
-                                }
-                                else -> {
-                                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = bottomPadding),
+                    readAloudAvailability = readAloudAvailability,
+                    onToggleTts = onToggleReadAloud,
+                    // Paint the navigation-bar strip inside the toolbar surface so
+                    // the bar's colour reaches the screen edge; the nav-bar scrims
+                    // below remain for the chrome-hidden state.
+                    bottomInset = bottomPadding,
+                    modifier = Modifier.align(Alignment.BottomCenter),
                     readerMotionPolicy = motionPolicy
                 )
 
@@ -6173,7 +7147,7 @@ fun EpubReaderHost(
                         } else {
                             Toast.makeText(
                                 context,
-                                "Select an offline dictionary first.",
+                                com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_pick_dictionary),
                                 Toast.LENGTH_SHORT
                             ).show()
                             dictTools.showDictionarySettingsSheet = true
@@ -6195,7 +7169,7 @@ fun EpubReaderHost(
                 )
 
                 if (navigation.isNavigatingToPosition && currentRenderMode == RenderMode.PAGINATED) {
-                    EpubReaderBusyScrim(label = stringResource(R.string.navigating_to_position))
+                    SharedMobileEpubLoading(label = stringResource(R.string.navigating_to_position))
                 }
 
                 if (showPermissionRationaleDialog) {
@@ -6298,6 +7272,8 @@ fun EpubReaderHost(
                         currentRenderMode == RenderMode.VERTICAL_SCROLL -> totalPagesInCurrentChapter
                         else -> paginatedPagerState.pageCount
                     },
+                    isTwoPageSpread = isTwoPageSpread,
+                    totalBookPageCount = totalBookPageCount(),
                     isNativeVerticalMode = isNativeVerticalMode,
                     currentRenderMode = currentRenderMode,
                     nativeVerticalTotalPages = nativeVerticalTotalPages,
@@ -6307,7 +7283,7 @@ fun EpubReaderHost(
                     isJumpHistoryVisible = isEpubJumpHistoryVisible,
                     isPageInfoVisible = isPageInfoVisible,
                     pageInfoPosition = prefs.pageInfoPosition,
-                    pageInfoBarHeight = pageInfoBarHeight,
+                    pageInfoBarHeight = wb.pageInfoBarHeight,
                     colors = epubReaderSliderColors,
                     motionPolicy = motionPolicy,
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -6328,7 +7304,7 @@ fun EpubReaderHost(
 
                 // 白い熊 UI: live font-size / brightness readout while side-swiping —
                 // translucent yellow text with a black outline, readable over the page.
-                whiteBearOverlayLabel?.let { overlayText ->
+                wb.overlayLabel?.let { overlayText ->
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         val overlayStyle = MaterialTheme.typography.headlineLarge.copy(
                             fontWeight = FontWeight.Bold,
@@ -6392,16 +7368,38 @@ fun EpubReaderHost(
         )
 
         ReaderFileInfoDialogs(
-            isFileInfoVisible = navigation.showFileInfoDialog || wbTabInfoBookId != null,
+            isFileInfoVisible = navigation.showFileInfoDialog || wb.tabInfoBookId != null,
             onFileInfoVisibleChange = { visible ->
                 navigation.showFileInfoDialog = visible
-                if (!visible) wbTabInfoBookId = null
+                if (!visible) wb.tabInfoBookId = null
             },
             uiState = uiState,
-            primaryBookId = wbTabInfoBookId ?: uiState.selectedBookId ?: stableBookId,
-            uriString = if (wbTabInfoBookId == null) uiState.selectedEpubUri?.toString() else null,
+            primaryBookId = wb.tabInfoBookId ?: uiState.selectedBookId ?: stableBookId,
+            uriString = if (wb.tabInfoBookId == null) uiState.selectedEpubUri?.toString() else null,
             viewModel = viewModel
         )
+
+        if (showAnnotationExportDialog) {
+            SharedAnnotationExportFormatDialog(
+                title = stringResource(R.string.dialog_export_annotations_title),
+                cancelLabel = stringResource(R.string.action_cancel),
+                options = sharedAnnotationExportFormatOptions(
+                    markdownLabel = stringResource(R.string.export_annotations_markdown),
+                    markdownDescription = stringResource(R.string.export_annotations_markdown_description),
+                    textLabel = stringResource(R.string.export_annotations_text),
+                    textDescription = stringResource(R.string.export_annotations_text_description),
+                    jsonLabel = stringResource(R.string.export_annotations_json),
+                    jsonDescription = stringResource(R.string.export_annotations_json_description),
+                    csvLabel = stringResource(R.string.export_annotations_csv),
+                    csvDescription = stringResource(R.string.export_annotations_csv_description)
+                ),
+                onDismiss = { showAnnotationExportDialog = false },
+                onExport = { format ->
+                    showAnnotationExportDialog = false
+                    exportReaderAnnotations(format)
+                }
+            )
+        }
 
         if (dictTools.showCustomizeToolsSheet) {
             CustomizeToolsSheet(
@@ -6477,6 +7475,23 @@ fun EpubReaderHost(
                     prefs.pageInfoPosition = it
                     savePageInfoPosition(context, it)
                 },
+                pageInfoBarLook = com.aryan.reader.shared.ui.SharedReaderPageInfoBarLook(
+                    plain = prefs.pageInfoBarPlain,
+                    onPlainChange = {
+                        prefs.pageInfoBarPlain = it
+                        savePageInfoBarPlain(context, it)
+                    },
+                    compact = prefs.pageInfoBarCompact,
+                    onCompactChange = {
+                        prefs.pageInfoBarCompact = it
+                        savePageInfoBarCompact(context, it)
+                    },
+                    separator = prefs.pageInfoBarSeparator,
+                    onSeparatorChange = {
+                        prefs.pageInfoBarSeparator = it
+                        savePageInfoBarSeparator(context, it)
+                    }
+                ),
                 pullToTurnEnabled = prefs.pullToTurnEnabled,
                 onPullToTurnChange = {
                     prefs.pullToTurnEnabled = it
@@ -6502,6 +7517,14 @@ fun EpubReaderHost(
             )
         }
 
+        if (showPerceptionLinesSheet) {
+            SharedPerceptionLinesSheet(
+                settings = perceptionLines,
+                onSettingsChange = updatePerceptionLines,
+                onDismiss = { showPerceptionLinesSheet = false },
+            )
+        }
+
         if (prefs.showScreenOrientationSheet) {
             ReaderScreenOrientationSheet(
                 selectedMode = prefs.screenOrientationMode,
@@ -6511,6 +7534,48 @@ fun EpubReaderHost(
                 },
                 onDismiss = { prefs.showScreenOrientationSheet = false }
             )
+        }
+
+        if (showNewTabSheet) {
+            val openIds = remember(uiState.textOpenTabIds) { uiState.textOpenTabIds.toSet() }
+            val candidates = remember(uiState.rawLibraryFiles, openIds, uiState.usePdfFileNameAsDisplayName) {
+                uiState.rawLibraryFiles
+                    .filter { file ->
+                        file.type.readerTabKind() == ReaderTabKind.TEXT &&
+                            file.bookId !in openIds &&
+                            !file.bookId.isDerivedReflowBookId()
+                    }
+                    .sortedByDescending { it.timestamp }
+                    .map { file ->
+                        com.aryan.reader.shared.ui.SharedReaderNewTabCandidate(
+                            bookId = file.bookId,
+                            title = file.cardTitle(uiState.usePdfFileNameAsDisplayName),
+                            subtitle = file.author,
+                        )
+                    }
+            }
+            ModalBottomSheet(
+                onDismissRequest = { showNewTabSheet = false },
+                sheetState = newTabSheetState,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentWindowInsets = { WindowInsets.navigationBars },
+            ) {
+                com.aryan.reader.shared.ui.SharedReaderNewTabSheetContent(
+                    title = stringResource(R.string.title_add_book_to_tab),
+                    emptyMessage = stringResource(R.string.msg_no_other_books_found),
+                    candidates = candidates,
+                    onPick = { tabBookId ->
+                        scope.launch {
+                            newTabSheetState.hide()
+                            showNewTabSheet = false
+                            // Picking another book leaves this one as a tab: its live position has
+                            // to be written before the sheet's reopen reads the stored row.
+                            captureLiveReadingPosition("new_tab")
+                            viewModel.switchTab(tabBookId)
+                        }
+                    },
+                )
+            }
         }
 
         if (showFontSelectionSheet) {
@@ -6542,16 +7607,51 @@ fun EpubReaderHost(
                 globalTextureTransparency = globalTextureTransparency,
                 onGlobalTextureTransparencyChange = {
                     globalTextureTransparency = it
-                    saveGlobalTextureTransparency(context, it)
+                    if (isThemeLocal) {
+                        saveLocalThemeTransparency(context, bookId, it)
+                    } else {
+                        saveGlobalTextureTransparency(context, it)
+                    }
                 },
                 onThemeSelected = {
                     currentThemeId = it
-                    saveReaderThemeId(context, it)
+                    if (isThemeLocal) {
+                        saveLocalThemeId(context, bookId, it)
+                    } else {
+                        saveReaderThemeId(context, it)
+                    }
                     showThemePanel = false
                 },
                 onDismiss = { showThemePanel = false },
                 customThemes = customThemes,
-                onCustomThemesUpdated = { customThemes = it; saveCustomThemes(context, it) }
+                onCustomThemesUpdated = { customThemes = it; saveCustomThemes(context, it) },
+                isLocalMode = isThemeLocal,
+                onLocalModeChange = {
+                    if (it != isThemeLocal) {
+                        if (it) {
+                            if (loadLocalThemeId(context, bookId) == null) {
+                                saveLocalThemeId(context, bookId, currentThemeId)
+                            } else {
+                                currentThemeId = loadLocalThemeId(context, bookId) ?: currentThemeId
+                            }
+                            if (loadLocalThemeTransparency(context, bookId) == null) {
+                                saveLocalThemeTransparency(context, bookId, globalTextureTransparency)
+                            } else {
+                                globalTextureTransparency = loadLocalThemeTransparency(context, bookId) ?: globalTextureTransparency
+                            }
+                        } else {
+                            currentThemeId = loadReaderThemeId(context)
+                            globalTextureTransparency = loadGlobalTextureTransparency(context)
+                        }
+                        isThemeLocal = it
+                        saveThemeIsLocal(context, bookId, it)
+                    }
+                },
+                localLabel = stringResource(R.string.theme_local),
+                globalLabel = stringResource(R.string.theme_global),
+                localDescription = stringResource(R.string.auto_scroll_saved_for_file),
+                globalDescription = stringResource(R.string.auto_scroll_applies_all_files),
+                selectModeLabel = stringResource(R.string.content_desc_select_mode)
             )
         }
 
@@ -6611,5 +7711,89 @@ fun EpubReaderHost(
                 }
             )
         }
+    }
+}
+
+/**
+ * Every piece of 白い熊 state the EPUB reader host keeps, behind **one** reference.
+ *
+ * `EpubReaderHost` builds its content in a single lambda that captures some 240 locals of
+ * upstream's. A lambda's captures become the arguments of one constructor, and a method takes
+ * at most 255 argument words (`long` and `double` count twice, the receiver once). Nothing in
+ * the toolchain checks that: at 257 words R8 wrote the count modulo 256, and ART rejected the
+ * whole class — `VerifyError … expected 1 argument registers` — the moment a book was opened
+ * (build 1.0.60+001, 2026-12-05). Eight fork locals captured there were what took it over.
+ *
+ * So fork state for this host is added **here**, never as another local in `EpubReaderHost`.
+ * The `verifyLambdaCaptures` Gradle task fails the build when any lambda comes near the limit.
+ */
+@androidx.compose.runtime.Stable
+internal class WhiteBearReaderHostState(context: android.content.Context) {
+    val gestures = com.aryan.reader.whitebear.WhiteBearGestureState.get(context)
+    val parallel = com.aryan.reader.whitebear.WhiteBearParallelState.get(context)
+    var tabInfoBookId by mutableStateOf<String?>(null)
+    /** The caller's “open the 白い熊 UI page” callback; [openUi] is the stable way to call it. */
+    var onOpenUi: () -> Unit = {}
+    val openUi: () -> Unit = { onOpenUi() }
+    var pageInfoBarHeight by mutableStateOf(0.dp)
+    var overlayLabel by mutableStateOf<String?>(null)
+    var overlayTick by mutableIntStateOf(0)
+    var writingModeBookId: String? = null
+    var writingMode by mutableStateOf(com.aryan.reader.whitebear.WhiteBearWritingMode.AUTO)
+    var chapterIsVertical by mutableStateOf(false)
+    var rubySpace by mutableStateOf(com.aryan.reader.whitebear.WhiteBearWritingMode.loadRubySpace(context))
+}
+
+/**
+ * Fork: lines the page info bar's title may take — one in the compact bar, which
+ * is exactly one line tall.
+ *
+ * A top-level function of `prefs` rather than a local of the reader composable:
+ * the bar's lambda already sits near the 255-word capture limit.
+ */
+/**
+ * Fork: the page info bar's fill — the page itself when the bar is plain, otherwise the page
+ * tinted slightly. Opaque: the bar is chrome, not an overlay; a translucent fill let the
+ * WebView's text show through the bottom stack, unlike the PDF reader's solid bars.
+ */
+private fun pageInfoBarBackground(
+    prefs: EpubReaderReadingPrefsState,
+    pageBackground: Color,
+    isDarkTheme: Boolean
+): Color {
+    if (prefs.pageInfoBarPlain) return pageBackground
+    val overlayAlpha = if (isDarkTheme) 0.08f else 0.06f
+    val overlay = if (isDarkTheme) Color.White else Color.Black
+    return Color(
+        overlay.red * overlayAlpha + pageBackground.red * (1 - overlayAlpha),
+        overlay.green * overlayAlpha + pageBackground.green * (1 - overlayAlpha),
+        overlay.blue * overlayAlpha + pageBackground.blue * (1 - overlayAlpha)
+    )
+}
+
+private fun pageInfoBarTitleMaxLines(prefs: EpubReaderReadingPrefsState): Int =
+    if (prefs.pageInfoBarCompact) 1 else com.aryan.reader.shared.ReaderPageInfoTitleMaxLines
+
+/**
+ * Fork: a faint hairline in the text colour on the bar's edge that faces the
+ * page, so a bar filled with the page background still reads as a separate strip.
+ */
+private fun Modifier.pageInfoBarSeparator(
+    prefs: EpubReaderReadingPrefsState,
+    textColor: Color
+): Modifier {
+    if (!prefs.pageInfoBarSeparator) return this
+    val atTop = prefs.pageInfoPosition != PageInfoPosition.TOP
+    val lineColor = textColor.copy(alpha = 0.25f)
+    return drawWithContent {
+        drawContent()
+        val thickness = maxOf(1f, 0.5.dp.toPx())
+        val y = if (atTop) thickness / 2f else size.height - thickness / 2f
+        drawLine(
+            color = lineColor,
+            start = androidx.compose.ui.geometry.Offset(0f, y),
+            end = androidx.compose.ui.geometry.Offset(size.width, y),
+            strokeWidth = thickness
+        )
     }
 }

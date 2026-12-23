@@ -83,6 +83,26 @@ class ReaderExtrasModelsTest {
     }
 
     @Test
+    fun `epub auto scroll stays in the current chapter when advance is disabled`() {
+        assertEquals(
+            ReaderAutoScrollBoundaryAction.STOP,
+            readerAutoScrollBoundaryAction(0, 3, autoAdvanceChapters = false),
+        )
+        assertEquals(
+            ReaderAutoScrollBoundaryAction.STOP,
+            readerAutoScrollBoundaryAction(2, 3, autoAdvanceChapters = false),
+        )
+    }
+
+    @Test
+    fun `epub manual auto scroll play may cross a stopped chapter boundary`() {
+        assertTrue(readerAutoScrollManualStartAdvancesChapter(atChapterEnd = true, currentChapterIndex = 0, chapterCount = 3))
+        assertFalse(readerAutoScrollManualStartAdvancesChapter(atChapterEnd = false, currentChapterIndex = 0, chapterCount = 3))
+        assertFalse(readerAutoScrollManualStartAdvancesChapter(atChapterEnd = true, currentChapterIndex = 2, chapterCount = 3))
+        assertFalse(readerAutoScrollManualStartAdvancesChapter(atChapterEnd = true, currentChapterIndex = 0, chapterCount = 0))
+    }
+
+    @Test
     fun `selection lookup ids map to android external actions`() {
         assertEquals(ReaderExternalLookupAction.DICTIONARY, readerExternalLookupActionForSelectionId("dictionary"))
         assertEquals(ReaderExternalLookupAction.TRANSLATE, readerExternalLookupActionForSelectionId("translate"))
@@ -256,19 +276,40 @@ class ReaderExtrasModelsTest {
             GEMINI_CLOUD_TTS_MODEL_ID,
             ReaderAiByokSettings(ttsModel = GEMINI_CLOUD_TTS_MODEL_ID).sanitized().ttsModel
         )
+        // Ids are never validated against a hardcoded list: the provider's
+        // live listing (or a hand-entered id) is the source of truth.
         assertEquals(
-            "",
-            ReaderAiByokSettings(ttsModel = "gemini:unknown-model").sanitized().ttsModel
+            "gemini:gemini-new-tts-model",
+            ReaderAiByokSettings(ttsModel = "gemini:gemini-new-tts-model").sanitized().ttsModel
         )
     }
 
     @Test
-    fun `tts byok options cover both gemini models and fish`() {
-        val ids = ReaderTtsByokOptions.map { it.id }.toSet()
-        assertTrue(ids.contains(GEMINI_TTS_MODEL_LITE_ID))
-        assertTrue(ids.contains(GEMINI_TTS_MODEL_PREVIEW_ID))
-        assertTrue(ids.contains(FISH_TTS_MODEL_ID))
-        assertTrue(ReaderTtsByokOptions.all { it.priceLabel == null })
+    fun `custom fish tts model is kept and counts as byok`() {
+        val settings = ReaderAiByokSettings(
+            fishKey = "key",
+            ttsModel = "fish:s3-pro-free",
+            customTtsModels = mapOf(
+                "fish" to listOf(ReaderAiCustomModel("s3-pro-free", "S3")),
+            ),
+        )
+        assertEquals("fish:s3-pro-free", settings.sanitized().ttsModel)
+        assertTrue(settings.isFishByokTtsAvailable)
+        assertTrue(settings.isAnyByokTtsAvailable)
+        assertEquals(CloudTtsBackend.FISH_BYOK, resolveCloudTtsBackend(settings))
+    }
+
+    @Test
+    fun `fish voice entries are not mistaken for tts models`() {
+        val voiceId = "0123456789abcdef0123456789abcdef"
+        val settings = ReaderAiByokSettings(
+            fishKey = "key",
+            ttsModel = "fish:$voiceId",
+            customTtsModels = mapOf("fish" to listOf(ReaderAiCustomModel(voiceId, "Narrator"))),
+        )
+        assertEquals("", settings.sanitized().ttsModel)
+        assertFalse(settings.isFishByokTtsAvailable)
+        assertTrue(settings.customTtsModels.getValue("fish").single().isFishVoiceEntry())
     }
 
     @Test
@@ -294,6 +335,34 @@ class ReaderExtrasModelsTest {
         assertFalse(hasSpendableBalance(0, 0L))
         assertEquals("⭐ 10", spendableDisplayText(10, 0L, false))
         assertEquals("$5.00", spendableDisplayText(0, 5_000_000L, true))
+    }
+
+    @Test
+    fun `pro summaries are free while recaps need balance and dictionary needs pro`() {
+        assertTrue(readerAiFeatureRequiresPro(ReaderAiFeature.DEFINE))
+        assertFalse(readerAiFeatureRequiresPro(ReaderAiFeature.SUMMARIZE))
+        assertFalse(readerAiFeatureRequiresPro(ReaderAiFeature.RECAP))
+
+        // Pro users summarize free even with an empty wallet (10/day is
+        // enforced by the worker), but still pay for recaps.
+        assertFalse(
+            readerAiFeatureRequiresCreditBalance(ReaderAiFeature.SUMMARIZE, isProUser = true, credits = 0, walletMicros = 0L)
+        )
+        assertTrue(
+            readerAiFeatureRequiresCreditBalance(ReaderAiFeature.SUMMARIZE, isProUser = false, credits = 0, walletMicros = 0L)
+        )
+        assertFalse(
+            readerAiFeatureRequiresCreditBalance(ReaderAiFeature.SUMMARIZE, isProUser = false, credits = 0, walletMicros = 5_000L)
+        )
+        assertTrue(
+            readerAiFeatureRequiresCreditBalance(ReaderAiFeature.RECAP, isProUser = true, credits = 0, walletMicros = 0L)
+        )
+        assertFalse(
+            readerAiFeatureRequiresCreditBalance(ReaderAiFeature.RECAP, isProUser = true, credits = 0, walletMicros = 5_000L)
+        )
+        assertFalse(
+            readerAiFeatureRequiresCreditBalance(ReaderAiFeature.DEFINE, isProUser = false, credits = 0, walletMicros = 0L)
+        )
     }
 
     @Test
@@ -353,8 +422,8 @@ class ReaderExtrasModelsTest {
             currentVoiceSizeBytes = 2048
         )
 
-        assertEquals("No cached chunks for this voice", empty.currentVoiceLabel)
-        assertEquals("2 chunks, 2.0 KB", populated.currentVoiceLabel)
+        assertEquals("Nothing cached for this voice", empty.currentVoiceLabel)
+        assertEquals("2 parts, 2.0 KB", populated.currentVoiceLabel)
         assertFalse(empty.hasCurrentVoiceCachedAudio)
         assertTrue(populated.hasCurrentVoiceCachedAudio)
     }
@@ -502,6 +571,56 @@ class ReaderExtrasModelsTest {
         assertEquals(listOf(0), ReaderTtsPlanner.chunksForCurrentPage(session).map { it.chapterIndex }.distinct())
         assertEquals(listOf(0), ReaderTtsPlanner.chunksForCurrentChapter(session).map { it.chapterIndex }.distinct())
         assertEquals(listOf(0, 1), ReaderTtsPlanner.chunksFromCurrentLocation(session).map { it.chapterIndex }.distinct())
+    }
+
+    @Test
+    fun `tts planner reads one chapter at a time for chaining`() {
+        val book = SharedEpubBook(
+            id = "tts-chained",
+            fileName = "tts-chained.epub",
+            title = "TTS chained",
+            chapters = listOf(
+                SharedEpubChapter("one", "One", "First chapter text."),
+                SharedEpubChapter("two", "Two", "Second chapter text.")
+            )
+        )
+        val session = ReaderEngine().createSession(book)
+
+        assertEquals(listOf(0), ReaderTtsPlanner.chunksForChapterFromLocation(session, 0).map { it.chapterIndex }.distinct())
+        assertEquals(listOf(1), ReaderTtsPlanner.chunksForChapterFromLocation(session, 1).map { it.chapterIndex }.distinct())
+        assertTrue(ReaderTtsPlanner.chunksForChapterFromLocation(session, 2).isEmpty())
+        assertTrue(ReaderTtsPlanner.chunksForChapterFromLocation(session, -1).isEmpty())
+    }
+
+    @Test
+    fun `tts planner slices chapter head at visible locator offset`() {
+        val source = "First hidden sentence. Second visible sentence. Third visible sentence."
+        val visibleOffset = source.indexOf("Second")
+        val book = SharedEpubBook(
+            id = "tts-chain-visible",
+            fileName = "tts-chain-visible.epub",
+            title = "TTS chain visible",
+            chapters = listOf(
+                SharedEpubChapter("zero", "Zero", "Earlier chapter text."),
+                SharedEpubChapter("one", "One", source)
+            )
+        )
+        val session = ReaderEngine().createSession(book).copy(
+            navigationLocator = ReaderLocator(
+                chapterIndex = 1,
+                pageIndex = 1,
+                startOffset = visibleOffset,
+                endOffset = visibleOffset,
+                textQuote = "Second visible sentence."
+            )
+        )
+
+        val chunks = ReaderTtsPlanner.chunksForChapterFromLocation(session, 1)
+
+        assertEquals(listOf(1), chunks.map { it.chapterIndex }.distinct())
+        assertTrue(chunks.first().text.startsWith("Second visible sentence."))
+        assertFalse(chunks.any { it.text.startsWith("First hidden") })
+        assertFalse(chunks.any { it.text.startsWith("Earlier chapter") })
     }
 
     @Test
@@ -802,8 +921,9 @@ class ReaderExtrasModelsTest {
 
     @Test
     fun `dictionary service options exclude system for translate and search`() {
-        // Temporary (external apps undecided): browser only; define keeps AI first.
-        assertEquals(2, ReaderDictionaryServiceOptions.size)
+        // Android benchmark (Smart AI default): the dictionary offers Smart
+        // AI first, then the explicit "choose each time" entry, then browser.
+        assertEquals(3, ReaderDictionaryServiceOptions.size)
         assertEquals(1, ReaderTranslateServiceOptions.size)
         assertEquals(1, ReaderSearchServiceOptions.size)
         // Android parity: every action can hand off to the user's installed apps,
@@ -811,7 +931,16 @@ class ReaderExtrasModelsTest {
         assertEquals(ReaderExternalLookupService.AI, ReaderDictionaryServiceOptions.first())
         assertEquals(ReaderExternalLookupService.SAFARI, ReaderTranslateServiceOptions.first())
         assertEquals(ReaderExternalLookupService.SAFARI, ReaderSearchServiceOptions.first())
+        assertTrue(ReaderDictionaryServiceOptions.contains(ReaderExternalLookupService.ANY_APP))
         assertTrue(ReaderDictionaryServiceOptions.contains(ReaderExternalLookupService.SAFARI))
+    }
+
+    @Test
+    fun `smart ai is the default dictionary engine`() {
+        // Android benchmark (PdfPreferences/EpubReaderPreferences.loadUseOnlineDict):
+        // with nothing persisted the Dict action routes to the in-app AI
+        // definition, which is also what drives the Pro upsell for free accounts.
+        assertEquals(ReaderExternalLookupService.AI, ReaderDefaultDictionaryLookupService)
     }
 
     @Test
@@ -944,6 +1073,126 @@ class ReaderExtrasModelsTest {
     }
 
     @Test
+    fun `http errors map to spend guard tokens`() {
+        assertEquals(
+            "DAILY_SPEND_LIMIT:3600",
+            mapSpendGuardHttpError(402, """{"error":"DAILY_SPEND_LIMIT","retry_after_seconds":3600}""")
+        )
+        assertEquals("INSUFFICIENT_CREDITS", mapSpendGuardHttpError(402, """{"error":"402"}"""))
+        assertEquals("INSUFFICIENT_CREDITS", mapSpendGuardHttpError(402, null))
+        assertEquals("RATE_LIMITED:30", mapSpendGuardHttpError(429, null))
+        assertEquals(
+            "RATE_LIMITED:45",
+            mapSpendGuardHttpError(429, """{"error":"RATE_LIMITED","retry_after_seconds":45}""")
+        )
+        assertNull(mapSpendGuardHttpError(500, "boom"))
+        assertNull(mapSpendGuardHttpError(200, ""))
+    }
+
+    @Test
+    fun `stream errors map to spend guard tokens`() {
+        assertEquals("RATE_LIMITED:20", mapSpendGuardStreamError("RATE_LIMITED", 20))
+        assertEquals("DAILY_SPEND_LIMIT:0", mapSpendGuardStreamError("DAILY_SPEND_LIMIT", 0))
+        assertEquals("INSUFFICIENT_CREDITS", mapSpendGuardStreamError("INSUFFICIENT_CREDITS", 0))
+        assertEquals("boom", mapSpendGuardStreamError("boom", 0))
+    }
+
+    @Test
+    fun `cloud tts model switch covers every selectable tts model`() {
+        assertTrue(isCloudTtsModelEnabled(GEMINI_CLOUD_TTS_MODEL_ID))
+        assertTrue(isCloudTtsModelEnabled(FISH_TTS_MODEL_ID))
+        assertFalse(isCloudTtsModelEnabled(""))
+        // Any Gemini/Fish-scoped model counts; availability is decided by the
+        // key, not by a hardcoded model list.
+        assertTrue(isCloudTtsModelEnabled("gemini:unknown-model"))
+        // Regression: these selectable models used to read as "cloud off",
+        // which silently disabled read-aloud in the reader.
+        assertTrue(isCloudTtsModelEnabled(GEMINI_TTS_MODEL_LITE_ID))
+        assertTrue(isCloudTtsModelEnabled(GEMINI_TTS_MODEL_PREVIEW_ID))
+        assertTrue(isCloudTtsModelEnabled(FISH_TTS_MODEL_FREE_ID))
+    }
+
+    @Test
+    fun `fish free tier is selectable and drives byok like the paid model`() {
+        val settings = ReaderAiByokSettings(fishKey = "key", ttsModel = FISH_TTS_MODEL_FREE_ID)
+        assertTrue(settings.isFishByokTtsAvailable)
+        assertTrue(settings.isAnyByokTtsAvailable)
+        assertEquals("fish", settings.ttsProvider)
+        assertEquals(
+            FISH_TTS_MODEL_FREE_ID,
+            ReaderAiByokSettings(ttsModel = FISH_TTS_MODEL_FREE_ID).sanitized().ttsModel
+        )
+    }
+
+    @Test
+    fun `backend resolution prefers a byok key over spending credits`() {
+        val worker = mapOf(true to true, false to false)
+        for (signedIn in worker.keys) for (token in worker.keys) {
+            val available = signedIn && token
+            val signedInArg = signedIn
+            val tokenArg = token
+            // Fish key wins over a Gemini key and over the worker.
+            assertEquals(
+                CloudTtsBackend.FISH_BYOK,
+                resolveCloudTtsBackend(
+                    settings = ReaderAiByokSettings(fishKey = "f", geminiKey = "g", ttsModel = FISH_TTS_MODEL_ID),
+                    isSignedIn = signedInArg,
+                    hasAuthToken = tokenArg,
+                    hasWorkerUrl = true,
+                ),
+            )
+            // Gemini key next.
+            assertEquals(
+                CloudTtsBackend.GEMINI_BYOK,
+                resolveCloudTtsBackend(
+                    settings = ReaderAiByokSettings(geminiKey = "g", ttsModel = GEMINI_TTS_MODEL_LITE_ID),
+                    isSignedIn = signedInArg,
+                    hasAuthToken = tokenArg,
+                    hasWorkerUrl = true,
+                ),
+            )
+            // No keys: the wallet-backed worker, and nothing without auth.
+            assertEquals(
+                if (available) CloudTtsBackend.WORKER else CloudTtsBackend.UNAVAILABLE,
+                resolveCloudTtsBackend(
+                    settings = ReaderAiByokSettings(ttsModel = FISH_TTS_MODEL_ID),
+                    isSignedIn = signedInArg,
+                    hasAuthToken = tokenArg,
+                    hasWorkerUrl = true,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `legacy live gemini model still resolves as a byok backend`() {
+        assertEquals(
+            CloudTtsBackend.GEMINI_BYOK,
+            resolveCloudTtsBackend(
+                settings = ReaderAiByokSettings(geminiKey = "g", ttsModel = GEMINI_CLOUD_TTS_MODEL_ID),
+                isSignedIn = false,
+                hasAuthToken = false,
+                hasWorkerUrl = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `a model with no matching key is not treated as byok`() {
+        // Fish model selected but only a Gemini key saved: Android falls
+        // through to the worker, it does not synthesize with the wrong key.
+        assertEquals(
+            CloudTtsBackend.UNAVAILABLE,
+            resolveCloudTtsBackend(
+                settings = ReaderAiByokSettings(geminiKey = "g", ttsModel = FISH_TTS_MODEL_ID),
+                isSignedIn = false,
+                hasAuthToken = false,
+                hasWorkerUrl = false,
+            ),
+        )
+    }
+
+    @Test
     fun `ai cost deducted formats dollars for wallet and credits for legacy`() {
         assertEquals("$0.03", formatAiCostDeducted(0.03, true))
         assertEquals("$0.05", formatAiCostDeducted(0.049, true))
@@ -956,5 +1205,41 @@ class ReaderExtrasModelsTest {
         assertEquals("45s", formatSpendGuardCountdown(45))
         assertEquals("3m 20s", formatSpendGuardCountdown(200))
         assertEquals("11h 05m", formatSpendGuardCountdown(39900))
+    }
+
+    @Test
+    fun `speaker id keeps catalog and fish voices and falls back otherwise`() {
+        assertEquals("Kore", normalizeReaderTtsSpeakerId("Kore"))
+        assertEquals("Kore", normalizeReaderTtsSpeakerId("  Kore "))
+        // Fish BYOK reference ids (32-char hex, dashed UUID) and worker aliases survive.
+        assertEquals(
+            "0123456789abcdef0123456789abcdef",
+            normalizeReaderTtsSpeakerId("0123456789abcdef0123456789abcdef"),
+        )
+        assertEquals(
+            "01234567-89ab-cdef-0123-456789abcdef",
+            normalizeReaderTtsSpeakerId("01234567-89ab-cdef-0123-456789abcdef"),
+        )
+        assertEquals("fish-ava", normalizeReaderTtsSpeakerId("fish-ava"))
+        // Anything else — a retired voice, blank, or an over-long id — is the default.
+        assertEquals(DEFAULT_CLOUD_TTS_SPEAKER_ID, normalizeReaderTtsSpeakerId("RetiredVoice"))
+        assertEquals(DEFAULT_CLOUD_TTS_SPEAKER_ID, normalizeReaderTtsSpeakerId("   "))
+        assertEquals(DEFAULT_CLOUD_TTS_SPEAKER_ID, normalizeReaderTtsSpeakerId(null))
+        assertEquals(DEFAULT_CLOUD_TTS_SPEAKER_ID, normalizeReaderTtsSpeakerId("fish-" + "a".repeat(80)))
+    }
+
+    @Test
+    fun `sanitized byok settings drop a speaker that is not in the catalog`() {
+        assertEquals("Zephyr", ReaderAiByokSettings(ttsSpeakerId = "Zephyr").sanitized().ttsSpeakerId)
+        assertEquals(DEFAULT_CLOUD_TTS_SPEAKER_ID, ReaderAiByokSettings(ttsSpeakerId = "").sanitized().ttsSpeakerId)
+        assertEquals(
+            DEFAULT_CLOUD_TTS_SPEAKER_ID,
+            ReaderAiByokSettings(ttsSpeakerId = "RetiredVoice").sanitized().ttsSpeakerId,
+        )
+        // A stored Fish id is still a legitimate BYOK voice and must not be reset.
+        assertEquals(
+            "0123456789abcdef0123456789abcdef",
+            ReaderAiByokSettings(ttsSpeakerId = "0123456789abcdef0123456789abcdef").sanitized().ttsSpeakerId,
+        )
     }
 }

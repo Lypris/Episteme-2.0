@@ -42,7 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -52,8 +52,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,7 +113,7 @@ fun AiHubBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val ttsController = rememberTtsController()
-    val ttsState by ttsController.ttsState.collectAsState()
+    val ttsState by ttsController.ttsState.collectAsStateWithLifecycle()
 
     LaunchedEffect(currentChapterIndex) {
         onClearSummary()
@@ -489,12 +489,12 @@ fun ManageCacheTab(bookTitle: String, summaryCacheManager: SummaryCacheManager, 
     } else {
         Column(modifier = Modifier.fillMaxSize()) {
             LazyColumn(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
-                items(cachedItems.size) { index ->
-                    val item = cachedItems[index]
+                items(cachedItems, key = { it.chapterIndex }) { item ->
                     var expanded by androidx.compose.runtime.remember { mutableStateOf(false) }
 
                     Column(modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
                         ListItem(
+                            leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.Sparkle, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.View)) },
                             headlineContent = {
                                 Text(
                                     text = item.chapterTitle,

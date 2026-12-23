@@ -16,7 +16,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.core.content.FileProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,7 +28,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
-import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class PdfAnnotationTest {
@@ -74,7 +72,16 @@ class PdfAnnotationTest {
         currentPdfFile?.let { if (it.exists()) it.delete() }
     }
 
+    /**
+     * Reveals the reader chrome and waits for the document to load.
+     *
+     * The top bar owns the `PageNumberIndicator`, and it is behind `showStandardBars`, which is false
+     * until the reader is tapped — so the contents do not exist in the tree until then.
+     */
     private fun waitForDocumentLoad() {
+        runCatching {
+            composeTestRule.onNodeWithTag("PdfVerticalScroll").performTouchInput { click(center) }
+        }
         composeTestRule.waitUntil(timeoutMillis = 15_000) {
             runCatching {
                 composeTestRule.onNodeWithTag("PageNumberIndicator").assertIsDisplayed()
@@ -88,8 +95,18 @@ class PdfAnnotationTest {
             .assertIsDisplayed()
             .performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithContentDescription(text(R.string.content_desc_close_edit_mode)).assertIsDisplayed()
+        closeEditMode().assertIsDisplayed()
     }
+
+    /**
+     * The dock's close control is rendered by shared (`SharedPdfAndroidAnnotationDock`), which
+     * asks for the Android key by name (`readerString("content_desc_close_edit_mode", …)`).
+     * `MainActivity` provides Android's resolver app-wide, so the key resolves to
+     * `R.string.content_desc_close_edit_mode` exactly; an exact match here is what proves the
+     * shared dock renders the app's copy rather than its own inline English fallback.
+     */
+    private fun closeEditMode() =
+        composeTestRule.onNodeWithContentDescription(text(R.string.content_desc_close_edit_mode))
 
     private fun tapOutsidePopup() {
         // Taps the center of the PDF viewer to dismiss popups
@@ -101,16 +118,9 @@ class PdfAnnotationTest {
 
     @Suppress("SameParameterValue")
     private fun copyAssetToCache(context: Context, assetName: String): Uri {
-        val uniqueName = "${UUID.randomUUID()}_$assetName"
-        val file = File(context.cacheDir, uniqueName)
+        val file = copyAssetToShareableCache(context, context, assetName)
         currentPdfFile = file
-        if (file.exists()) file.delete()
-        context.assets.open(assetName).use { inputStream ->
-            file.outputStream().use { outputStream ->
-                inputStream.copyTo(outputStream)
-            }
-        }
-        return FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
+        return shareableCacheUri(context, file)
     }
 
     // --- BASIC UI TESTS ---
@@ -124,7 +134,7 @@ class PdfAnnotationTest {
         composeTestRule.onNodeWithTag(dockTag(R.string.content_desc_highlighter)).assertIsDisplayed()
         composeTestRule.onNodeWithTag(dockTag(R.string.content_desc_eraser)).assertIsDisplayed()
 
-        composeTestRule.onNodeWithContentDescription(text(R.string.content_desc_close_edit_mode)).performClick()
+        closeEditMode().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithContentDescription(text(R.string.content_desc_toggle_editing_mode)).assertIsDisplayed()
     }
@@ -144,7 +154,7 @@ class PdfAnnotationTest {
         composeTestRule.onNodeWithTag(dockTag(R.string.content_desc_pen)).assertIsNotSelected()
 
         // 3. Exit Edit Mode
-        composeTestRule.onNodeWithContentDescription(text(R.string.content_desc_close_edit_mode)).performClick()
+        closeEditMode().performClick()
         composeTestRule.waitForIdle()
 
         // 4. Re-enter Edit Mode
@@ -184,9 +194,11 @@ class PdfAnnotationTest {
         // 2. Verify Popup Displayed
         composeTestRule.onNodeWithTag("ToolSettingsPopup").assertIsDisplayed()
 
-        // 3. Verify Pen Types exist
+        // 3. Verify Pen Types exist. The panel now lives in shared
+        // (SharedPdfAndroidToolSettingsPopup) and the pen group is FOUNTAIN_PEN / PEN / PENCIL —
+        // MARKER left it when the panel was ported.
         composeTestRule.onNodeWithTag("SettingsItem_FOUNTAIN_PEN").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("SettingsItem_MARKER").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("SettingsItem_PENCIL").assertIsDisplayed()
 
         // 4. Switch internal Pen Type
         composeTestRule.onNodeWithTag("SettingsItem_PENCIL").performClick()
@@ -287,7 +299,9 @@ class PdfAnnotationTest {
         composeTestRule.waitForIdle()
 
         // 2. Minimize (Eye icon)
-        composeTestRule.onNodeWithContentDescription(text(R.string.content_desc_toggle_visibility)).performClick()
+        // Resolved through the app-wide shared resolver, same as closeEditMode().
+        composeTestRule.onNodeWithContentDescription(text(R.string.content_desc_toggle_visibility))
+            .performClick()
         composeTestRule.waitForIdle()
 
         // 3. Verify Dock items are hidden

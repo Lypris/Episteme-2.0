@@ -22,13 +22,21 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import platform.posix.memcpy
 import kotlin.math.roundToInt
 
 internal fun extractIosPdfPresentation(book: BookItem): IosBookPresentation {
-    val path = book.path.resolveIosEpubSourcePath() ?: return IosBookPresentation()
+    // Scope spans the whole open/render/close; early returns inside must not
+    // leak it — withResolvedIosBookPath balances on every path.
+    return withResolvedIosBookPath(book.path) { path ->
+        extractIosPdfPresentationAtPath(book, path)
+    } ?: IosBookPresentation()
+}
+
+private fun extractIosPdfPresentationAtPath(book: BookItem, path: String): IosBookPresentation {
     IosPdfiumRuntime.ensureInitialized()
     val document = FPDF_LoadDocument(path, null) ?: return IosBookPresentation()
     try {
@@ -50,8 +58,10 @@ internal fun extractIosPdfPresentation(book: BookItem): IosBookPresentation {
         try {
             val pageWidth = FPDF_GetPageWidthF(page).toDouble().coerceAtLeast(1.0)
             val pageHeight = FPDF_GetPageHeightF(page).toDouble().coerceAtLeast(1.0)
-            val width = 480
-            val height = (width * pageHeight / pageWidth).roundToInt().coerceIn(1, 960)
+            val targetLongEdge = 1200
+            val scale = targetLongEdge / maxOf(pageWidth, pageHeight)
+            val width = (pageWidth * scale).roundToInt().coerceAtLeast(1)
+            val height = (pageHeight * scale).roundToInt().coerceAtLeast(1)
             val bitmap = FPDFBitmap_Create(width, height, 1) ?: return IosBookPresentation()
             try {
                 FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xFFFFFFFFu)
@@ -62,7 +72,7 @@ internal fun extractIosPdfPresentation(book: BookItem): IosBookPresentation {
                 pixels.usePinned { pinned -> memcpy(pinned.addressOf(0), buffer, pixels.size.convert()) }
                 val encoded = Image.makeRaster(
                     ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), pixels, stride,
-                ).encodeToData()
+                ).encodeToData(EncodedImageFormat.JPEG, 90)
                 return IosBookPresentation(readMetadata("Title"), readMetadata("Author"), encoded?.bytes)
             } finally {
                 FPDFBitmap_Destroy(bitmap)

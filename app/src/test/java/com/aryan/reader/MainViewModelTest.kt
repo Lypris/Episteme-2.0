@@ -18,6 +18,7 @@ import com.aryan.reader.paginatedreader.data.BookCacheDatabase
 import com.aryan.reader.pdf.data.PdfMetaDao
 import com.aryan.reader.pdf.data.PdfTextDao
 import com.aryan.reader.pdf.data.PdfTextDatabase
+import com.aryan.reader.pdf.data.VirtualPage
 import com.aryan.reader.tts.TtsController
 import com.aryan.reader.tts.TtsPlaybackManager
 import io.mockk.*
@@ -278,6 +279,25 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `setAppWinterThemeEnabled updates internal state and preferences`() = runTest(testDispatcher) {
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect {}
+        }
+
+        viewModel.setAppWinterThemeEnabled(false)
+
+        val disabled = viewModel.uiState.first { !it.appWinterThemeEnabled }
+        assertFalse(disabled.appWinterThemeEnabled)
+        verify { mockEditor.putBoolean("app_winter_theme_enabled", false) }
+
+        viewModel.setAppWinterThemeEnabled(true)
+
+        val enabled = viewModel.uiState.first { it.appWinterThemeEnabled }
+        assertTrue(enabled.appWinterThemeEnabled)
+        verify { mockEditor.putBoolean("app_winter_theme_enabled", true) }
+    }
+
+    @Test
     fun `setAppFontPreference persists app font preference`() = runTest(testDispatcher) {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect {}
@@ -394,23 +414,17 @@ class MainViewModelTest {
         val uriString = "content://books/one"
         val uri = mockUri(uriString)
         val locator = Locator(chapterIndex = 5, blockIndex = 77, charOffset = 14)
-        coEvery { anyConstructed<RecentFilesRepository>().getFileByUri(uriString) } returns RecentFileItem(
-            bookId = "book-1",
-            uriString = uriString,
-            type = FileType.EPUB,
-            displayName = "One.epub",
-            timestamp = 1L
-        )
+        coEvery { anyConstructed<RecentFilesRepository>().getBookIdByUri(uriString) } returns "book-1"
         coEvery {
             anyConstructed<RecentFilesRepository>().updateEpubReadingPosition(any(), any(), any(), any())
-        } just Runs
+        } returns true
 
         viewModel.saveEpubReadingPosition(uri, locator, "/4/2/6:14", 37.25f)
         testDispatcher.scheduler.advanceUntilIdle()
 
         coVerify {
             anyConstructed<RecentFilesRepository>().updateEpubReadingPosition(
-                uriString = uriString,
+                bookId = "book-1",
                 locator = locator,
                 cfiForWebView = "/4/2/6:14",
                 progress = 37.25f
@@ -428,6 +442,9 @@ class MainViewModelTest {
         } coAnswers {
             writes += secondArg<String>()
         }
+        coEvery {
+            anyConstructed<RecentFilesRepository>().getFileByBookId("stable-book")
+        } returns null
 
         viewModel.saveBookmarks(
             bookId = "stable-book",
@@ -448,20 +465,94 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `setRecentFilesLimit persists and limits visible home recents`() = runTest(testDispatcher) {
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            viewModel.uiState.collect {}
+    fun `saveBookmarks skips empty snapshot over persisted bookmarks but keeps real edits`() = runTest(testDispatcher) {
+        val writes = mutableListOf<String>()
+        val persistedJson = "[{\"pageIndex\":5,\"title\":\"Page 6\",\"totalPages\":10}]"
+        coEvery {
+            anyConstructed<RecentFilesRepository>().updateBookmarks("guarded-book", any())
+        } coAnswers {
+            writes += secondArg<String>()
         }
-        val first = recentFile("first", isRecent = true)
-        val second = recentFile("second", isRecent = true)
-        recentFilesFlow.value = listOf(first, second)
-        viewModel.uiState.first { it.rawLibraryFiles.size == 2 }
+        coEvery {
+            anyConstructed<RecentFilesRepository>().getFileByBookId("guarded-book")
+        } returns RecentFileItem(
+            bookId = "guarded-book",
+            uriString = "content://books/guarded",
+            type = FileType.PDF,
+            displayName = "Guarded.pdf",
+            timestamp = 1L,
+            bookmarksJson = persistedJson
+        )
 
-        viewModel.setRecentFilesLimit(1)
-        val state = viewModel.uiState.first { it.recentFiles.bookIds() == setOf("first") }
+        // Stale tab-switch snapshot must not wipe persisted bookmarks (#556).
+        viewModel.saveBookmarks(bookId = "guarded-book", bookmarksJson = "[]")
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), writes)
 
-        assertEquals(listOf("first"), state.recentFiles.map { it.bookId })
-        verify { mockEditor.putInt("recent_files_limit", 1) }
+        // A real new bookmark still persists.
+        val addedJson = "[{\"pageIndex\":5,\"title\":\"Page 6\",\"totalPages\":10},{\"pageIndex\":7,\"title\":\"Page 8\",\"totalPages\":10}]"
+        viewModel.saveBookmarks(bookId = "guarded-book", bookmarksJson = addedJson)
+        advanceUntilIdle()
+        assertEquals(listOf(addedJson), writes)
+    }
+
+    @Test
+    fun `addPage remaps persisted bookmarks when the reader snapshot is empty`() = runTest(testDispatcher) {
+        // The reader handed us no in-memory bookmarks (the async snapshot never
+        // landed); the page op must fall back to the DB row instead of dropping
+        // every bookmark.
+        val persistedJson = "[{\"pageIndex\":1,\"title\":\"Page 2\",\"totalPages\":3}]"
+        coEvery {
+            anyConstructed<RecentFilesRepository>().getFileByBookId("page-book")
+        } returns RecentFileItem(
+            bookId = "page-book",
+            uriString = "content://books/pages",
+            type = FileType.PDF,
+            displayName = "Pages.pdf",
+            timestamp = 1L,
+            bookmarksJson = persistedJson,
+        )
+
+        val result = viewModel.addPage(
+            bookId = "page-book",
+            currentLayout = listOf(VirtualPage.PdfPage(0), VirtualPage.PdfPage(1), VirtualPage.PdfPage(2)),
+            insertIndex = 1,
+            currentAnnotations = emptyMap(),
+            currentBookmarksJson = "",
+            referenceWidth = 600,
+            referenceHeight = 800,
+            blankPageId = "blank-1",
+            wasManuallyAdded = true,
+        )
+
+        // The page-index-1 bookmark now sits on display page 2.
+        assertTrue(result.bookmarksJson.contains("\"pageIndex\":2"))
+    }
+
+    @Test
+    fun `removePage remaps persisted bookmarks when the reader snapshot is empty`() = runTest(testDispatcher) {
+        val persistedJson = "[{\"pageIndex\":1,\"title\":\"Page 2\",\"totalPages\":3}]"
+        coEvery {
+            anyConstructed<RecentFilesRepository>().getFileByBookId("page-book")
+        } returns RecentFileItem(
+            bookId = "page-book",
+            uriString = "content://books/pages",
+            type = FileType.PDF,
+            displayName = "Pages.pdf",
+            timestamp = 1L,
+            bookmarksJson = persistedJson,
+        )
+
+        val result = viewModel.removePage(
+            bookId = "page-book",
+            currentLayout = listOf(VirtualPage.PdfPage(0), VirtualPage.PdfPage(1), VirtualPage.PdfPage(2)),
+            removeIndex = 0,
+            currentAnnotations = emptyMap(),
+            currentBookmarksJson = "",
+        )
+
+        // Removing display page 0 shifts the page-index-1 bookmark to page 0.
+        assertTrue(result.bookmarksJson.contains("\"pageIndex\":0"))
     }
 
     @Test
@@ -687,6 +778,37 @@ class MainViewModelTest {
             it.mainScreenStartPage == 0 && it.contextualActionItems.isEmpty()
         }
         assertTrue(homeState.contextualActionItems.isEmpty())
+    }
+
+    @Test
+    fun `navigateToFolderSync opens Library Beta folders section without a retired page index`() =
+        runTest(testDispatcher) {
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.uiState.collect {}
+            }
+
+            viewModel.navigateToFolderSync()
+
+            val state = viewModel.uiState.first {
+                it.unifiedLibrarySection ==
+                    com.aryan.reader.shared.ui.MobileUnifiedLibrarySection.FOLDERS.persistedValue
+            }
+            assertEquals(0, state.libraryScreenStartPage)
+        }
+
+    @Test
+    fun `opening a shelf no longer forces the retired library page index`() = runTest(testDispatcher) {
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect {}
+        }
+        shelvesFlow.value = listOf(shelfEntity("manual", "Manual"))
+        viewModel.uiState.first { it.shelves.any { shelf -> shelf.id == "manual" } }
+
+        viewModel.navigateToShelf("manual")
+
+        val state = viewModel.uiState.first { it.viewingShelfId == "manual" }
+        assertEquals(0, state.mainScreenStartPage)
+        assertEquals(0, state.libraryScreenStartPage)
     }
 
     @Test
@@ -924,6 +1046,40 @@ class MainViewModelTest {
         try {
             advanceUntilIdle()
             assertEquals(4, restored.uiState.value.unifiedLibrarySection)
+        } finally {
+            restored.clearForTest()
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun `tags unified library section survives restore`() = runTest(testDispatcher) {
+        val tagsSection = com.aryan.reader.shared.ui.MobileUnifiedLibrarySection.TAGS.persistedValue
+        every { mockPrefs.getInt(KEY_UNIFIED_LIBRARY_SECTION, 0) } returns tagsSection
+
+        val restored = TestMainViewModel(mockApplication)
+        try {
+            advanceUntilIdle()
+            assertEquals(tagsSection, restored.uiState.value.unifiedLibrarySection)
+        } finally {
+            restored.clearForTest()
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun `shelf list layout defaults to rows and survives restore`() = runTest(testDispatcher) {
+        assertTrue(viewModel.uiState.value.unifiedShelfListView)
+
+        viewModel.setUnifiedShelfListView(false)
+        verify { mockEditor.putBoolean(KEY_UNIFIED_LIBRARY_SHELF_LIST_VIEW, false) }
+
+        every { mockPrefs.getBoolean(KEY_UNIFIED_LIBRARY_SHELF_LIST_VIEW, true) } returns false
+
+        val restored = TestMainViewModel(mockApplication)
+        try {
+            advanceUntilIdle()
+            assertFalse(restored.uiState.value.unifiedShelfListView)
         } finally {
             restored.clearForTest()
             testDispatcher.scheduler.advanceUntilIdle()
@@ -1181,9 +1337,7 @@ class MainViewModelTest {
             .shelves.first { it.id == "manual" }
 
         viewModel.onShelfClick(manualShelf)
-        val state = viewModel.uiState.first {
-            it.viewingShelfId == "manual" && it.mainScreenStartPage == 2 && it.libraryScreenStartPage == 1
-        }
+        val state = viewModel.uiState.first { it.viewingShelfId == "manual" }
 
         assertEquals("manual", state.viewingShelfId)
     }
@@ -1197,9 +1351,7 @@ class MainViewModelTest {
         viewModel.uiState.first { it.shelves.any { shelf -> shelf.id == "manual" } }
 
         viewModel.navigateToShelf("manual")
-        val shelfState = viewModel.uiState.first {
-            it.viewingShelfId == "manual" && it.mainScreenStartPage == 2 && it.libraryScreenStartPage == 1
-        }
+        val shelfState = viewModel.uiState.first { it.viewingShelfId == "manual" }
         assertEquals("manual", shelfState.viewingShelfId)
 
         viewModel.unselectShelf()

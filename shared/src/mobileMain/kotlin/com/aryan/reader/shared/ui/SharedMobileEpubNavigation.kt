@@ -58,13 +58,22 @@ import com.aryan.reader.shared.ReaderSearchFocusDelayMillis
 import com.aryan.reader.shared.HighlightColor
 import com.aryan.reader.shared.HighlightStyle
 import com.aryan.reader.shared.UserHighlight
+import com.aryan.reader.shared.fillCssColor
 import com.aryan.reader.shared.readerWordStartMatchOffsets
+import com.aryan.reader.shared.readerSearchHtmlToText
+import com.aryan.reader.shared.readerSearchMatchQuote
+import com.aryan.reader.paginatedreader.readerSearchMatchIndex
+import com.aryan.reader.paginatedreader.readerSearchTarget
+import com.aryan.reader.paginatedreader.readerSearchTextBlocksFromSemanticBlocks
 import com.aryan.reader.shared.reader.ReaderHtmlDocumentBuilder
 import com.aryan.reader.shared.reader.ReaderPage
 import com.aryan.reader.shared.reader.ReaderSettings
 import com.aryan.reader.shared.reader.SharedEpubBook
 import com.aryan.reader.shared.reader.SharedEpubTocEntry
+import com.aryan.reader.shared.reader.SharedMediaOverlayProjection
 import com.aryan.reader.shared.reader.findElementOffset
+import com.aryan.reader.shared.reader.normalizeMobileEpubPath
+import com.aryan.reader.shared.reader.percentDecodeMobileEpubPath
 import com.aryan.reader.paginatedreader.SemanticTextBlock
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
@@ -88,12 +97,20 @@ internal fun SharedMobileEpubSearchOverlay(
     onShowResultsChange: (Boolean) -> Unit,
     onResultClick: (SharedMobileEpubSearchResult) -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /**
+     * Library deep-links open search with the query pre-loaded; popping the
+     * keyboard unprompted on open is wrong, so hosts pass false there.
+     * Manual opens keep the default. Keyed on Unit: a consumed deep-link
+     * flipping the flag later does not refocus a composed field.
+     */
+    autoFocus: Boolean = true,
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) {
+        if (!autoFocus) return@LaunchedEffect
         delay(ReaderSearchFocusDelayMillis)
         focusRequester.requestFocus()
     }
@@ -169,6 +186,7 @@ internal fun SharedMobileEpubSearchOverlay(
                         LazyColumn(Modifier.fillMaxSize()) {
                             items(results) { result ->
                                 ListItem(
+                                    leadingContent = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Search, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.View)) },
                                     headlineContent = {
                                         Text(result.chapterTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     },
@@ -225,8 +243,17 @@ internal fun SharedMobileEpubSearchNavigation(current: Int, total: Int, onPrevio
     }
 }
 
+/**
+ * EPUB/PDF-style jump history bar (back / clear / forward).
+ *
+ * Public because Android's `EpubJumpHistoryBar` delegates here; the host keeps the visibility
+ * animation (`AnimatedVisibility` + its own motion policy) and passes its labels in. The
+ * accessibility labels are Android's (`content_desc_jump_back`/`content_desc_jump_forward` for the
+ * arrows, `action_clear` for the clear icon) rather than the older `reader_jump_*`/
+ * `desktop_clear_jump_history` pair, per the standing rule that Android is the benchmark.
+ */
 @Composable
-internal fun SharedMobileEpubJumpHistoryBar(
+fun SharedMobileEpubJumpHistoryBar(
     backLabel: String?,
     forwardLabel: String?,
     onBack: () -> Unit,
@@ -246,7 +273,7 @@ internal fun SharedMobileEpubJumpHistoryBar(
             TextButton(onClick = onBack, enabled = backLabel != null, modifier = Modifier.weight(1f)) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = readerString("reader_jump_back", "Jump back"),
+                    contentDescription = readerString("content_desc_jump_back", "Jump Back"),
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(4.dp))
@@ -255,10 +282,7 @@ internal fun SharedMobileEpubJumpHistoryBar(
             TextButton(onClick = onClear, modifier = Modifier.weight(1f)) {
                 Icon(
                     Icons.Default.Close,
-                    contentDescription = readerString(
-                        "desktop_clear_jump_history",
-                        "Clear jump history",
-                    ),
+                    contentDescription = readerString("action_clear", "Clear"),
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(4.dp))
@@ -269,7 +293,7 @@ internal fun SharedMobileEpubJumpHistoryBar(
                 Spacer(Modifier.width(4.dp))
                 Icon(
                         Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = readerString("reader_jump_forward", "Jump forward"),
+                        contentDescription = readerString("content_desc_jump_forward", "Jump Forward"),
                         modifier = Modifier.size(16.dp),
                     )
             }
@@ -281,9 +305,9 @@ internal fun ReaderLocator.mobileEpubJumpLabel(book: SharedEpubBook?): String {
     val chapter = chapterIndex
     return if (chapter != null) {
         book?.chapters?.getOrNull(chapter)?.title?.takeIf(String::isNotBlank)
-            ?: "Chapter ${chapter + 1}"
+            ?: com.aryan.reader.shared.ui.whitebear.wbText("wb_up_chapter_n", "Chapter %1\$d", chapter + 1)
     } else if (pageIndex != null) {
-        "Page ${pageIndex + 1}"
+        com.aryan.reader.shared.ui.whitebear.wbText("wb_up_page_n", "Page %1\$d", pageIndex + 1)
     } else {
         "Location"
     }
@@ -300,6 +324,12 @@ internal data class SharedMobileEpubSearchResult(
     val matchIndexInSnippet: Int = -1,
     /** Length of the matched span inside [snippet]. */
     val matchLengthInSnippet: Int = 0,
+    /**
+     * Whitespace-collapsed context around the match, used to re-find this exact
+     * occurrence when the chunk text and the painted text diverge (Android
+     * parity: `SearchResult.matchQuote`).
+     */
+    val matchQuote: String = "",
 )
 internal data class SharedMobileEpubLink(val href: String, val chapterHref: String?)
 internal data class SharedMobileEpubActiveToc(val href: String, val fragmentId: String?)
@@ -406,6 +436,20 @@ internal fun String.sharedMobileEpubSelectionShiftMessageOrNull(): String? {
 }
 
 /**
+ * Generic `{"message": ...}` trace payload (readerDesktopPositionTraceLog and
+ * siblings). Forwarded to native logs only while the EPUB restore guard is
+ * armed, so scroll-trace volume stays bounded to the restore window.
+ */
+internal fun String.sharedMobileEpubTraceMessageOrNull(): String? {
+    return runCatching { SharedMobileEpubJson.parseToJsonElement(this).jsonObject }
+        .getOrNull()
+        ?.get("message")
+        ?.jsonPrimitive
+        ?.contentOrNull
+        ?.takeIf(String::isNotBlank)
+}
+
+/**
  * Android parity (ChapterWebView restoreHighlights): the authoritative highlight list
  * is pushed into the WebView via window.readerApplyHighlights instead of reloading the
  * document. The JSON shape matches what the shared selection script's
@@ -426,6 +470,19 @@ internal fun sharedMobileEpubHighlightsApplyScript(highlights: List<UserHighligh
             append(",\"colorId\":").append(JsonPrimitive(highlight.color.id))
             append(",\"style\":").append(JsonPrimitive(highlight.style.id))
             highlight.colorArgb?.let { append(",\"colorArgb\":").append(it.toLong()) }
+            // The tone every other surface fills with, alpha included, and sent for every highlight
+            // whether or not it carries an ARGB. Without it the WebView derives the colour from
+            // colorArgb and emits `#RRGGBB`, which has no alpha: a highlight created from the
+            // stylesheet looked tinted, and the same highlight turned opaque the moment it was
+            // recoloured. readerUserHighlightPaintColor prefers this value when it is present.
+            append(",\"fillCss\":").append(JsonPrimitive(highlight.fillCssColor()))
+            // The note mark is drawn by the document, so it has to be told which highlights carry a
+            // note. Its colour is fixed in the document (HIGHLIGHT_NOTE_MARK_CSS_COLOR), not carried
+            // here: a mark coloured by its own highlight is invisible on a yellow one. The note text
+            // itself never leaves the app.
+            if (!highlight.note.isNullOrBlank()) {
+                append(",\"hasNote\":true")
+            }
             append(",\"chapterIndex\":").append(highlight.chapterIndex)
             append(",\"locator\":{")
             val locator = highlight.locator
@@ -460,12 +517,32 @@ internal fun SharedEpubBook.searchMobileEpub(
     pages: List<ReaderPage>,
 ): List<SharedMobileEpubSearchResult> {
     val needle = query.trim()
+    if (needle.isEmpty()) return emptyList()
     return buildList {
         chapters.forEachIndexed { chapterIndex, chapter ->
-            val chapterOffsets = readerWordStartMatchOffsets(chapter.plainText, query)
+            // Two text spaces on purpose: snippets and the in-chunk ordinal come
+            // from the chunk markup the WebView renders, while the locator has to
+            // be expressed in the paginator's own block text. `ReaderPage`
+            // offsets are `SemanticTextBlock.startCharOffsetInSource`, a
+            // different space from `chapter.plainText`, so resolving the hit
+            // there (ordinal first, quote when the texts drifted) is what makes
+            // the page number and the deep link land on the match.
+            val paginatorBlocks = readerSearchTextBlocksFromSemanticBlocks(chapter.semanticBlocks)
+            val plainTextOffsets = if (paginatorBlocks.isEmpty()) {
+                readerWordStartMatchOffsets(chapter.plainText, query)
+            } else {
+                emptyList()
+            }
+            // One scan per chapter: every hit in it resolves against the same
+            // matches instead of rescanning the chapter per hit.
+            val chapterMatchIndex = if (paginatorBlocks.isEmpty()) {
+                null
+            } else {
+                readerSearchMatchIndex(paginatorBlocks, query)
+            }
             var chapterOccurrence = 0
             ReaderHtmlDocumentBuilder.verticalChapterChunks(this@searchMobileEpub, chapterIndex).forEachIndexed { chunkIndex, html ->
-                val text = html.mobileEpubPlainText()
+                val text = readerSearchHtmlToText(html)
                 readerWordStartMatchOffsets(text, query).forEachIndexed { chunkOccurrence, found ->
                     val snippetStart = (found - 35).coerceAtLeast(0)
                     val snippetEnd = (found + needle.length + 35).coerceAtMost(text.length)
@@ -477,7 +554,17 @@ internal fun SharedEpubBook.searchMobileEpub(
                     val matchInSnippet = (found - snippetStart)
                         .minus(rawSnippet.length - rawSnippet.trimStart().length)
                         .coerceIn(0, trimmedSnippet.length)
-                    val sourceOffset = chapterOffsets.getOrNull(chapterOccurrence)
+                    val matchQuote = readerSearchMatchQuote(text, found, needle.length)
+
+                    val paginatorTarget = chapterMatchIndex?.let { index ->
+                        readerSearchTarget(
+                            index = index,
+                            occurrenceIndexInLocation = chapterOccurrence,
+                            matchQuote = matchQuote,
+                        )
+                    }
+                    val sourceOffset = paginatorTarget?.charOffsetInSource
+                        ?: plainTextOffsets.getOrNull(chapterOccurrence)
                     val page = sourceOffset?.let { offset ->
                         pages.firstOrNull {
                             it.chapterIndex == chapterIndex &&
@@ -488,7 +575,7 @@ internal fun SharedEpubBook.searchMobileEpub(
                     add(
                         SharedMobileEpubSearchResult(
                             chapterIndex = chapterIndex,
-                            chapterTitle = chapter.title.ifBlank { "Chapter ${chapterIndex + 1}" },
+                            chapterTitle = chapter.title.ifBlank { com.aryan.reader.shared.ui.whitebear.wbText("wb_up_chapter_n", "Chapter %1\$d", chapterIndex + 1) },
                             chunkIndex = chunkIndex,
                             occurrenceIndex = chunkOccurrence,
                             snippet = trimmedSnippet,
@@ -496,11 +583,13 @@ internal fun SharedEpubBook.searchMobileEpub(
                             matchLengthInSnippet = needle.length
                                 .coerceAtMost(trimmedSnippet.length - matchInSnippet)
                                 .coerceAtLeast(0),
+                            matchQuote = matchQuote,
                             locator = ReaderLocator(
                                 chapterIndex = chapterIndex,
                                 chapterId = chapter.id,
                                 href = chapter.baseHref,
                                 pageIndex = page?.pageIndex,
+                                blockIndex = paginatorTarget?.blockIndex,
                                 startOffset = sourceOffset ?: page?.startOffset ?: 0,
                                 endOffset = sourceOffset?.plus(needle.length)
                                     ?: page?.startOffset
@@ -515,13 +604,6 @@ internal fun SharedEpubBook.searchMobileEpub(
         }
     }
 }
-
-internal fun String.mobileEpubPlainText(): String =
-    replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("<[^>]+>"), " ")
-        .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-        .replace(Regex("\\s+"), " ").trim()
 
 internal fun JsonObject.toMobileEpubLocator(): ReaderLocator {
     fun int(name: String): Int? = get(name)?.jsonPrimitive?.intOrNull
@@ -617,14 +699,29 @@ internal fun sharedMobileEpubActiveTocScript(book: SharedEpubBook, chapterIndex:
 
 internal fun ReaderPage.toMobileEpubLocator(book: SharedEpubBook?): ReaderLocator {
     val chapter = book?.chapters?.getOrNull(chapterIndex)
-    val textBlock = semanticBlocks
+    // Android benchmark (LocatorConverter.getCfiFromLocator +
+    // semanticCfiForBlock): the CFI keeps the intra-block offset of the page
+    // start, not a constant `:0`. Emitting `:0` collapsed every page that
+    // starts mid-block onto the block head, which read as inaccurate resume /
+    // TTS / highlight positions vs Android.
+    val textBlocks = semanticBlocks
         .flatMap { it.flattenForLocator() }
         .filterIsInstance<SemanticTextBlock>()
-        .firstOrNull { it.text.isNotBlank() }
-    val localCharOffset = 0
-    val androidStyleCfi = textBlock?.cfi
-        ?.takeIf { it.startsWith("/") }
-        ?.let { "$it:$localCharOffset" }
+        .filter { it.text.isNotBlank() }
+    val textBlock = textBlocks.firstOrNull { block ->
+        val end = block.startCharOffsetInSource + block.text.length
+        end > startOffset
+    } ?: textBlocks.firstOrNull()
+    val androidStyleCfi = textBlock?.let { block ->
+        val base = block.cfi?.takeIf { it.startsWith("/") } ?: return@let null
+        // Keep the explicit `:offset` suffix (including `:0`) so emitted
+        // locators stay byte-stable with previously persisted CFIs; the
+        // value now carries the real intra-block offset instead of a
+        // constant 0.
+        val local = (startOffset - block.startCharOffsetInSource)
+            .coerceIn(0, block.text.length)
+        "$base:$local"
+    }
     return ReaderLocator(
         chapterIndex = chapterIndex,
         chapterId = chapter?.id,
@@ -634,7 +731,9 @@ internal fun ReaderPage.toMobileEpubLocator(book: SharedEpubBook?): ReaderLocato
         endOffset = startOffset,
         textQuote = text.take(120),
         blockIndex = textBlock?.blockIndex,
-        charOffset = textBlock?.startCharOffsetInSource,
+        // Null when no semantic block backs the page (plain-text fallback);
+        // otherwise the absolute page-start offset (Android Locator parity).
+        charOffset = textBlock?.let { startOffset },
         cfi = androidStyleCfi
     )
 }
@@ -658,7 +757,8 @@ internal fun sharedMobileEpubNavigationScript(
     locator: ReaderLocator,
     fragment: String?,
     targetChunkIndex: Int?,
-    targetChunkHtml: String?
+    targetChunkHtml: String?,
+    preferExact: Boolean = false
 ): String {
     val locatorJson = buildJsonObject {
         locator.chapterIndex?.let { put("chapterIndex", it) }
@@ -687,7 +787,42 @@ internal fun sharedMobileEpubNavigationScript(
     }
     val needsChunkWait = targetChunkIndex != null && targetChunkHtml != null &&
         targetChunkHtml.length > ReaderHtmlDocumentBuilder.MaxInlineVirtualChunkChars
-    val scrollBody = """
+    // A reopen restore must never scroll approximately: the document is still
+    // settling (the chapter can be collapsed to its intrinsic size until it is
+    // rendered), so a ratio or host_top scroll against that document parks on
+    // the chapter top and overwrites the exact landing the boot anchor and the
+    // retry loop already achieved (observed: exact_range at 3166px, then
+    // content_ratio at 528px of a 569px document, then chapter start). Android
+    // parity: scrollToCfi retries the exact target and only falls back when it
+    // genuinely cannot resolve. preferExact therefore retries exact-only and
+    // never approximates; explicit user navigations keep their immediate
+    // approximate feedback as the last step of the retry budget.
+    val scrollBody = if (preferExact) {
+        """
+          if (fragment) {
+            var chapter = null;
+            if (locator.chapterIndex !== undefined && locator.chapterIndex !== null) {
+              chapter = document.querySelector('[data-reader-chapter-index="' + locator.chapterIndex + '"]');
+            }
+            var target = null;
+            var candidates = (chapter || document).querySelectorAll('[id]');
+            for (var index = 0; index < candidates.length; index++) {
+              if (candidates[index].id === fragment) { target = candidates[index]; break; }
+            }
+            if (target) {
+              target.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'auto' });
+              return true;
+            }
+          }
+          if (window.readerScrollToLocator) {
+            try {
+              if (window.readerScrollToLocator(locator, { source: 'ios_mobile', exactOnly: true })) return true;
+            } catch (_) {}
+          }
+          return false;
+        """.trimIndent()
+    } else {
+        """
           if (fragment) {
             var chapter = null;
             if (locator.chapterIndex !== undefined && locator.chapterIndex !== null) {
@@ -710,9 +845,19 @@ internal fun sharedMobileEpubNavigationScript(
             } catch (_) {}
           }
           return false;
-    """.trimIndent()
-    return if (needsChunkWait) {
-        """
+        """.trimIndent()
+    }
+    // Both branches retry: a skipped exact scroll (target chunk still
+    // streaming in, chapter not rendered yet) must keep polling instead of
+    // giving up after one attempt, which is what an undefined return value
+    // used to do.
+    val exactRetryLimit = if (needsChunkWait) 40 else 8
+    val fallbackScroll = if (preferExact) {
+        "readerDesktopPositionTraceLog('event=web_navigation_exact_unresolved ' + readerLocatorTrace(locator));"
+    } else {
+        "try { if (window.readerScrollToLocator && !window.readerScrollToLocator(locator, { source: 'ios_mobile_fallback' })) { } } catch (_) {}"
+    }
+    return """
         (function () {
           var locator = $locatorJson;
           var fragment = $fragmentJson;
@@ -727,20 +872,55 @@ internal fun sharedMobileEpubNavigationScript(
             try {
               if (attempt()) { window.clearInterval(timer); return; }
             } catch (_) {}
-            if (tries >= 40) window.clearInterval(timer);
+            if (tries >= $exactRetryLimit) {
+              window.clearInterval(timer);
+              $fallbackScroll
+            }
           }, 125);
         })();
         """.trimIndent()
+}
+
+/**
+ * The narration band, for the WebView vertical surface.
+ *
+ * Its own bridge function rather than a variant of [sharedMobileEpubTtsNavigationScript] because the
+ * two paint through deliberately different machinery: the read-aloud path repaints a stored
+ * highlight by quote and cfi, while a media overlay anchor is resolved from the same parse that
+ * produced the blocks and so is exact by construction — reaching for the quote repair there would
+ * hide a genuinely wrong offset behind a fuzzy match.
+ *
+ * A null projection clears the band, which is what ends a narration run: without the explicit clear
+ * the last narrated line would stay painted after the audio stopped.
+ */
+internal fun sharedMobileEpubMediaOverlayFragmentScript(
+    projection: SharedMediaOverlayProjection?
+): String {
+    // The chapter comes from the projection rather than the fragment: a fragment is offsets in *a*
+    // chapter, and only the projection knows which one.
+    val chapterIndex = projection?.chapterIndex
+    val fragment = projection?.fragment
+    val fragmentJson = if (chapterIndex != null && fragment != null) {
+        buildJsonObject {
+            put("chapterIndex", chapterIndex)
+            put("startOffset", fragment.startAbs)
+            put("endOffset", fragment.endAbs)
+            fragment.blockCfi?.let { put("cfi", it) }
+        }.toString()
     } else {
-        """
-        (function () {
-          var locator = $locatorJson;
-          var fragment = $fragmentJson;
-          $chunkInjection
-        $scrollBody
-        })();
-        """.trimIndent()
+        "null"
     }
+    // Always ask, and let the script measure. Android's WebView path asks only on a chapter change
+    // (`EpubReaderScreen.kt:1997`), because it anchors by element id and has no offsets to measure
+    // against, so a chapter change is the only evidence it has. This path carries the real fragment,
+    // and `mediaOverlayFragmentNeedsFollowScroll` compares it against the actual viewport — the same
+    // answer the native surfaces reach by comparing against the page. Asking only on a chapter change
+    // here would be the approximation where the measurement is available.
+    //
+    // Followable is exactly what was sent: the script scrolls by the fragment's own chapter, so a
+    // request without one has nothing to scroll to.
+    val follow = fragmentJson != "null"
+    return "if (window.readerSetMediaOverlayFragment) window.readerSetMediaOverlayFragment($fragmentJson, $follow);"
 }
 
 internal fun sharedMobileEpubTtsNavigationScript(locator: ReaderLocator?): String {
@@ -757,6 +937,27 @@ internal fun sharedMobileEpubTtsNavigationScript(locator: ReaderLocator?): Strin
     return "if (window.readerSetTtsLocator) window.readerSetTtsLocator($locatorJson, true);"
 }
 
+/**
+ * The playback band for the WebView surface: whichever engine is speaking, and nothing if neither is.
+ *
+ * One function because the choice of engine is a single decision with a single answer, and it is
+ * already answered once for the native surfaces by `playbackHighlights`. Starting read-aloud stops a
+ * media overlay and the other way round — the arbiter guarantees only one engine holds the audio — so
+ * at most one of these can be non-null, and picking the same one here keeps the two surfaces from
+ * disagreeing about who owns the highlight.
+ *
+ * This exists because a band is not a navigation. The scripts it composes used to ride
+ * `navigationScript`, which the WebView only evaluates when `navigationRequestId` changes — a page
+ * turn, a chapter change, a session end. A band moves several times a second and none of those are
+ * navigation, so the paint was requested once per chapter load, when the projection was still null,
+ * and never again: no band, on any clip, in either engine.
+ */
+internal fun sharedMobileEpubPlaybackBandScript(
+    mediaOverlayProjection: SharedMediaOverlayProjection?,
+    ttsLocator: ReaderLocator?
+): String = mediaOverlayProjection?.let { sharedMobileEpubMediaOverlayFragmentScript(it) }
+    ?: sharedMobileEpubTtsNavigationScript(ttsLocator)
+
 internal fun sharedMobileEpubSearchNavigationScript(result: SharedMobileEpubSearchResult, query: String, chunkHtml: String?): String {
     val injection = when {
         chunkHtml == null -> ""
@@ -766,29 +967,116 @@ internal fun sharedMobileEpubSearchNavigationScript(result: SharedMobileEpubSear
             "if(window.readerVirtualization&&window.readerVirtualization.requestChunk)window.readerVirtualization.requestChunk(${result.chunkIndex});"
     }
     val needsWait = chunkHtml != null && chunkHtml.length > ReaderHtmlDocumentBuilder.MaxInlineVirtualChunkChars
+    val chunkSelector = "[data-reader-chunk-index='" + result.chunkIndex + "']"
+    // Same matcher as Android's WebView script and as the Kotlin searcher:
+    // flatten the chunk (whitespace runs collapsed, one space at every block
+    // boundary), match word starts, then pick the occurrence by ordinal and,
+    // when the painted text drifted from the searched text, by the hit's quote.
     val highlightBody = """
-          var chunk=document.querySelector('[data-reader-chunk-index="${result.chunkIndex}"]');
+          var chunk=document.querySelector(${JsonPrimitive(chunkSelector)});
           var query=${JsonPrimitive(query)};
+          var quote=${JsonPrimitive(result.matchQuote)};
           document.querySelectorAll('.reader-ios-search-hit').forEach(function(hit){
             var parent=hit.parentNode; while(hit.firstChild)parent.insertBefore(hit.firstChild,hit); parent.removeChild(hit); parent.normalize();
           });
           if(!chunk||!chunk.innerHTML.trim())return false;
-          var walker=document.createTreeWalker(chunk,NodeFilter.SHOW_TEXT);
-          var node,occurrence=0,target=null,needle=query.toLocaleLowerCase();
-          while((node=walker.nextNode())&&!target){
-            var value=node.nodeValue||'',lower=value.toLocaleLowerCase(),from=0,found;
-            while((found=lower.indexOf(needle,from))>=0){
-              var wordStart=found===0||!/[\p{L}\p{N}]/u.test(lower.charAt(found-1));
-              if(wordStart){
-                if(occurrence===${result.occurrenceIndex}){
-                  var range=document.createRange(); range.setStart(node,found); range.setEnd(node,found+needle.length);
-                  var mark=document.createElement('mark'); mark.className='reader-ios-search-hit';
-                  mark.style.background='#ffdf5d'; mark.style.color='inherit'; range.surroundContents(mark); target=mark; break;
-                }
-                occurrence++;
-              }
-              from=found+Math.max(1,needle.length);
+          var boundary={address:1,article:1,aside:1,blockquote:1,br:1,caption:1,dd:1,div:1,dl:1,dt:1,figcaption:1,figure:1,footer:1,h1:1,h2:1,h3:1,h4:1,h5:1,h6:1,header:1,hr:1,li:1,main:1,nav:1,ol:1,p:1,pre:1,section:1,table:1,td:1,th:1,tr:1,ul:1};
+          var skipped={script:1,style:1,noscript:1,template:1};
+          var wordChar=/[\p{L}\p{N}]/u;
+          var chars=[],nodes=[],offsets=[],lastWasSpace=true;
+          function pushSpace(){
+            if(!chars.length||lastWasSpace){lastWasSpace=true;return;}
+            chars.push(' ');nodes.push(null);offsets.push(-1);lastWasSpace=true;
+          }
+          function appendText(node){
+            var value=node.nodeValue||'';
+            for(var i=0;i<value.length;i++){
+              var ch=value.charAt(i);
+              if(/\s/.test(ch)){pushSpace();continue;}
+              chars.push(ch);nodes.push(node);offsets.push(i);lastWasSpace=false;
             }
+          }
+          function visit(node){
+            if(!node)return;
+            if(node.nodeType===3){appendText(node);return;}
+            if(node.nodeType===1){
+              var tag=(node.tagName||'').toLowerCase();
+              if(skipped[tag])return;
+              if(tag==='br'){pushSpace();return;}
+              var kids=node.childNodes;
+              for(var k=0;k<kids.length;k++)visit(kids[k]);
+              if(boundary[tag])pushSpace();
+              return;
+            }
+            var others=node.childNodes||[];
+            for(var o=0;o<others.length;o++)visit(others[o]);
+          }
+          visit(chunk);
+          var text=chars.join('');
+          var lowerText=text.toLowerCase();
+          var needle=query.trim().toLowerCase();
+          var starts=[],from=0;
+          while(needle&&from<=lowerText.length-needle.length){
+            var located=lowerText.indexOf(needle,from);
+            if(located<0)break;
+            if(located===0||!wordChar.test(text.charAt(located-1)))starts.push(located);
+            from=located+1;
+          }
+          var ordinal=${result.occurrenceIndex};
+          var compactQuote=String(quote||'').toLowerCase().replace(/\s+/g,'');
+          if(compactQuote){
+            var compact='',compactToSource=[];
+            for(var c=0;c<text.length;c++){
+              var cc=text.charAt(c);
+              if(/\s/.test(cc))continue;
+              compactToSource.push(c);compact+=cc.toLowerCase();
+            }
+            var quoteSpan=compactQuote.length,best=-1,bestDistance=Number.MAX_VALUE;
+            var qFrom=0;
+            while(qFrom<=compact.length-compactQuote.length){
+              var qFound=compact.indexOf(compactQuote,qFrom);
+              if(qFound<0)break;
+              var qStart=compactToSource[qFound],qEnd=qStart+quoteSpan;
+              for(var m=0;m<starts.length;m++){
+                if(starts[m]<qStart)continue;
+                if(starts[m]>qEnd)break;
+                var distance=Math.abs(m-ordinal);
+                if(distance<bestDistance){bestDistance=distance;best=m;}
+              }
+              qFrom=qFound+compactQuote.length;
+            }
+            if(best>=0)ordinal=best;
+          }
+          if(starts.length&&(ordinal<0||ordinal>=starts.length))ordinal=starts.length-1;
+          var target=null;
+          if(starts.length){
+            var matchStart=starts[Math.max(0,ordinal)],matchEnd=matchStart+needle.length;
+            var groups=[];
+            for(var g=matchStart;g<matchEnd&&g<nodes.length;g++){
+              var groupNode=nodes[g];
+              if(!groupNode)continue;
+              var lastGroup=groups[groups.length-1];
+              if(lastGroup&&lastGroup.node===groupNode){lastGroup.end=offsets[g]+1;}
+              else{groups.push({node:groupNode,start:offsets[g],end:offsets[g]+1});}
+            }
+            var leading=groups[0];
+            groups.sort(function(a,b){return b.start-a.start;});
+            groups.forEach(function(group){
+              var owner=group.node;
+              if(!owner||!owner.parentNode)return;
+              var value=owner.nodeValue||'';
+              var start=Math.max(0,Math.min(group.start,value.length));
+              var end=Math.max(start,Math.min(group.end,value.length));
+              if(end<=start)return;
+              var after=owner.splitText(start);
+              after.splitText(end-start);
+              var mark=document.createElement('mark');
+              mark.className='reader-ios-search-hit';
+              mark.style.background='#ffdf5d'; mark.style.color='inherit';
+              after.parentNode.replaceChild(mark,after);
+              mark.appendChild(after);
+              if(group===leading)target=mark;
+            });
           }
           (target||chunk).scrollIntoView({block:'center',behavior:'auto'});
           return true;
@@ -813,7 +1101,6 @@ internal fun sharedMobileEpubSearchNavigationScript(result: SharedMobileEpubSear
         """.trimIndent()
     }
 }
-
 
 
 

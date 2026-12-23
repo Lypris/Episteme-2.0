@@ -40,7 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -152,7 +152,6 @@ fun PdfSplitReaderScreen(
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP -> {
                     isAppActive = false
-                    if (event == Lifecycle.Event.ON_STOP) ttsController.stop()
                 }
                 else -> Unit
             }
@@ -837,6 +836,15 @@ private fun PdfSplitDocumentPane(
             } == true
         }
     }
+    // The available list is summary-projected and never carries bookmarks;
+    // fetch the full row so the pane's reader opens with its saved bookmarks.
+    var fullRow by remember(document.bookId, document.uriString) {
+        mutableStateOf<RecentFileItem?>(null)
+    }
+    LaunchedEffect(document.bookId, document.uriString) {
+        fullRow = viewModel.getRecentFileSnapshot(document.bookId)
+    }
+    val effectiveBookmarksJson = fullRow?.bookmarksJson ?: item?.bookmarksJson
     // 白い熊, 2026-09-25: the pane opens the book through the same resolver the library does, so
     // a folder whose grant the freeze cycle took still opens in a split pane.
     val paneContext = LocalContext.current
@@ -890,7 +898,7 @@ private fun PdfSplitDocumentPane(
                     PdfViewerScreen(
                         pdfUri = resolvedPdfUri,
                         initialPage = item.lastPage,
-                        initialBookmarksJson = item.bookmarksJson,
+                        initialBookmarksJson = effectiveBookmarksJson,
                         isProUser = isProUser,
                         // The pane's reader back arrow removes the pane from the
                         // split workspace (the pane header was removed to give
@@ -913,7 +921,7 @@ private fun PdfSplitDocumentPane(
                         pdfUri = resolvedPdfUri,
                         sessionId = document.sessionId,
                         initialPage = item.lastPage,
-                        initialBookmarksJson = item.bookmarksJson,
+                        initialBookmarksJson = effectiveBookmarksJson,
                     ),
                     isPaneFocused = isFocused,
                 )
@@ -967,6 +975,7 @@ internal fun PdfSplitPdfPicker(
                 LazyColumn {
                     items(availablePdfs, key = { it.bookId }) { item ->
                         ListItem(
+                            leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.OpenFile, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.View)) },
                             headlineContent = {
                                 Text(
                                     item.cardTitle(usePdfFileNameAsDisplayName),

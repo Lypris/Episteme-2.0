@@ -153,7 +153,7 @@ fun WhiteBearParallelTabBar(
                         ) {
                             Icon(
                                 Icons.Default.MoreVert,
-                                contentDescription = "Tab actions",
+                                contentDescription = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_par_tab_actions),
                                 tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -168,14 +168,14 @@ fun WhiteBearParallelTabBar(
                             )
                         ) {
                             DropdownMenuItem(
-                                text = { Text("File info") },
+                                text = { Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_par_file_info)) },
                                 leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
                                 onClick = { menuOpen = false; onInfo(bookId) }, opens = true)
                             HorizontalDivider()
                             DropdownMenuItem(
-                                text = { Text("Remove from parallel read", color = MaterialTheme.colorScheme.error) },
+                                text = { Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_par_remove)) },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                    Icon(Icons.Default.Delete, contentDescription = null)
                                 },
                                 onClick = { menuOpen = false; onRemove(bookId) }, role = MenuRole.Delete)
                         }
@@ -204,7 +204,7 @@ fun WhiteBearParallelTabBar(
                     ) {
                         Icon(
                             androidx.compose.ui.res.painterResource(id = com.aryan.reader.R.drawable.wb_split),
-                            contentDescription = "Reading layout",
+                            contentDescription = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_par_layout),
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -218,7 +218,7 @@ fun WhiteBearParallelTabBar(
                         .filter { it.minBooks <= tabs.size }
                         .forEach { mode ->
                             DropdownMenuItem(
-                                text = { Text(mode.label) },
+                                text = { Text(androidx.compose.ui.res.stringResource(mode.labelRes)) },
                                 trailingIcon = if (mode == layout) {
                                     { Icon(Icons.Default.Check, contentDescription = null) }
                                 } else null,
@@ -246,7 +246,7 @@ fun WhiteBearParallelTabBar(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Text(
-                        "  Add book for parallel reading",
+                        "  " + com.aryan.reader.wbString(com.aryan.reader.R.string.wb_par_add_book),
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1
                     )

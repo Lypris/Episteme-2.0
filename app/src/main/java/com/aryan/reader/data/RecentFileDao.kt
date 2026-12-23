@@ -24,7 +24,30 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.aryan.reader.FileType
 import kotlinx.coroutines.flow.Flow
+
+data class SearchIndexBookRow(
+    val bookId: String,
+    val uriString: String?,
+    val type: FileType,
+    val displayName: String,
+    val fileSize: Long,
+    val fileContentModifiedTimestamp: Long,
+)
+
+data class BookIdAndName(
+    val bookId: String,
+    val displayName: String,
+)
+
+/** Startup repair only needs paths and flags, not descriptions/bookmarks/cover JSON. */
+data class LibraryRepairRow(
+    val bookId: String,
+    val uriString: String?,
+    val isDeleted: Boolean,
+    val isAvailable: Boolean,
+)
 
 @Dao
 interface RecentFileDao {
@@ -41,7 +64,7 @@ interface RecentFileDao {
     // "Couldn't read row N, col 0 from CursorWindow". A read transaction pins a single snapshot
     // for every refill, so the whole iteration observes one consistent result set.
     @Transaction
-    @Query("SELECT bookId, uriString, type, displayName, timestamp, dateAddedTimestamp, coverImagePath, title, author, lastChapterIndex, lastPage, lastPositionCfi, progressPercentage, isRecent, isAvailable, lastModifiedTimestamp, isDeleted, locatorBlockIndex, locatorCharOffset, sourceFolderUri, isReflowPreferred, customName, fileSize, fileContentModifiedTimestamp, seriesName, seriesIndex, seriesNumber, publicationDate, publisher, writer, penciller, substr(description, 1, 512) AS description, originalTitle, originalAuthor, originalSeriesName, originalSeriesIndex, substr(originalDescription, 1, 512) AS originalDescription, readingPositionModifiedTimestamp FROM recent_files WHERE isDeleted = 0 ORDER BY timestamp DESC")
+    @Query("SELECT bookId, uriString, type, displayName, timestamp, dateAddedTimestamp, coverImagePath, title, author, lastChapterIndex, lastPage, lastPositionCfi, progressPercentage, isRecent, isAvailable, lastModifiedTimestamp, isDeleted, locatorBlockIndex, locatorCharOffset, sourceFolderUri, isReflowPreferred, customName, fileSize, fileContentModifiedTimestamp, seriesName, seriesIndex, NULL AS description, originalTitle, originalAuthor, originalSeriesName, originalSeriesIndex, NULL AS originalDescription, readingPositionModifiedTimestamp, seriesNumber, publicationDate, publisher, writer, penciller FROM recent_files WHERE isDeleted = 0 ORDER BY timestamp DESC")
     fun getRecentFiles(): Flow<List<RecentFileSummary>>
 
     @Query("SELECT * FROM recent_files WHERE sourceFolderUri = :sourceFolderUri AND isDeleted = 0")
@@ -65,11 +88,31 @@ interface RecentFileDao {
     @Query("SELECT * FROM recent_files")
     suspend fun getAllFiles(): List<RecentFileEntity>
 
+    @Query("SELECT bookId, uriString, isDeleted, isAvailable FROM recent_files WHERE isDeleted = 0")
+    suspend fun getBooksForRepair(): List<LibraryRepairRow>
+
+    /**
+     * Book ids only. Maintenance tasks (cache sweeper, stale-artifact cleanup)
+     * need nothing but the id set, and `getAllFiles()` is `SELECT *`: it drags
+     * every JSON blob column (bookmarks, highlights, descriptions) plus ~40
+     * mapped fields per row into memory, and the mapped `List<RecentFileItem>`
+     * then doubles that while both lists are live.
+     */
+    @Query("SELECT bookId FROM recent_files")
+    suspend fun getAllBookIds(): List<String>
+
+    /**
+     * Id and display name only, for callers that filter by file name. Skips the
+     * JSON blob columns that [getAllFiles] drags through for every row.
+     */
+    @Query("SELECT bookId, displayName FROM recent_files")
+    suspend fun getAllBookNames(): List<BookIdAndName>
+
     @Query("UPDATE recent_files SET isReflowPreferred = :isPreferred WHERE bookId = :bookId")
     suspend fun updateReflowPreference(bookId: String, isPreferred: Boolean)
 
     @Transaction
-    @Query("SELECT bookId, uriString, type, displayName, timestamp, dateAddedTimestamp, coverImagePath, title, author, lastChapterIndex, lastPage, lastPositionCfi, progressPercentage, isRecent, isAvailable, lastModifiedTimestamp, isDeleted, locatorBlockIndex, locatorCharOffset, sourceFolderUri, isReflowPreferred, customName, fileSize, fileContentModifiedTimestamp, seriesName, seriesIndex, seriesNumber, publicationDate, publisher, writer, penciller, substr(description, 1, 512) AS description, originalTitle, originalAuthor, originalSeriesName, originalSeriesIndex, substr(originalDescription, 1, 512) AS originalDescription, readingPositionModifiedTimestamp FROM recent_files WHERE isDeleted = 0 ORDER BY timestamp DESC LIMIT :limit")
+    @Query("SELECT bookId, uriString, type, displayName, timestamp, dateAddedTimestamp, coverImagePath, title, author, lastChapterIndex, lastPage, lastPositionCfi, progressPercentage, isRecent, isAvailable, lastModifiedTimestamp, isDeleted, locatorBlockIndex, locatorCharOffset, sourceFolderUri, isReflowPreferred, customName, fileSize, fileContentModifiedTimestamp, seriesName, seriesIndex, NULL AS description, originalTitle, originalAuthor, originalSeriesName, originalSeriesIndex, NULL AS originalDescription, readingPositionModifiedTimestamp, seriesNumber, publicationDate, publisher, writer, penciller FROM recent_files WHERE isDeleted = 0 ORDER BY timestamp DESC LIMIT :limit")
     fun getRecentFilesList(limit: Int): List<RecentFileSummary>
 
     @Query("DELETE FROM recent_files WHERE bookId IN (:bookIds)")
@@ -81,11 +124,27 @@ interface RecentFileDao {
     @Query("SELECT * FROM recent_files WHERE lastModifiedTimestamp > :sinceTimestamp")
     suspend fun getModifiedSince(sinceTimestamp: Long): List<RecentFileEntity>
 
+    /**
+     * Which of [candidates] are still displayed; the cover cache pruner must never delete these.
+     *
+     * The pruner passes only the files it is about to consider, so this read stays proportional to
+     * the orphan backlog instead of the whole library (docs/crashlytics-triage.md#270).
+     */
+    @Query("SELECT coverImagePath FROM recent_files WHERE coverImagePath IN (:candidates)")
+    suspend fun getReferencedCoverPaths(candidates: List<String>): List<String>
+
     @Query("SELECT COUNT(*) FROM recent_files")
     suspend fun count(): Int
 
     @Query("SELECT * FROM recent_files WHERE bookId = :bookId")
     suspend fun getFileByBookId(bookId: String): RecentFileEntity?
+
+    /** Minimal projection for batched search indexing; descriptions can be megabytes. */
+    @Query(
+        "SELECT bookId, uriString, type, displayName, fileSize, fileContentModifiedTimestamp " +
+            "FROM recent_files WHERE bookId IN (:bookIds)"
+    )
+    suspend fun getSearchIndexBooks(bookIds: List<String>): List<SearchIndexBookRow>
 
     /** Mark exactly the generation observed by a cloud-delete worker. */
     @Query(
@@ -134,6 +193,9 @@ interface RecentFileDao {
     @Query("SELECT * FROM recent_files WHERE uriString = :uriString")
     suspend fun getFileByUri(uriString: String): RecentFileEntity?
 
+    @Query("SELECT bookId FROM recent_files WHERE uriString = :uriString")
+    suspend fun getBookIdByUri(uriString: String): String?
+
     @Query("DELETE FROM recent_files WHERE sourceFolderUri = :sourceFolderUri")
     suspend fun deleteFilesBySourceFolder(sourceFolderUri: String)
 
@@ -143,11 +205,58 @@ interface RecentFileDao {
     @Query("DELETE FROM recent_files")
     suspend fun clearAll()
 
-    @Query("UPDATE recent_files SET lastPositionCfi = :cfi, lastChapterIndex = :chapterIndex, locatorBlockIndex = :blockIndex, locatorCharOffset = :charOffset, progressPercentage = :progress, timestamp = :timestamp, lastModifiedTimestamp = :timestamp, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId")
-    suspend fun updateEpubReadingPosition(bookId: String, cfi: String?, chapterIndex: Int, blockIndex: Int, charOffset: Int, progress: Float, timestamp: Long)
+    /**
+     * Returns the number of updated rows (1 when the book exists, 0 otherwise) so callers can report
+     * the outcome without a follow-up `SELECT *` — see [com.aryan.reader.data.RecentFilesRepository].
+     */
+    // Reading progress is not a library-metadata change: bumping timestamp/lastModifiedTimestamp
+    // here reordered the library and invalidated every recent_files observer on every page turn.
+    // Keep the position clock separate so cloud sync can track it without touching library rows.
+    @Query("UPDATE recent_files SET lastPositionCfi = :cfi, lastChapterIndex = :chapterIndex, locatorBlockIndex = :blockIndex, locatorCharOffset = :charOffset, progressPercentage = :progress, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId")
+    suspend fun updateEpubReadingPosition(bookId: String, cfi: String?, chapterIndex: Int, blockIndex: Int, charOffset: Int, progress: Float, timestamp: Long): Int
 
-    @Query("UPDATE recent_files SET lastPage = :page, progressPercentage = :progress, timestamp = :timestamp, lastModifiedTimestamp = :timestamp, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId")
-    suspend fun updatePdfReadingPosition(bookId: String, page: Int, progress: Float, timestamp: Long)
+    /**
+     * Mirrors [ReadingProgressEntity] into the legacy row. Called on reader close and at process
+     * start, never on a page turn: this update invalidates every recent_files observer.
+     */
+    @Query("UPDATE recent_files SET lastPositionCfi = :cfi, lastChapterIndex = :chapterIndex, locatorBlockIndex = :blockIndex, locatorCharOffset = :charOffset, progressPercentage = :progress, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId")
+    suspend fun applyEpubReadingProgress(bookId: String, cfi: String?, chapterIndex: Int?, blockIndex: Int?, charOffset: Int?, progress: Float?, timestamp: Long): Int
+
+    /**
+     * Brings library rows forward only when the dedicated progress row is newer, which is the
+     * normal case after a process death. A clean close mirrors both rows, so this is a no-op on
+     * most launches instead of rewriting every read book.
+     */
+    @Query(
+        """
+        UPDATE recent_files SET
+            lastChapterIndex = (SELECT lastChapterIndex FROM reading_progress WHERE bookId = recent_files.bookId),
+            lastPositionCfi = (SELECT lastPositionCfi FROM reading_progress WHERE bookId = recent_files.bookId),
+            locatorBlockIndex = (SELECT locatorBlockIndex FROM reading_progress WHERE bookId = recent_files.bookId),
+            locatorCharOffset = (SELECT locatorCharOffset FROM reading_progress WHERE bookId = recent_files.bookId),
+            progressPercentage = (SELECT progressPercentage FROM reading_progress WHERE bookId = recent_files.bookId),
+            readingPositionModifiedTimestamp = (SELECT readingPositionModifiedTimestamp FROM reading_progress WHERE bookId = recent_files.bookId)
+        WHERE EXISTS (
+            SELECT 1 FROM reading_progress
+            WHERE reading_progress.bookId = recent_files.bookId
+              AND reading_progress.readingPositionModifiedTimestamp >
+                  recent_files.readingPositionModifiedTimestamp
+        )
+        """
+    )
+    suspend fun mirrorNewerReadingProgress(): Int
+
+    /** Returns the number of updated rows; see [updateEpubReadingPosition]. */
+    @Query("UPDATE recent_files SET lastPage = :page, progressPercentage = :progress, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId")
+    suspend fun updatePdfReadingPosition(bookId: String, page: Int, progress: Float, timestamp: Long): Int
+
+    /**
+     * Mirrors a derived Text View's reading progress onto its source PDF without
+     * replacing the PDF's page-mode position, so the home card reflects the
+     * document progress the reader was actually looking at.
+     */
+    @Query("UPDATE recent_files SET progressPercentage = :progress, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId")
+    suspend fun updatePdfReadingProgressFromReflow(bookId: String, progress: Float, timestamp: Long): Int
 
     @Query("UPDATE recent_files SET progressPercentage = :progress, timestamp = :timestamp, lastModifiedTimestamp = :timestamp, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId")
     suspend fun updateAudiobookPosition(bookId: String, progress: Float, timestamp: Long)
@@ -188,7 +297,7 @@ interface RecentFileDao {
         AND isDeleted = 0
         AND (
             (type IN ('PDF', 'EPUB', 'MOBI', 'FB2', 'ODT', 'FODT', 'DOCX', 'CBZ', 'CBR', 'CB7', 'CBT') AND folderTextMetadataParsed = 0)
-            OR (type IN ('PDF', 'EPUB', 'TXT', 'MD', 'HTML', 'MOBI', 'FB2', 'CBZ', 'CBR', 'CB7', 'CBT', 'DOCX', 'ODT', 'FODT', 'PPTX') AND folderCoverMetadataParsed = 0 AND (coverImagePath IS NULL OR coverImagePath = ''))
+            OR (type IN ('PDF', 'EPUB', 'TXT', 'MD', 'HTML', 'MOBI', 'FB2', 'CBZ', 'CBR', 'CB7', 'CBT', 'DOCX', 'DOC', 'ODT', 'FODT', 'PPTX') AND folderCoverMetadataParsed = 0 AND (coverImagePath IS NULL OR coverImagePath = ''))
         )
         ORDER BY timestamp DESC
         LIMIT :limit
@@ -201,7 +310,7 @@ interface RecentFileDao {
         AND isDeleted = 0
         AND (
             (type IN ('PDF', 'EPUB', 'MOBI', 'FB2', 'ODT', 'FODT', 'DOCX', 'CBZ', 'CBR', 'CB7', 'CBT') AND folderTextMetadataParsed = 0)
-            OR (type IN ('PDF', 'EPUB', 'TXT', 'MD', 'HTML', 'MOBI', 'FB2', 'CBZ', 'CBR', 'CB7', 'CBT', 'DOCX', 'ODT', 'FODT', 'PPTX') AND folderCoverMetadataParsed = 0 AND (coverImagePath IS NULL OR coverImagePath = ''))
+            OR (type IN ('PDF', 'EPUB', 'TXT', 'MD', 'HTML', 'MOBI', 'FB2', 'CBZ', 'CBR', 'CB7', 'CBT', 'DOCX', 'DOC', 'ODT', 'FODT', 'PPTX') AND folderCoverMetadataParsed = 0 AND (coverImagePath IS NULL OR coverImagePath = ''))
         )
         ORDER BY timestamp DESC
         LIMIT :limit
@@ -214,7 +323,7 @@ interface RecentFileDao {
         AND isDeleted = 0
         AND (
             (type IN ('PDF', 'EPUB', 'MOBI', 'FB2', 'ODT', 'FODT', 'DOCX', 'CBZ', 'CBR', 'CB7', 'CBT') AND folderTextMetadataParsed = 0)
-            OR (type IN ('PDF', 'EPUB', 'TXT', 'MD', 'HTML', 'MOBI', 'FB2', 'CBZ', 'CBR', 'CB7', 'CBT', 'DOCX', 'ODT', 'FODT', 'PPTX') AND folderCoverMetadataParsed = 0 AND (coverImagePath IS NULL OR coverImagePath = ''))
+            OR (type IN ('PDF', 'EPUB', 'TXT', 'MD', 'HTML', 'MOBI', 'FB2', 'CBZ', 'CBR', 'CB7', 'CBT', 'DOCX', 'DOC', 'ODT', 'FODT', 'PPTX') AND folderCoverMetadataParsed = 0 AND (coverImagePath IS NULL OR coverImagePath = ''))
         )
     """)
     suspend fun countFolderBooksNeedingTextMetadata(): Int
@@ -225,7 +334,7 @@ interface RecentFileDao {
         AND isDeleted = 0
         AND (
             (type IN ('PDF', 'EPUB', 'MOBI', 'FB2', 'ODT', 'FODT', 'DOCX', 'CBZ', 'CBR', 'CB7', 'CBT') AND folderTextMetadataParsed = 0)
-            OR (type IN ('PDF', 'EPUB', 'TXT', 'MD', 'HTML', 'MOBI', 'FB2', 'CBZ', 'CBR', 'CB7', 'CBT', 'DOCX', 'ODT', 'FODT', 'PPTX') AND folderCoverMetadataParsed = 0 AND (coverImagePath IS NULL OR coverImagePath = ''))
+            OR (type IN ('PDF', 'EPUB', 'TXT', 'MD', 'HTML', 'MOBI', 'FB2', 'CBZ', 'CBR', 'CB7', 'CBT', 'DOCX', 'DOC', 'ODT', 'FODT', 'PPTX') AND folderCoverMetadataParsed = 0 AND (coverImagePath IS NULL OR coverImagePath = ''))
         )
     """)
     suspend fun countFolderBooksNeedingTextMetadata(sourceFolderUri: String): Int

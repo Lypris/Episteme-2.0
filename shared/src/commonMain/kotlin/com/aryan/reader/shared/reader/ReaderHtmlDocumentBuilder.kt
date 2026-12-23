@@ -22,7 +22,8 @@ object ReaderHtmlDocumentBuilder {
         renderedChapterRange: IntRange? = null,
         virtualizedChapterChunks: Map<Int, List<String>> = emptyMap(),
         virtualizedInitialChunkIndex: Int = 0,
-        showChapterTitles: Boolean = true
+        showChapterTitles: Boolean = true,
+        eInk: Boolean = false
     ): String {
         val renderedChapterIndices = renderedChapterRange
             ?.asSequence()
@@ -98,7 +99,8 @@ object ReaderHtmlDocumentBuilder {
             cloudTtsEnabled = cloudTtsEnabled,
             externalLookupEnabled = externalLookupEnabled,
             textureDataUri = textureDataUri,
-            documentLanguage = book.language
+            documentLanguage = book.language,
+            eInk = eInk
         )
     }
 
@@ -153,7 +155,23 @@ object ReaderHtmlDocumentBuilder {
                 requested[index] = false;
                 var newHeight = host.getBoundingClientRect().height;
                 if (host.getBoundingClientRect().bottom < 0 && Math.abs(newHeight - oldHeight) > 0.5) {
-                    window.scrollBy(0, newHeight - oldHeight);
+                    var heightDelta = newHeight - oldHeight;
+                    window.scrollBy(0, heightDelta);
+                    if (typeof readerDesktopPositionTraceLog === 'function') {
+                        readerDesktopPositionTraceLog('event=web_chunk_compensate index=' + index + ' delta=' + Math.round(heightDelta) + ' scrollY=' + Math.round(window.scrollY));
+                    }
+                    // Above-viewport chunks resolve from estimated placeholder
+                    // heights; the compensation keeps content stable but can
+                    // still mistrack a fresh restore landing while the guard
+                    // already resolved on first confirmation. Re-assert the
+                    // latest tracked landing while it is usable: exactOnly, so
+                    // this never parks at the chapter top — it only corrects
+                    // drift, and any takeover clears the landing first.
+                    // Bounded by chunk fills: each re-assert is exact, the next
+                    // one needs a new fill, and fills are finite.
+                    if (typeof reassertRestoreLanding === 'function') {
+                      reassertRestoreLanding('chunk_settle');
+                    }
                 }
                 // Android parity (restoreHighlights on chunk load): freshly provided
                 // chunks have no markers yet, so re-apply the current highlight list.
@@ -161,6 +179,13 @@ object ReaderHtmlDocumentBuilder {
                 if (window.readerApplyHighlights) {
                     var snapshot = window.readerCurrentHighlightsSnapshot && window.readerCurrentHighlightsSnapshot();
                     if (snapshot && snapshot.length) window.readerApplyHighlights(snapshot);
+                }
+                // Same for the reader search highlight-all: a fresh chunk has
+                // no search marks. Scoped to this host so scrolling through a
+                // long chapter repaints one chunk, not the whole document.
+                if (window.readerApplySearchHighlights) {
+                    var searchSnapshot = window.readerCurrentSearchSnapshot && window.readerCurrentSearchSnapshot();
+                    if (searchSnapshot && searchSnapshot.query) window.readerApplySearchHighlights(searchSnapshot, host);
                 }
                 // Fresh chunks carry verbatim author colors; re-run the contrast pass
                 // with the last theme args (MutationObserver also covers this).
@@ -481,7 +506,8 @@ object ReaderHtmlDocumentBuilder {
         readerAiFeaturesEnabled: Boolean = true,
         cloudTtsEnabled: Boolean = true,
         externalLookupEnabled: Boolean = true,
-        textureDataUri: String? = null
+        textureDataUri: String? = null,
+        eInk: Boolean = false
     ): String {
         val paginatedSettings = settings.copy(readingMode = ReaderReadingMode.PAGINATED)
         val pagesToRender = visiblePages.ifEmpty { listOfNotNull(page) }
@@ -520,16 +546,18 @@ object ReaderHtmlDocumentBuilder {
             cloudTtsEnabled = cloudTtsEnabled,
             externalLookupEnabled = externalLookupEnabled,
             textureDataUri = textureDataUri,
-            documentLanguage = book.language
+            documentLanguage = book.language,
+            eInk = eInk
         )
     }
 
     fun appearanceUpdateScript(
         settings: ReaderSettings,
-        textureDataUri: String? = null
+        textureDataUri: String? = null,
+        eInk: Boolean = false
     ): String {
-        val appearance = settings.toDocumentAppearanceCss(textureDataUri)
-        val customFontCss = settings.readerCustomFontFaceCss()
+        val appearance = settings.toDocumentAppearanceCss(textureDataUri, eInk)
+        val webFontCss = settings.readerWebFontCss()
         return """
             (function () {
               var root = document.documentElement;
@@ -555,8 +583,8 @@ object ReaderHtmlDocumentBuilder {
               root.style.setProperty('--reader-image-scale', ${settings.readerImageScaleCss().toJsStringLiteral()});
               root.style.setProperty('--reader-hide-images', ${if (settings.hideImages) "'none'" else "'block'"});
               root.style.setProperty('--reader-align', ${settings.readerTextAlignCss().toJsStringLiteral()});
-              root.style.setProperty('--reader-family', ${settings.readerFontFamilyCss().toJsStringLiteral()});
-              var customFontCss = ${customFontCss.toJsStringLiteral()};
+              root.style.setProperty('--reader-family', ${webFontCss.familyCss.toJsStringLiteral()});
+              var customFontCss = ${webFontCss.documentCss.toJsStringLiteral()};
               var customFontStyle = document.getElementById('reader-custom-font-style');
               if (customFontCss) {
                 if (!customFontStyle) {
@@ -575,6 +603,7 @@ object ReaderHtmlDocumentBuilder {
                 document.head.appendChild(textureStyle);
               }
               textureStyle.textContent = ${appearance.textureOverlayCss.toJsStringLiteral()};
+              root.classList.toggle('reader-eink', ${appearance.eInk});
               if (window.readerAdjustAuthorColorsForContrast) {
                 window.readerAdjustAuthorColorsForContrast(
                   ${if (settings.darkMode) "true" else "false"},

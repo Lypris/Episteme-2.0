@@ -52,6 +52,7 @@ import com.aryan.reader.pdf.PdfRichTextRepository
 import com.aryan.reader.epub.ImportedFileCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -60,14 +61,55 @@ import com.aryan.reader.pdf.data.PdfAnnotationRepository
 import com.aryan.reader.pdf.data.PageLayoutRepository
 import com.aryan.reader.pdf.data.PdfTextBoxRepository
 import com.aryan.reader.pdf.data.PdfTextRepository
+import com.aryan.reader.shared.SharedAnnotationSidecarExportDecision
+import com.aryan.reader.shared.decideSharedAnnotationSidecarExport
 import com.aryan.reader.shared.pdf.SharedPdfAnnotationSidecarCodec
 import org.json.JSONObject
 import org.json.JSONArray
 import androidx.room.withTransaction
 
-private const val COVER_CACHE_DIR = "cover_cache"
-private const val DIRECT_EMBEDDED_COVER_MAX_BYTES = 8L * 1024L * 1024L
-private const val EMBEDDED_COVER_MAX_DIMENSION = 1200
+internal const val COVER_CACHE_DIR = "cover_cache"
+
+/**
+ * Embedded covers are kept byte-for-byte when they are already a sane display source. Larger
+ * originals are re-encoded so a library full of 4000px scans cannot turn the cover cache into
+ * several gigabytes of data.
+ */
+internal const val DIRECT_EMBEDDED_COVER_MAX_BYTES = 1_572_864L // 1.5 MiB
+internal const val EMBEDDED_COVER_ORIGINAL_MAX_DIMENSION = 3000
+internal const val EMBEDDED_COVER_REENCODE_MAX_DIMENSION = 1600
+
+/**
+ * Generated covers keep enough resolution for a 160dp cell on a 3x display and for the larger
+ * player hero, without storing a full-resolution page render.
+ */
+internal const val GENERATED_COVER_MAX_DIMENSION = 1200
+internal const val GENERATED_COVER_JPEG_QUALITY = 90
+
+/**
+ * Transient bound for the in-memory bitmap being scaled before JPEG encoding. This is an
+ * allocation cap, not the on-disk JPEG size: at 1600px the bitmap itself can exceed 8MB.
+ */
+private const val COVER_BITMAP_MAX_BYTES = 32L * 1024L * 1024L
+
+internal fun canStoreEmbeddedCoverDirectly(byteCount: Int, width: Int, height: Int): Boolean =
+    byteCount > 0 &&
+        byteCount.toLong() <= DIRECT_EMBEDDED_COVER_MAX_BYTES &&
+        width in 1..EMBEDDED_COVER_ORIGINAL_MAX_DIMENSION &&
+        height in 1..EMBEDDED_COVER_ORIGINAL_MAX_DIMENSION
+
+/** A just-written cover is briefly unreferenced: the file lands before its row is updated. */
+private const val COVER_CACHE_ORPHAN_GRACE_MILLIS = 60L * 60L * 1000L
+
+/** Bounded `IN (...)` batches: SQLite caps bound parameters, and the backlog is usually tiny. */
+private const val COVER_CACHE_PATH_QUERY_BATCH = 500
+/**
+ * 白い熊 UI: one lock for every writer of subject tags in the process. The library backfill and
+ * the metadata worker both create tags by name; unserialized, each could miss the other's
+ * fresh tag and create a second one with the same name.
+ */
+private val subjectTagMutex = kotlinx.coroutines.sync.Mutex()
+
 private val EMBEDDED_COVER_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp")
 
 class RecentFilesRepository(
@@ -80,6 +122,7 @@ class RecentFilesRepository(
     AndroidLegacyMigrationStore {
 
     private val recentFileDao = database.recentFileDao()
+    private val readingProgressDao get() = database.readingProgressDao()
     private val coverCacheDir = File(context.filesDir, COVER_CACHE_DIR)
     private val bookImporter = BookImporter(context)
 
@@ -99,9 +142,13 @@ class RecentFilesRepository(
     }
 
     override fun getRecentFilesFlow(): Flow<List<RecentFileItem>> {
-        return recentFileDao.getRecentFiles().map { entities ->
-            entities.map { it.toRecentFileItem() }
-        }
+        return recentFileDao.getRecentFiles()
+            .map { entities ->
+                entities.map { it.toRecentFileItem() }
+            }
+            // The list projection is the largest per-emission allocation on Android; keep
+            // the row-to-model mapping off Main so a library refresh cannot add a frame.
+            .flowOn(Dispatchers.Default)
     }
 
     override suspend fun getFileByBookId(bookId: String): RecentFileItem? = withContext(Dispatchers.IO) {
@@ -125,6 +172,14 @@ class RecentFilesRepository(
         return@withContext recentFileDao.getAllFiles().map { it.toRecentFileItem() }
     }
 
+    override suspend fun getAllBookIdsForMaintenance(): Set<String> = withContext(Dispatchers.IO) {
+        recentFileDao.getAllBookIds().toSet()
+    }
+
+    override suspend fun getAllBookNamesForFilter(): List<BookIdAndName> = withContext(Dispatchers.IO) {
+        recentFileDao.getAllBookNames()
+    }
+
     /** 白い熊 UI: the book's current library-tag names, for writing back into the file. */
     suspend fun getTagNamesForBook(bookId: String): List<String> = withContext(Dispatchers.IO) {
         database.tagDao().getTagNamesForBook(bookId)
@@ -142,6 +197,8 @@ class RecentFilesRepository(
             .distinctBy { it.lowercase() }
         if (cleaned.isEmpty()) return@withContext
 
+        subjectTagMutex.lock()
+        try {
         val tagDao = database.tagDao()
         val existingByName = tagDao.getAllTagsList()
             .associateBy { it.name.lowercase() }
@@ -161,7 +218,48 @@ class RecentFilesRepository(
                 tagDao.insertTag(created)
                 existingByName[key] = created
             }
-            tagDao.insertBookTagCrossRef(BookTagCrossRef(bookId, tag.id))
+            tagDao.insertBookTagCrossRefs(listOf(BookTagCrossRef(bookId, tag.id)))
+        }
+        } finally {
+            subjectTagMutex.unlock()
+        }
+    }
+
+    /**
+     * 白い熊 UI: merges tags that carry the same name (compared without case) into one and
+     * returns how many rows went. The tag that stays is a seeded one if there is one, else the
+     * one with the most books, else the oldest; the others hand it their books and are deleted.
+     */
+    suspend fun mergeDuplicateTags(): Int = withContext(Dispatchers.IO) {
+        subjectTagMutex.lock()
+        try {
+            val tagDao = database.tagDao()
+            database.withTransaction {
+                var removed = 0
+                tagDao.getAllTagsList()
+                    .groupBy { it.name.trim().lowercase() }
+                    .values
+                    .filter { it.size > 1 }
+                    .forEach { group ->
+                        val bookCounts = group.associate { it.id to tagDao.countBooksForTag(it.id) }
+                        val keeper = group.sortedWith(
+                            compareByDescending<TagEntity> { it.id.startsWith("default_") }
+                                .thenByDescending { bookCounts[it.id] ?: 0 }
+                                .thenBy { it.createdAt }
+                                .thenBy { it.id }
+                        ).first()
+                        group.forEach { duplicate ->
+                            if (duplicate.id != keeper.id) {
+                                tagDao.moveBooksToTag(duplicate.id, keeper.id)
+                                tagDao.deleteTag(duplicate.id)
+                                removed++
+                            }
+                        }
+                    }
+                removed
+            }
+        } finally {
+            subjectTagMutex.unlock()
         }
     }
 
@@ -173,6 +271,7 @@ class RecentFilesRepository(
             database.customFontDao().clearAll()
             database.audiobookDao().clearAll()
             database.bookTtsListeningProgressDao().clearAll()
+            database.mediaOverlayNarrationProgressDao().clearAll()
             database.shelfDao().clearAllBookShelfCrossRefs()
             database.shelfDao().clearAll()
             database.tagDao().clearAllBookTagCrossRefs()
@@ -309,6 +408,12 @@ class RecentFilesRepository(
                 } else {
                     item.description ?: existingItem.description
                 },
+                // Fork: opening a comic brings no ComicInfo fields; keep the ones already read.
+                seriesNumber = if (folderFileChanged) item.seriesNumber else item.seriesNumber ?: existingItem.seriesNumber,
+                publicationDate = if (folderFileChanged) item.publicationDate else item.publicationDate ?: existingItem.publicationDate,
+                publisher = if (folderFileChanged) item.publisher else item.publisher ?: existingItem.publisher,
+                writer = if (folderFileChanged) item.writer else item.writer ?: existingItem.writer,
+                penciller = if (folderFileChanged) item.penciller else item.penciller ?: existingItem.penciller,
                 originalTitle = if (folderFileChanged) item.originalTitle ?: item.title else existingItem.originalTitle ?: item.originalTitle ?: item.title,
                 originalAuthor = if (folderFileChanged) item.originalAuthor ?: item.author else existingItem.originalAuthor ?: item.originalAuthor ?: item.author,
                 originalSeriesName = if (folderFileChanged) item.originalSeriesName ?: item.seriesName else existingItem.originalSeriesName ?: item.originalSeriesName ?: item.seriesName,
@@ -624,18 +729,38 @@ class RecentFilesRepository(
         val hasLocalPayload =
             hasInk || hasDeletedInk || hasRichText || hasLayout || hasTextBoxes || hasHighlights
         val maxFileTs = maxOf(tsInk, tsDeletedInk, tsText, tsLayout, tsBox, tsHighlight)
-        val nextClearTimestamp = if (!hasLocalPayload) {
-            existingSidecarBeforeClear?.first?.let { previousTimestamp ->
-                if (previousTimestamp == Long.MAX_VALUE) Long.MAX_VALUE else previousTimestamp + 1L
-            } ?: 0L
-        } else {
-            0L
+        // Single source of truth for the export timestamp rules, shared with iOS.
+        // See SharedAnnotationSidecarExportPolicy for why a clear may not use
+        // wall clock.
+        val exportDecision = decideSharedAnnotationSidecarExport(
+            hasLocalPayload = hasLocalPayload,
+            newestLocalArtifactTimestamp = maxFileTs,
+            priorSidecarTimestamp = existingSidecarBeforeClear?.first ?: 0L,
+            now = System.currentTimeMillis(),
+        )
+        val plan = when (exportDecision) {
+            is SharedAnnotationSidecarExportDecision.Skip -> {
+                // No local annotations and no prior sidecar to clear. This
+                // device simply has never seen an annotation for this book —
+                // most often because it has not imported the peer's sidecar
+                // yet. Returning true means "nothing to export": the durable
+                // pending row is cleared and no manifest revision is burned.
+                Timber.tag("FolderAnnotationSync").d(
+                    "No local annotations and no prior sidecar for bookId: $bookId; nothing to export."
+                )
+                cloudFolderLogD(
+                    "event=annotation_sidecar_write_skip book=${cloudFolderSafeId(bookId)} " +
+                        "reason=no_local_payload_no_prior_sidecar",
+                )
+                return@withContext true
+            }
+            is SharedAnnotationSidecarExportDecision.Write -> exportDecision.plan
         }
-        val finalTs = maxOf(maxFileTs, System.currentTimeMillis(), nextClearTimestamp)
+        val finalTs = plan.timestamp
 
         Timber.tag("FolderAnnotationSync").d("Pushing annotation bundle for $bookId to folder. finalTs=$finalTs")
 
-        val canonicalBundleJson = if (!hasLocalPayload) {
+        val canonicalBundleJson = if (plan.isClear) {
             SharedPdfAnnotationSidecarCodec.clearAllAnnotationsDataJson(
                 previousDataJson = existingSidecarBeforeClear?.second,
                 deletedAt = finalTs,
@@ -755,13 +880,10 @@ class RecentFilesRepository(
             }
 
             // 1. Ink
-            val inkFile = pdfAnnotationRepository.getAnnotationFileForSync(bookId) ?: File(
-                context.filesDir, "annotations/annotation_$bookId.json"
-            )
-            writeSafe("ink", inkFile)
+            writeSafe("ink", pdfAnnotationRepository.getAnnotationFilePath(bookId))
             writeSafe(
                 SharedPdfAnnotationSidecarCodec.KEY_PDF_ANNOTATION_DELETIONS,
-                File(context.filesDir, "annotations/deleted_annotation_$bookId.json")
+                pdfAnnotationRepository.getDeletedAnnotationsFilePath(bookId),
             )
 
             // 2. Text
@@ -795,44 +917,72 @@ class RecentFilesRepository(
         }
     }
 
-    override suspend fun updateEpubReadingPosition(uriString: String, locator: Locator, cfiForWebView: String?, progress: Float) = withContext(Dispatchers.IO) {
-        val item = recentFileDao.getFileByUri(uriString)
-        if (item != null) {
-            val currentTime = System.currentTimeMillis()
-            val operation = com.aryan.reader.cloudFolderOperationId("reader-position", item.bookId, currentTime)
-            val correlation = com.aryan.reader.cloudFolderSyncCorrelationId("reader-position", item.bookId, currentTime)
-            cloudFolderLogD(
-                "event=room_position_write_start operation=$operation correlation=$correlation " +
-                    "book=${cloudFolderSafeId(item.bookId)} kind=epub " +
-                    "beforeReadTs=${item.toRecentFileItem().effectiveReadingPositionModifiedTimestamp()} " +
-                    "chapter=${locator.chapterIndex} block=${locator.blockIndex} char=${locator.charOffset} " +
-                    "progress=$progress",
+    override suspend fun getBookIdByUri(uriString: String): String? = withContext(Dispatchers.IO) {
+        recentFileDao.getBookIdByUri(uriString)
+    }
+
+    override suspend fun updateEpubReadingPosition(
+        bookId: String,
+        locator: Locator,
+        cfiForWebView: String?,
+        progress: Float,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val currentTime = System.currentTimeMillis()
+        val operation = com.aryan.reader.cloudFolderOperationId("reader-position", bookId, currentTime)
+        val correlation = com.aryan.reader.cloudFolderSyncCorrelationId("reader-position", bookId, currentTime)
+        cloudFolderLogD(
+            "event=room_position_write_start operation=$operation correlation=$correlation " +
+                "book=${cloudFolderSafeId(bookId)} kind=epub " +
+                "chapter=${locator.chapterIndex} block=${locator.blockIndex} char=${locator.charOffset} " +
+                "progress=$progress",
+        )
+        // A page turn writes the small progress row only. The 33-column library row is mirrored on
+        // close/process start; touching it here invalidated every recent_files observer per turn.
+        val written = try {
+            readingProgressDao.upsert(
+                ReadingProgressEntity(
+                    bookId = bookId,
+                    lastChapterIndex = locator.chapterIndex,
+                    lastPositionCfi = cfiForWebView,
+                    progressPercentage = progress,
+                    locatorBlockIndex = locator.blockIndex,
+                    locatorCharOffset = locator.charOffset,
+                    readingPositionModifiedTimestamp = currentTime,
+                )
             )
-            recentFileDao.updateEpubReadingPosition(
-                bookId = item.bookId,
-                cfi = cfiForWebView,
-                chapterIndex = locator.chapterIndex,
-                blockIndex = locator.blockIndex,
-                charOffset = locator.charOffset,
-                progress = progress,
-                timestamp = currentTime
-            )
-            val updated = recentFileDao.getFileByBookId(item.bookId)
-            cloudFolderLogD(
-                "event=room_position_write_end operation=$operation correlation=$correlation " +
-                    "book=${cloudFolderSafeId(item.bookId)} kind=epub result=${if (updated != null) "success" else "missing"} " +
-                    "afterReadTs=${updated?.toRecentFileItem()?.effectiveReadingPositionModifiedTimestamp() ?: 0L} " +
-                    "afterChapter=${updated?.lastChapterIndex ?: "none"} afterBlock=${updated?.locatorBlockIndex ?: "none"} " +
-                    "afterChar=${updated?.locatorCharOffset ?: "none"} afterProgress=${updated?.progressPercentage ?: "none"}",
-            )
-            Timber.d("Updated EPUB reading position for ${item.bookId} to Locator: $locator, Progress: $progress%")
-        } else {
+            true
+        } catch (error: android.database.sqlite.SQLiteConstraintException) {
             cloudFolderLogW(
-                "event=room_position_write_end book=${cloudFolderSafeId(uriString)} kind=epub " +
+                "event=room_position_write_end book=${cloudFolderSafeId(bookId)} kind=epub " +
                     "result=skipped reason=book_not_found",
             )
+            false
         }
+        cloudFolderLogD(
+            "event=room_position_write_end operation=$operation correlation=$correlation " +
+                "book=${cloudFolderSafeId(bookId)} kind=epub written=$written " +
+                "afterReadTs=$currentTime afterChapter=${locator.chapterIndex} " +
+                "afterBlock=${locator.blockIndex} afterChar=${locator.charOffset} afterProgress=$progress",
+        )
+        if (written) {
+            Timber.d("Updated EPUB reading position for $bookId to Locator: $locator, Progress: $progress%")
+        }
+        written
     }
+
+    override suspend fun mirrorReadingProgressToRecentFiles(bookId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val progress = readingProgressDao.getByBookId(bookId) ?: return@withContext false
+            recentFileDao.applyEpubReadingProgress(
+                bookId = bookId,
+                cfi = progress.lastPositionCfi,
+                chapterIndex = progress.lastChapterIndex,
+                blockIndex = progress.locatorBlockIndex,
+                charOffset = progress.locatorCharOffset,
+                progress = progress.progressPercentage,
+                timestamp = progress.readingPositionModifiedTimestamp,
+            ) > 0
+        }
 
     override suspend fun getFolderBooksNeedingTextMetadata(
         sourceFolderUri: String?,
@@ -943,37 +1093,54 @@ class RecentFilesRepository(
         Timber.d("Updated bookmarks for $bookId")
     }
 
-    override suspend fun updatePdfReadingPosition(uriString: String, page: Int, progress: Float) = withContext(Dispatchers.IO) {
-        val item = recentFileDao.getFileByUri(uriString)
-        if (item != null) {
-            val currentTime = System.currentTimeMillis()
-            val operation = com.aryan.reader.cloudFolderOperationId("reader-position", item.bookId, currentTime)
-            val correlation = com.aryan.reader.cloudFolderSyncCorrelationId("reader-position", item.bookId, currentTime)
-            cloudFolderLogD(
-                "event=room_position_write_start operation=$operation correlation=$correlation " +
-                    "book=${cloudFolderSafeId(item.bookId)} kind=pdf " +
-                    "beforeReadTs=${item.toRecentFileItem().effectiveReadingPositionModifiedTimestamp()} " +
-                    "page=$page progress=$progress",
-            )
-            recentFileDao.updatePdfReadingPosition(item.bookId, page, progress, currentTime)
-            val updated = recentFileDao.getFileByBookId(item.bookId)
-            cloudFolderLogD(
-                "event=room_position_write_end operation=$operation correlation=$correlation " +
-                    "book=${cloudFolderSafeId(item.bookId)} kind=pdf result=${if (updated != null) "success" else "missing"} " +
-                    "afterReadTs=${updated?.toRecentFileItem()?.effectiveReadingPositionModifiedTimestamp() ?: 0L} " +
-                    "afterPage=${updated?.lastPage ?: "none"} afterProgress=${updated?.progressPercentage ?: "none"}",
-            )
-            Timber.tag("PdfPositionDebug").i("Repository: Executed DB update for ${item.bookId} to Page $page, Progress $progress% at TS: $currentTime")
+    override suspend fun updatePdfReadingPosition(
+        bookId: String,
+        page: Int,
+        progress: Float,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val currentTime = System.currentTimeMillis()
+        val operation = com.aryan.reader.cloudFolderOperationId("reader-position", bookId, currentTime)
+        val correlation = com.aryan.reader.cloudFolderSyncCorrelationId("reader-position", bookId, currentTime)
+        cloudFolderLogD(
+            "event=room_position_write_start operation=$operation correlation=$correlation " +
+                "book=${cloudFolderSafeId(bookId)} kind=pdf " +
+                "page=$page progress=$progress",
+        )
+        // Primary-key write: the caller already resolved this row, so no lookup (and no read-back)
+        // belongs on a per-page-turn path. See docs/crashlytics-triage.md #177.
+        val updatedRows = recentFileDao.updatePdfReadingPosition(bookId, page, progress, currentTime)
+        cloudFolderLogD(
+            "event=room_position_write_end operation=$operation correlation=$correlation " +
+                "book=${cloudFolderSafeId(bookId)} kind=pdf rows=$updatedRows " +
+                "afterReadTs=$currentTime afterPage=$page afterProgress=$progress",
+        )
+        if (updatedRows > 0) {
+            Timber.tag("PdfPositionDebug").i("Repository: Executed DB update for $bookId to Page $page, Progress $progress% at TS: $currentTime")
             logCloudSyncTrace {
-                "android.repository.pdf_position_update book=${item.bookId} page=$page progress=$progress ts=$currentTime"
+                "android.repository.pdf_position_update book=$bookId page=$page progress=$progress ts=$currentTime"
             }
+            true
         } else {
             cloudFolderLogW(
-                "event=room_position_write_end book=${cloudFolderSafeId(uriString)} kind=pdf " +
+                "event=room_position_write_end book=${cloudFolderSafeId(bookId)} kind=pdf " +
                     "result=skipped reason=book_not_found",
             )
-            Timber.tag("PdfPositionDebug").e("Repository: DB Update Failed! No recent file found matching URI: $uriString")
+            Timber.tag("PdfPositionDebug").e("Repository: DB Update Failed! No recent file found for bookId: $bookId")
+            false
         }
+    }
+
+    override suspend fun updatePdfReadingProgressFromReflow(
+        bookId: String,
+        progress: Float,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val currentTime = System.currentTimeMillis()
+        val updatedRows = recentFileDao.updatePdfReadingProgressFromReflow(
+            bookId = bookId,
+            progress = progress.coerceIn(0f, 100f),
+            timestamp = currentTime,
+        )
+        updatedRows > 0
     }
 
     @Suppress("unused")
@@ -1005,6 +1172,10 @@ class RecentFilesRepository(
     suspend fun markBooksAsRead(bookIds: List<String>) = withContext(Dispatchers.IO) {
         bookIds.chunked(900).forEach { chunk ->
             if (chunk.isNotEmpty()) {
+                // Keep the latest position (it lives in reading_progress until mirrored), then drop
+                // that row: it carries the old percentage and would come back at the next start.
+                recentFileDao.mirrorNewerReadingProgress()
+                readingProgressDao.deleteByBookIds(chunk)
                 recentFileDao.markBooksAsRead(chunk, System.currentTimeMillis())
             }
         }
@@ -1014,6 +1185,7 @@ class RecentFilesRepository(
     suspend fun markBooksAsUnread(bookIds: List<String>) = withContext(Dispatchers.IO) {
         bookIds.chunked(900).forEach { chunk ->
             if (chunk.isNotEmpty()) {
+                readingProgressDao.deleteByBookIds(chunk)
                 recentFileDao.markBooksAsUnread(chunk, System.currentTimeMillis())
             }
         }
@@ -1198,53 +1370,75 @@ class RecentFilesRepository(
         return coverCacheDir
     }
 
-    override suspend fun saveCoverToCache(bitmap: Bitmap, uri: Uri): String? = withContext(Dispatchers.IO) {
+    /**
+     * Writes a generated thumbnail and returns its path.
+     *
+     * Every save produces a new path (the file name carries a version suffix) because Coil keys its
+     * memory cache by path: reusing a path keeps serving the stale bitmap after a cover changes.
+     * [previousPath], the path the row currently points at, is deleted once the new file is safely
+     * written, which keeps the cache from accumulating duplicates without listing the directory.
+     */
+    override suspend fun saveCoverToCache(bitmap: Bitmap, uri: Uri, previousPath: String?): String? = withContext(Dispatchers.IO) {
+        saveCoverBitmapToCache(
+            bitmap = bitmap,
+            uri = uri,
+            previousPath = previousPath,
+            maxDimension = GENERATED_COVER_MAX_DIMENSION,
+        )
+    }
+
+    private fun saveCoverBitmapToCache(
+        bitmap: Bitmap,
+        uri: Uri,
+        previousPath: String?,
+        maxDimension: Int,
+    ): String? {
         val cacheDir = getCoverCacheDirInternal()
-        val filename = "cover_${uri.toString().hashCode()}_${System.currentTimeMillis()}.png"
-        val file = File(cacheDir, filename)
+        val file = File(cacheDir, coverFileName(uri, "jpg"))
         var fos: FileOutputStream? = null
         var scaledCopy: Bitmap? = null
         try {
-            deleteCoverCacheVariants(uri)
             val bitmapToSave = bitmap.scaledToCanvasLimit(
-                maxBytes = 8L * 1024L * 1024L,
-                maxDimension = EMBEDDED_COVER_MAX_DIMENSION
+                maxBytes = COVER_BITMAP_MAX_BYTES,
+                maxDimension = maxDimension
             ).also {
                 if (it !== bitmap) scaledCopy = it
             }
             fos = FileOutputStream(file)
-            bitmapToSave.compress(Bitmap.CompressFormat.PNG, 90, fos)
+            bitmapToSave.compress(Bitmap.CompressFormat.JPEG, GENERATED_COVER_JPEG_QUALITY, fos)
+            fos.flush()
             Timber.d("Saved cover image to: ${file.absolutePath}")
-            return@withContext file.absolutePath
+            deleteCoverCacheEntry(previousPath)
+            return file.absolutePath
         } catch (e: Exception) {
             Timber.e(e, "Failed to save cover image to cache for $uri")
             file.delete()
-            return@withContext null
+            return null
         } finally {
             fos?.close()
             scaledCopy?.recycle()
         }
     }
 
-    override suspend fun saveEmbeddedCoverToCache(bytes: ByteArray, uri: Uri, extension: String): String? = withContext(Dispatchers.IO) {
+    override suspend fun saveEmbeddedCoverToCache(bytes: ByteArray, uri: Uri, extension: String, previousPath: String?): String? = withContext(Dispatchers.IO) {
         if (bytes.isEmpty()) return@withContext null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
 
         val safeExtension = extension.lowercase().takeIf { it in EMBEDDED_COVER_EXTENSIONS } ?: "png"
-        if (
-            bytes.size.toLong() <= DIRECT_EMBEDDED_COVER_MAX_BYTES &&
-            bounds.outWidth <= EMBEDDED_COVER_MAX_DIMENSION &&
-            bounds.outHeight <= EMBEDDED_COVER_MAX_DIMENSION
-        ) {
-            return@withContext saveEmbeddedCoverBytesToCache(bytes, uri, safeExtension)
+        if (canStoreEmbeddedCoverDirectly(bytes.size, bounds.outWidth, bounds.outHeight)) {
+            return@withContext saveEmbeddedCoverBytesToCache(bytes, uri, safeExtension, previousPath)
         }
 
+        // Keep the sampled longest edge close to the re-encode target. Allowing one step
+        // down to 75% of the target caps the transient bitmap at roughly 15MB instead of
+        // decoding a just-over-1600px original at full size only to shrink it immediately.
+        // The saved cover then lands at 1200-1600px, never above the target.
+        val samplingFloor = (EMBEDDED_COVER_REENCODE_MAX_DIMENSION * 3) / 4
         var sampleSize = 1
         while (
-            (bounds.outWidth / sampleSize) > EMBEDDED_COVER_MAX_DIMENSION ||
-            (bounds.outHeight / sampleSize) > EMBEDDED_COVER_MAX_DIMENSION
+            maxOf(bounds.outWidth, bounds.outHeight) / (sampleSize * 2) >= samplingFloor
         ) {
             sampleSize *= 2
         }
@@ -1257,20 +1451,29 @@ class RecentFilesRepository(
         ) ?: return@withContext null
 
         try {
-            return@withContext saveCoverToCache(decoded, uri)
+            return@withContext saveCoverBitmapToCache(
+                bitmap = decoded,
+                uri = uri,
+                previousPath = previousPath,
+                maxDimension = EMBEDDED_COVER_REENCODE_MAX_DIMENSION,
+            )
         } finally {
             decoded.recycle()
         }
     }
 
-    private fun saveEmbeddedCoverBytesToCache(bytes: ByteArray, uri: Uri, extension: String): String? {
+    private fun saveEmbeddedCoverBytesToCache(
+        bytes: ByteArray,
+        uri: Uri,
+        extension: String,
+        previousPath: String?,
+    ): String? {
         val cacheDir = getCoverCacheDirInternal()
-        val filename = "cover_${uri.toString().hashCode()}_${System.currentTimeMillis()}.$extension"
-        val file = File(cacheDir, filename)
+        val file = File(cacheDir, coverFileName(uri, extension))
         return try {
-            deleteCoverCacheVariants(uri)
             FileOutputStream(file).use { output -> output.write(bytes) }
             Timber.d("Saved embedded cover image to: ${file.absolutePath}")
+            deleteCoverCacheEntry(previousPath)
             file.absolutePath
         } catch (e: Exception) {
             Timber.e(e, "Failed to save embedded cover image to cache for $uri")
@@ -1279,12 +1482,53 @@ class RecentFilesRepository(
         }
     }
 
-    private fun deleteCoverCacheVariants(uri: Uri) {
-        val exactPrefix = "cover_${uri.toString().hashCode()}."
-        val versionedPrefix = "cover_${uri.toString().hashCode()}_"
-        getCoverCacheDirInternal().listFiles()
-            ?.filter { it.isFile && (it.name.startsWith(exactPrefix) || it.name.startsWith(versionedPrefix)) }
-            ?.forEach { runCatching { it.delete() } }
+    private fun coverFileName(uri: Uri, extension: String): String =
+        "cover_${uri.toString().hashCode()}_${System.currentTimeMillis()}_${System.nanoTime() % 1000}.$extension"
+
+    /** Deletes one superseded cover file; paths outside the cover cache are never touched. */
+    private fun deleteCoverCacheEntry(path: String?) {
+        if (path.isNullOrBlank()) return
+        val file = File(path)
+        val parent = runCatching { file.parentFile?.canonicalPath }.getOrNull() ?: return
+        val cachePath = runCatching { getCoverCacheDirInternal().canonicalPath }.getOrNull() ?: return
+        if (parent != cachePath || !file.isFile) return
+        runCatching { file.delete() }
+    }
+
+    /**
+     * Deletes cover files no row references any more.
+     *
+     * Saving a cover deletes exactly the file it replaces, so this walk is only needed for files
+     * orphaned by failed writes, imports that never committed, or pre-existing caches. It is a
+     * maintenance job (run from the startup sweeper), never part of the save path.
+     */
+    override suspend fun pruneCoverCache(): Int = withContext(Dispatchers.IO) {
+        val cacheDir = getCoverCacheDirInternal()
+        val cutoff = System.currentTimeMillis() - COVER_CACHE_ORPHAN_GRACE_MILLIS
+        // Only files past the grace window are candidates, and the common case is none. Asking the
+        // database for the whole library's path list here meant every startup sweep built a
+        // multi-megabyte List<String> + HashSet on the weakest part of startup memory
+        // (docs/crashlytics-triage.md#270); the backlog is normally empty, so candidates first.
+        val candidates = cacheDir.listFiles()
+            ?.filter { it.isFile && it.lastModified() <= cutoff }
+            .orEmpty()
+        if (candidates.isEmpty()) return@withContext 0
+
+        var deleted = 0
+        for (batch in candidates.chunked(COVER_CACHE_PATH_QUERY_BATCH)) {
+            val referenced = recentFileDao
+                .getReferencedCoverPaths(batch.map { it.absolutePath })
+                .toHashSet()
+            batch.forEach { file ->
+                if (file.absolutePath !in referenced &&
+                    runCatching { file.delete() }.getOrDefault(false)
+                ) {
+                    deleted++
+                }
+            }
+        }
+        if (deleted > 0) Timber.i("Pruned $deleted orphaned cover files")
+        deleted
     }
 
     private fun deleteCachedCover(filePath: String): Boolean {
@@ -1312,8 +1556,12 @@ class RecentFilesRepository(
         }
 
         renameSafely(
-            pdfAnnotationRepository.getAnnotationFileForSync(oldId) ?: File(context.filesDir, "annotations/annotation_$oldId.json"),
-            pdfAnnotationRepository.getAnnotationFileForSync(newId) ?: File(context.filesDir, "annotations/annotation_$newId.json")
+            pdfAnnotationRepository.getAnnotationFilePath(oldId),
+            pdfAnnotationRepository.getAnnotationFilePath(newId),
+        )
+        renameSafely(
+            pdfAnnotationRepository.getDeletedAnnotationsFilePath(oldId),
+            pdfAnnotationRepository.getDeletedAnnotationsFilePath(newId),
         )
         renameSafely(pdfRichTextRepository.getFileForSync(oldId), pdfRichTextRepository.getFileForSync(newId))
         renameSafely(pageLayoutRepository.getLayoutFile(oldId), pageLayoutRepository.getLayoutFile(newId))

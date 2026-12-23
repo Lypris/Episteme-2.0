@@ -41,16 +41,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material.icons.filled.Delete
 import com.aryan.reader.data.TagEntity
 import com.aryan.reader.whitebear.LocalWhiteBearBorderWidth
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,7 +83,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -103,7 +99,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Policy
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import com.aryan.reader.shared.ui.whitebear.Button
 import androidx.compose.material3.ButtonDefaults
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
@@ -112,8 +108,8 @@ import com.aryan.reader.shared.ui.whitebear.FilledTonalButton
 import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import com.aryan.reader.shared.ui.whitebear.OutlinedButton
@@ -163,6 +159,7 @@ import androidx.core.text.HtmlCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.aryan.reader.shared.SharedFileCapabilities
+import com.aryan.reader.shared.SharedFontFiles
 import com.aryan.reader.shared.SharedLegalLinks
 import com.aryan.reader.shared.SharedLegalProfile
 import com.aryan.reader.data.BookMetadataEdit
@@ -175,8 +172,6 @@ import com.aryan.reader.shared.ui.SharedInfoRowDetailed
 import com.aryan.reader.shared.ui.SharedMobileEmptyLibrary
 import com.aryan.reader.shared.ui.SharedMobileTopBanner
 import com.aryan.reader.shared.ui.SharedMobileTopAppBar
-import com.aryan.reader.shared.ui.SharedMobileContextualActionBar
-import com.aryan.reader.shared.ui.SharedMobileContextualActionLabels
 import timber.log.Timber
 import java.io.File
 import java.text.SimpleDateFormat
@@ -196,16 +191,7 @@ internal val PRIVACY_POLICY_URL: String get() = legalLinksForAndroidFlavor().pri
 internal val TERMS_URL: String get() = legalLinksForAndroidFlavor().termsUrl
 internal val LICENSES_URL: String get() = legalLinksForAndroidFlavor().licensesUrl
 
-fun supportedFontMimeTypes(): Array<String> = arrayOf(
-    "font/ttf",
-    "font/otf",
-    "font/woff2",
-    "application/x-font-ttf",
-    "application/x-font-otf",
-    "application/font-woff2",
-    "application/vnd.ms-opentype",
-    "application/x-font-opentype"
-)
+fun supportedFontMimeTypes(): Array<String> = SharedFontFiles.androidPickerMimeTypes.toTypedArray()
 
 class CustomTabUriHandler(private val context: Context) : UriHandler {
     override fun openUri(uri: String) {
@@ -318,240 +304,6 @@ fun rememberFilePickerLauncher(
             }
         }
     )
-}
-
-@Composable
-fun ContextualTopAppBar(
-    selectedItemCount: Int,
-    onNavIconClick: () -> Unit,
-    onInfoClick: (() -> Unit)? = null,
-    onSaveClick: (() -> Unit)? = null,
-    onShareClick: (() -> Unit)? = null,
-    onExportAnnotationsClick: (() -> Unit)? = null,
-    onTagClick: (() -> Unit)? = null,
-    onAddToShelfClick: (() -> Unit)? = null,
-    onSelectAllClick: (() -> Unit)? = null,
-    onPinClick: (() -> Unit)? = null,
-    onMarkReadClick: (() -> Unit)? = null,
-    onMarkUnreadClick: (() -> Unit)? = null,
-    onDeleteClick: () -> Unit,
-    compactSelectionActions: Boolean = false,
-    overflowDeleteLabelRes: Int = R.string.action_delete,
-    onClearSelectionClick: (() -> Unit)? = null,
-    onParallelReadClick: (() -> Unit)? = null,
-) {
-    CustomTopAppBar(
-        title = {
-            Text(
-                text = stringResource(R.string.items_selected_count, selectedItemCount),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
-        navigationIcon = {
-            IconButton(onClick = onNavIconClick) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.clear_selection))
-            }
-        },
-        actions = {
-            // Episteme UI: pair the selected 2–3 books for parallel reading.
-            if (onParallelReadClick != null) {
-                IconButton(onClick = onParallelReadClick) {
-                    Icon(painterResource(id = R.drawable.wb_parallel), contentDescription = "Parallel read")
-                }
-            }
-            if (compactSelectionActions) {
-                CompactSelectionActions(
-                    selectedItemCount = selectedItemCount,
-                    onInfoClick = onInfoClick,
-                    onPinClick = onPinClick,
-                    onSelectAllClick = onSelectAllClick,
-                    onTagClick = onTagClick,
-                    onAddToShelfClick = onAddToShelfClick,
-                    onSaveClick = onSaveClick,
-                    onShareClick = onShareClick,
-                    onExportAnnotationsClick = onExportAnnotationsClick,
-                    onMarkReadClick = onMarkReadClick,
-                    onMarkUnreadClick = onMarkUnreadClick,
-                    onClearSelectionClick = onClearSelectionClick ?: onNavIconClick,
-                    onDeleteClick = onDeleteClick,
-                    deleteLabelRes = overflowDeleteLabelRes
-                )
-            } else {
-                if (onTagClick != null) {
-                    IconButton(onClick = onTagClick) {
-                        Icon(painterResource(id = R.drawable.tag), contentDescription = stringResource(R.string.content_desc_tag))
-                    }
-                }
-                if (onPinClick != null) {
-                    IconButton(onClick = onPinClick) {
-                        Icon(Icons.Filled.PushPin, contentDescription = stringResource(R.string.pin_unpin))
-                    }
-                }
-                if (selectedItemCount == 1 && onInfoClick != null) {
-                    IconButton(onClick = onInfoClick) {
-                        Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.info))
-                    }
-                }
-                if (selectedItemCount == 1 && onSaveClick != null) {
-                    IconButton(onClick = onSaveClick) {
-                        Icon(Icons.Filled.Save, contentDescription = stringResource(R.string.action_save_copy_to_device))
-                    }
-                }
-                if (selectedItemCount == 1 && onShareClick != null) {
-                    IconButton(onClick = onShareClick) {
-                        Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.action_share))
-                    }
-                }
-                if (onSelectAllClick != null) {
-                    IconButton(onClick = onSelectAllClick) {
-                        Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
-                    }
-                }
-                if (onMarkReadClick != null) {
-                    IconButton(onClick = onMarkReadClick) {
-                        Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.mark_as_read))
-                    }
-                }
-                if (onMarkUnreadClick != null) {
-                    IconButton(onClick = onMarkUnreadClick) {
-                        Icon(Icons.Filled.VisibilityOff, contentDescription = stringResource(R.string.mark_as_unread))
-                    }
-                }
-                IconButton(onClick = onDeleteClick) {
-                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete))
-                }
-            }
-        }
-    )
-}
-
-@Composable
-private fun CompactSelectionActions(
-    selectedItemCount: Int,
-    onInfoClick: (() -> Unit)?,
-    onPinClick: (() -> Unit)?,
-    onSelectAllClick: (() -> Unit)?,
-    onTagClick: (() -> Unit)?,
-    onAddToShelfClick: (() -> Unit)?,
-    onSaveClick: (() -> Unit)?,
-    onShareClick: (() -> Unit)?,
-    onExportAnnotationsClick: (() -> Unit)?,
-    onMarkReadClick: (() -> Unit)?,
-    onMarkUnreadClick: (() -> Unit)?,
-    onClearSelectionClick: () -> Unit,
-    onDeleteClick: () -> Unit,
-    deleteLabelRes: Int
-) {
-    var showMoreMenu by remember { mutableStateOf(false) }
-
-    if (selectedItemCount == 1 && onInfoClick != null) {
-        IconButton(onClick = onInfoClick) {
-            Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.info))
-        }
-    }
-    if (onPinClick != null) {
-        IconButton(onClick = onPinClick) {
-            Icon(Icons.Filled.PushPin, contentDescription = stringResource(R.string.pin_unpin))
-        }
-    }
-    if (onSelectAllClick != null) {
-        IconButton(onClick = onSelectAllClick) {
-            Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
-        }
-    }
-    IconButton(onClick = onDeleteClick) {
-        Icon(Icons.Filled.Delete, contentDescription = stringResource(deleteLabelRes))
-    }
-
-    Box {
-        IconButton(onClick = { showMoreMenu = true }) {
-            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.content_desc_more_options))
-        }
-        DropdownMenu(
-            expanded = showMoreMenu,
-            onDismissRequest = { showMoreMenu = false }
-        ) {
-            onTagClick?.let { tag ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.content_desc_tag)) },
-                    leadingIcon = { Icon(painterResource(id = R.drawable.tag), contentDescription = null) },
-                    onClick = {
-                        showMoreMenu = false
-                        tag()
-                    }
-                )
-            }
-            onAddToShelfClick?.let { addToShelf ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.desktop_add_to_shelf)) },
-                    leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null) },
-                    onClick = {
-                        showMoreMenu = false
-                        addToShelf()
-                    }
-                )
-            }
-            if (selectedItemCount == 1 && onSaveClick != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_save_copy_to_device)) },
-                    leadingIcon = { Icon(Icons.Filled.Save, contentDescription = null) },
-                    onClick = {
-                        showMoreMenu = false
-                        onSaveClick()
-                    }
-                )
-            }
-            if (selectedItemCount == 1 && onShareClick != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_share)) },
-                    leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
-                    onClick = {
-                        showMoreMenu = false
-                        onShareClick()
-                    }
-                )
-            }
-            if (selectedItemCount == 1 && onExportAnnotationsClick != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.action_export_annotations)) },
-                    leadingIcon = { Icon(Icons.Filled.Save, contentDescription = null) },
-                    onClick = {
-                        showMoreMenu = false
-                        onExportAnnotationsClick()
-                    }
-                )
-            }
-            onMarkReadClick?.let { markRead ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.mark_as_read)) },
-                    leadingIcon = { Icon(Icons.Filled.Check, contentDescription = null) },
-                    onClick = {
-                        showMoreMenu = false
-                        markRead()
-                    }
-                )
-            }
-            onMarkUnreadClick?.let { markUnread ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.mark_as_unread)) },
-                    leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
-                    onClick = {
-                        showMoreMenu = false
-                        markUnread()
-                    }
-                )
-            }
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_clear)) },
-                leadingIcon = { Icon(Icons.Filled.Close, contentDescription = null) },
-                onClick = {
-                    showMoreMenu = false
-                    onClearSelectionClick()
-                }
-            )
-        }
-    }
 }
 
 @Composable
@@ -780,21 +532,21 @@ fun FileInfoDialog(
         headerActions = { isEditing, startEditing ->
             if (!isEditing) {
                 IconButton(onClick = startEditing) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit")
+                    Icon(Icons.Default.Edit, contentDescription = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_up_edit))
                 }
                 if (onShareFile != null) {
                     IconButton(onClick = onShareFile) {
-                        Icon(Icons.Default.Share, contentDescription = "Share file")
+                        Icon(Icons.Default.Share, contentDescription = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_up_share_file))
                     }
                 }
                 if (onSaveCopy != null) {
                     IconButton(onClick = onSaveCopy) {
-                        Icon(painterResource(id = R.drawable.wb_save_alt), contentDescription = "Save a copy")
+                        Icon(painterResource(id = R.drawable.wb_save_alt), contentDescription = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_up_save_copy))
                     }
                 }
                 if (onSelectForActions != null) {
                     IconButton(onClick = onSelectForActions) {
-                        Icon(Icons.Default.Check, contentDescription = "Select")
+                        Icon(Icons.Default.Check, contentDescription = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_up_select))
                     }
                 }
             }
@@ -842,14 +594,9 @@ fun FileInfoDialog(
     if (showDeleteConfirmation && onDeleteBook != null) {
         val wbFrame = remember { com.aryan.reader.whitebear.WhiteBearUiState.get(context) }
         AlertDialog(
-            modifier = Modifier.border(
-                wbFrame.borderWidth.coerceAtLeast(1f).dp,
-                MaterialTheme.colorScheme.outline,
-                MaterialTheme.shapes.extraLarge
-            ),
             onDismissRequest = { showDeleteConfirmation = false },
             icon = { Icon(Icons.Default.Delete, contentDescription = null) },
-            title = { Text("Delete this book?") },
+            title = { Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_up_delete_book_q)) },
             text = {
                 Text(
                     "\u201C${item.cardTitle(usePdfFileNameAsDisplayName)}\u201D will be permanently deleted \u2014 " +
@@ -1585,7 +1332,7 @@ private fun HtmlSummaryText(
 
 internal fun RecentFileItem.resolveDisplayPath(context: Context, isOpdsStream: Boolean): String {
     return if (isOpdsStream) {
-        "Source: OPDS Stream"
+        com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_source_opds)
     } else if (sourceFolderUri != null && uriString != null) {
         try {
             val uri = uriString.toUri()
@@ -1672,6 +1419,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
             closeAction = stringResource(R.string.action_close),
         ),
         showGitHub = isOss,
+        showLegal = false,
         onDismiss = onDismiss,
         onGitHubClick = { uriHandler.openUri("https://github.com/ShiroiKuma0/shiroikuma-shosekietsuran") },
         onPrivacyClick = { uriHandler.openUri(PRIVACY_POLICY_URL) },
@@ -1823,6 +1571,16 @@ fun formatPublicationDateForLocale(raw: String, locale: Locale): String {
 }
 
 /** Episteme custom: pill showing a book's publication year, styled like [FileTypeBadge]. */
+/** Fork: the launcher icon itself, where upstream draws its own in-app artwork. */
+@Composable
+internal fun ForkAppIcon(size: androidx.compose.ui.unit.Dp, shape: androidx.compose.ui.graphics.Shape, modifier: Modifier = Modifier) {
+    coil.compose.AsyncImage(
+        model = R.mipmap.ic_launcher,
+        contentDescription = stringResource(R.string.content_desc_app_icon),
+        modifier = modifier.size(size).clip(shape),
+    )
+}
+
 @Composable
 fun PublicationYearBadge(
     year: String,
@@ -1957,33 +1715,21 @@ fun BookTagChipsRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         tags.forEach { tag ->
-            val tagColor = tag.displayColor()
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = tagColor.copy(alpha = 0.14f),
-                contentColor = tagColor
-            ) {
-                Row(
-                    modifier = Modifier.padding(
-                        horizontal = if (compact) 8.dp else 10.dp,
-                        vertical = if (compact) 4.dp else 6.dp
-                    ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(if (compact) 6.dp else 8.dp)
-                            .background(tagColor, androidx.compose.foundation.shape.CircleShape)
+            // 白い熊 UI: a tag here is a label, not something to press — so it is not a pill:
+            // a small square-cornered box with a thin dim frame, like the cards around it.
+            Text(
+                text = com.aryan.reader.shared.ui.whitebear.wbTagName(tag.id, tag.name),
+                color = MaterialTheme.colorScheme.primary,
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                modifier = Modifier
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        RoundedCornerShape(4.dp)
                     )
-                    Text(
-                        text = tag.name,
-                        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
         }
     }
 }
@@ -2162,145 +1908,11 @@ fun ReadingProgressSection(
             }
         }
         Spacer(modifier = Modifier.height(if (compact) 6.dp else 8.dp))
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(if (compact) 5.dp else 6.dp),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TagSelectionBottomSheet(
-    allTags: List<TagEntity>,
-    selectedBookIds: Set<String>,
-    booksWithTags: List<RecentFileItem>,
-    onCreateAndAssign: (String) -> Unit,
-    onToggleTag: (String, Boolean) -> Unit,
-    onDeleteTag: (TagEntity) -> Unit = {},
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var searchQuery by remember { mutableStateOf("") }
-    var tagPendingDeletion by remember { mutableStateOf<TagEntity?>(null) }
-
-    val filteredTags = remember(allTags, searchQuery) {
-        if (searchQuery.isBlank()) allTags else allTags.filter { it.name.contains(searchQuery, ignoreCase = true) }
-    }
-
-    val exactMatch = remember(allTags, searchQuery) {
-        allTags.any { it.name.equals(searchQuery.trim(), ignoreCase = true) }
-    }
-
-    // Membership precomputed once per selection/library change: the per-row
-    // loop below used to run an O(selectedBooks * library) find for every
-    // visible row on every recomposition (scroll, keystroke).
-    val tagMembership = remember(selectedBookIds, booksWithTags) {
-        val byBookId = booksWithTags.associateBy { it.bookId }
-        selectedBookIds.mapNotNull { bookId ->
-            byBookId[bookId]?.let { book ->
-                bookId to book.tags.mapTo(mutableSetOf()) { it.id }
-            }
-        }.toMap()
-    }
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(max = 500.dp)) {
-            Text(stringResource(R.string.title_apply_tags), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 16.dp))
-
-            androidx.compose.material3.OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(R.string.placeholder_search_create_tag)) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                leadingIcon = { Icon(Icons.Default.Search, null) }
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                if (searchQuery.isNotBlank() && !exactMatch) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).clickable {
-                                onCreateAndAssign(searchQuery)
-                                searchQuery = ""
-                            },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text(stringResource(R.string.action_create_tag, searchQuery.trim()), color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-
-                items(filteredTags, key = { it.id }) { tag ->
-                    val checkedCount = tagMembership.values.count { tag.id in it }
-
-                    val state = when (checkedCount) {
-                        0 -> ToggleableState.Off
-                        selectedBookIds.size -> ToggleableState.On
-                        else -> ToggleableState.Indeterminate
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
-                            val assign = state != ToggleableState.On
-                            onToggleTag(tag.id, assign)
-                        },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TriStateCheckbox(state = state, onClick = null)
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Surface(shape = androidx.compose.foundation.shape.CircleShape, color = Color(tag.color ?: 0xFF64B5F6.toInt()).copy(alpha = 0.2f), modifier = Modifier.size(24.dp)) {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Icon(painterResource(id = R.drawable.tag), contentDescription = null, modifier = Modifier.size(12.dp), tint = Color(tag.color ?: 0xFF64B5F6.toInt()))
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            tag.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = { tagPendingDeletion = tag }) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = stringResource(R.string.menu_delete_tag),
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    tagPendingDeletion?.let { tag ->
-        AlertDialog(
-            onDismissRequest = { tagPendingDeletion = null },
-            title = { Text(stringResource(R.string.menu_delete_tag)) },
-            text = { Text(stringResource(R.string.dialog_delete_tag_desc, tag.name)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    onDeleteTag(tag)
-                    tagPendingDeletion = null
-                }) {
-                    Text(stringResource(R.string.action_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { tagPendingDeletion = null }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+        com.aryan.reader.shared.ui.SharedProgressBar(
+            progress = progress,
+            modifier = Modifier.fillMaxWidth(),
+            trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+            barHeight = if (compact) 5.dp else 6.dp,
         )
     }
 }

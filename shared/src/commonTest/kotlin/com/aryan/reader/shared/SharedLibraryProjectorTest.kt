@@ -70,7 +70,7 @@ class SharedLibraryProjectorTest {
     }
 
     @Test
-    fun `LibraryProjector home limits sorted recent books and keeps selected books`() {
+    fun `LibraryProjector home sorts recent books and keeps selected books`() {
         val model = LibraryProjector().home(
             LibraryState(
                 books = listOf(
@@ -79,12 +79,11 @@ class SharedLibraryProjectorTest {
                     book("archived", timestamp = 2L, isRecent = false)
                 ),
                 selectedBookIds = setOf("old", "archived"),
-                recentLimit = 1,
                 sortOrder = SortOrder.TITLE_ASC
             )
         )
 
-        assertEquals(listOf("new"), model.recentBooks.ids())
+        assertEquals(listOf("new", "old"), model.recentBooks.ids())
         assertEquals(listOf("old", "archived"), model.selectedBooks.ids())
         assertFalse(model.isEmpty)
     }
@@ -126,7 +125,7 @@ class SharedLibraryProjectorTest {
             SharedLibraryProjectionInput(
                 state = LibraryFeatureState(
                     selectedBookIds = setOf("existing", "missing"),
-                    tabs = AppTabState(openBookIds = listOf("missing", "existing"), activeBookId = "missing"),
+                    tabs = AppTabState.ofFixedLayout(openBookIds = listOf("missing", "existing"), activeBookId = "missing"),
                     viewingShelfId = "missing_shelf",
                     isAddingBooksToShelf = true,
                     selectedShelfIds = setOf("missing_shelf")
@@ -194,8 +193,8 @@ class SharedLibraryProjectorTest {
     @Test
     fun `shared app actions manage tabs and pins`() {
         val opened = SharedReaderScreenState()
-            .reduce(AppAction.BookTabOpened("one"))
-            .reduce(AppAction.BookTabOpened("two"))
+            .reduce(AppAction.BookTabOpened(ReaderTabKind.FIXED_LAYOUT, "one"))
+            .reduce(AppAction.BookTabOpened(ReaderTabKind.FIXED_LAYOUT, "two"))
             .reduce(AppAction.HomePinToggled("one"))
             .reduce(AppAction.LibraryPinToggled("two"))
 
@@ -205,27 +204,31 @@ class SharedLibraryProjectorTest {
         assertEquals(setOf("one"), opened.pinnedHomeBookIds)
         assertEquals(setOf("two"), opened.pinnedLibraryBookIds)
 
-        val reactivated = opened.reduce(AppAction.BookTabOpened("one"))
+        val reactivated = opened.reduce(AppAction.BookTabOpened(ReaderTabKind.FIXED_LAYOUT, "one"))
 
         assertEquals(listOf("one", "two"), reactivated.openTabIds)
         assertEquals("one", reactivated.activeTabBookId)
 
-        val closedActive = opened.reduce(AppAction.BookTabClosed("two"))
+        val closedActive = opened.reduce(AppAction.BookTabClosed(ReaderTabKind.FIXED_LAYOUT, "two"))
 
         assertEquals(listOf("one"), closedActive.openTabIds)
         assertEquals("one", closedActive.activeTabBookId)
-        assertTrue(closedActive.reduce(AppAction.TabsEnabledChanged(false)).openTabIds.isEmpty())
+        // Disabling parks the set on its active tab instead of forgetting it.
+        assertEquals(
+            listOf("one"),
+            closedActive.reduce(AppAction.TabsEnabledChanged(false)).openTabIds,
+        )
     }
 
     @Test
     fun `projected tabs keep only twenty distinct available books`() {
-        val pdfs = (1..(MAX_OPEN_PDF_TABS + 2)).map { index ->
+        val pdfs = (1..(MAX_OPEN_TABS_PER_KIND + 2)).map { index ->
             book("pdf-$index").copy(type = FileType.PDF)
         }
         val result = SharedLibraryStateProjector().project(
             SharedLibraryProjectionInput(
                 state = LibraryFeatureState(
-                    tabs = AppTabState(
+                    tabs = AppTabState.ofFixedLayout(
                         openBookIds = pdfs.map { it.id } + pdfs.first().id,
                         activeBookId = pdfs.last().id,
                     ),
@@ -237,7 +240,7 @@ class SharedLibraryProjectorTest {
             )
         )
 
-        assertEquals(pdfs.take(MAX_OPEN_PDF_TABS).map { it.id }, result.tabs.openBookIds)
+        assertEquals(pdfs.take(MAX_OPEN_TABS_PER_KIND).map { it.id }, result.tabs.openBookIds)
         assertNull(result.tabs.activeBookId)
         assertEquals(result.tabs.openBookIds, result.openTabs.map { it.id })
     }
@@ -563,6 +566,53 @@ class SharedLibraryProjectorTest {
                     SyncedFolder(uriString = " folder-0 ", name = "Duplicate", lastScanTime = 0L)
             )
         )
+    }
+
+    @Test
+    fun `manual shelf direct books honour the selected sort order`() {
+        val zeta = book("zeta", title = "Zeta", timestamp = 1L, progressPercentage = 80f)
+        val alpha = book("alpha", title = "Alpha", timestamp = 3L, progressPercentage = 20f)
+        val mu = book("mu", title = "Mu", timestamp = 2L, progressPercentage = 50f)
+
+        // Added to the shelf in zeta, alpha, mu order.
+        val refs = listOf(
+            BookShelfRef(bookId = "zeta", shelfId = "manual", addedAt = 1L),
+            BookShelfRef(bookId = "alpha", shelfId = "manual", addedAt = 2L),
+            BookShelfRef(bookId = "mu", shelfId = "manual", addedAt = 3L),
+        )
+
+        fun projectDirectBookIds(sortOrder: SortOrder): List<String> =
+            SharedLibraryStateProjector().project(
+                SharedLibraryProjectionInput(
+                    state = LibraryFeatureState(sortOrder = sortOrder),
+                    booksFromStore = listOf(zeta, alpha, mu),
+                    shelfRecords = listOf(ShelfRecord(id = "manual", name = "Manual")),
+                    shelfRefs = refs,
+                    tags = emptyList(),
+                )
+            ).shelves.single { it.id == "manual" }.directBooks.ids()
+
+        assertEquals(listOf("alpha", "mu", "zeta"), projectDirectBookIds(SortOrder.TITLE_ASC))
+        assertEquals(listOf("alpha", "mu", "zeta"), projectDirectBookIds(SortOrder.RECENT))
+        assertEquals(listOf("zeta", "mu", "alpha"), projectDirectBookIds(SortOrder.PERCENT_DESC))
+    }
+
+    @Test
+    fun `folder shelf direct books honour the selected sort order`() {
+        val alpha = book("alpha", title = "Alpha", timestamp = 1L, sourceFolder = "/books")
+        val beta = book("beta", title = "Beta", timestamp = 2L, sourceFolder = "/books")
+
+        val result = SharedLibraryStateProjector().project(
+            SharedLibraryProjectionInput(
+                state = LibraryFeatureState(sortOrder = SortOrder.RECENT),
+                booksFromStore = listOf(alpha, beta),
+                shelfRecords = emptyList(),
+                shelfRefs = emptyList(),
+                tags = emptyList(),
+            )
+        )
+
+        assertEquals(listOf("beta", "alpha"), result.shelves.single { it.id == "folder_/books" }.directBooks.ids())
     }
 
     private fun book(

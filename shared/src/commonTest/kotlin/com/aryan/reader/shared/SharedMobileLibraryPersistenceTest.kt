@@ -3,6 +3,7 @@ package com.aryan.reader.shared
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SharedMobileLibraryPersistenceTest {
@@ -46,7 +47,6 @@ class SharedMobileLibraryPersistenceTest {
             libraryBooks = listOf(first, second),
             shelves = listOf(manual, smart, generatedFolder),
             syncedFolders = listOf(folder),
-            recentFilesLimit = 20,
             isTabsEnabled = true,
             isFolderSyncEnabled = true,
             sortOrder = SortOrder.AUTHOR_ASC,
@@ -68,6 +68,7 @@ class SharedMobileLibraryPersistenceTest {
             hideReaderAi = true,
             appLanguageTag = "fr",
             appThemeMode = AppThemeMode.DARK,
+            appWinterThemeEnabled = false,
         )
 
         val snapshot = state.toSharedMobileLibrarySnapshot()
@@ -81,7 +82,6 @@ class SharedMobileLibraryPersistenceTest {
         assertEquals(setOf(first.id), restored.pinnedHomeBookIds)
         assertEquals(setOf(second.id), restored.pinnedLibraryBookIds)
         assertEquals(listOf(folder), restored.syncedFolders)
-        assertEquals(20, restored.recentFilesLimit)
         assertTrue(restored.isFolderSyncEnabled)
         assertEquals(SortOrder.AUTHOR_ASC, restored.sortOrder)
         assertEquals(setOf(FileType.EPUB), restored.libraryFilters.fileTypes)
@@ -96,6 +96,7 @@ class SharedMobileLibraryPersistenceTest {
         assertTrue(restored.hideReaderAi)
         assertEquals("fr", restored.appLanguageTag)
         assertEquals(AppThemeMode.DARK, restored.appThemeMode)
+        assertFalse(restored.appWinterThemeEnabled)
         assertTrue(restored.shelves.any { it.id == manual.id && it.books.map(BookItem::id) == listOf(first.id) })
         assertTrue(restored.shelves.any { it.id == smart.id && it.smartRulesJson == smartRules })
         assertTrue(snapshot.shelfRecords.any { it.id == manual.id })
@@ -106,26 +107,6 @@ class SharedMobileLibraryPersistenceTest {
         assertEquals(smartRules, snapshot.shelfRecords.single { it.id == smart.id }.smartRulesJson)
         assertFalse(snapshot.shelfRefs.any { it.shelfId == smart.id })
         assertFalse(snapshot.shelfRecords.any { it.id == generatedFolder.id })
-    }
-
-    @Test
-    fun unlimitedRecentFilesSurvivesMobileSnapshotRoundTrip() {
-        val snapshot = SharedReaderScreenState(recentFilesLimit = 0)
-            .toSharedMobileLibrarySnapshot()
-        val restored = SharedLibrarySnapshotJson
-            .decodeOrEmpty(SharedLibrarySnapshotJson.encode(snapshot))
-            .toSharedMobileReaderState()
-
-        assertEquals(0, snapshot.recentFilesLimit)
-        assertEquals(0, restored.recentFilesLimit)
-    }
-
-    @Test
-    fun invalidMobileRecentLimitIsNormalizedBeforePersistence() {
-        val snapshot = SharedReaderScreenState(recentFilesLimit = 24)
-            .toSharedMobileLibrarySnapshot()
-
-        assertEquals(20, snapshot.recentFilesLimit)
     }
 
     @Test
@@ -177,6 +158,17 @@ class SharedMobileLibraryPersistenceTest {
             playbackSpeed = 1.5f,
             coverPath = null,
             addedAt = 42L,
+            parts = listOf(
+                SharedAudiobookPart(
+                    partId = "ab-1-p1",
+                    filePath = "/tmp/audiobooks/part-1.m4b",
+                    fileName = "part-1.m4b",
+                    title = "Part 1",
+                    durationMs = 2_500_000L,
+                    startOffsetMs = 0L,
+                    sourceUri = "content://audiobooks/part-1.m4b",
+                ),
+            ),
         )
         val state = SharedReaderScreenState(
             audiobooks = listOf(audiobook),
@@ -188,6 +180,54 @@ class SharedMobileLibraryPersistenceTest {
             .toSharedMobileReaderState()
 
         assertEquals(listOf(audiobook), restored.audiobooks)
+    }
+
+    @Test
+    fun legacyAudiobookRowsMoveToListenAndLeaveTheGenericLibrary() {
+        val audio = BookItem(
+            id = "ab-legacy",
+            path = "/audio/story.m4b",
+            type = FileType.AUDIOBOOK,
+            displayName = "story.m4b",
+            title = "Story",
+            timestamp = 1L,
+        )
+        val novel = BookItem(
+            id = "novel",
+            path = "/books/novel.epub",
+            type = FileType.EPUB,
+            displayName = "novel.epub",
+            timestamp = 2L,
+        )
+        val shelf = Shelf(
+            id = "shelf",
+            name = "Shelf",
+            type = ShelfType.MANUAL,
+            books = listOf(audio, novel),
+            directBooks = listOf(audio, novel),
+        )
+        val snapshot = SharedReaderScreenState(
+            rawLibraryBooks = listOf(audio, novel),
+            libraryBooks = listOf(audio, novel),
+            recentBooks = listOf(audio, novel),
+            shelves = listOf(shelf),
+            pinnedHomeBookIds = setOf("ab-legacy"),
+            openTabIds = listOf("ab-legacy"),
+            activeTabBookId = "ab-legacy",
+        ).toSharedMobileLibrarySnapshot()
+
+        val restored = SharedLibrarySnapshotJson
+            .decodeOrEmpty(SharedLibrarySnapshotJson.encode(snapshot))
+            .toSharedMobileReaderState()
+
+        assertEquals(listOf("ab-legacy"), restored.audiobooks.map { it.bookId })
+        assertEquals(listOf("novel"), restored.rawLibraryBooks.map { it.id })
+        assertTrue(restored.libraryBooks.none { it.id == "ab-legacy" })
+        assertTrue(restored.recentBooks.none { it.id == "ab-legacy" })
+        assertTrue(restored.shelves.single { it.id == "shelf" }.books.none { it.id == "ab-legacy" })
+        assertTrue("ab-legacy" !in restored.pinnedHomeBookIds)
+        assertTrue(restored.openTabIds.isEmpty())
+        assertNull(restored.activeTabBookId)
     }
 
     @Test
@@ -252,6 +292,88 @@ class SharedMobileLibraryPersistenceTest {
         val state = SharedReaderScreenState(audiobooks = listOf(a, b))
 
         assertEquals(listOf(b), state.withAudiobookRemoved("ab-1").audiobooks)
+    }
+
+    @Test
+    fun snapshotRebuildKeepsTheSignedInSession() {
+        // Regression: a completed sync rebuilt the whole state from the cloud
+        // snapshot, which does not carry the account, so currentUser came back
+        // null and the app rendered as signed out while Firebase was still
+        // authenticated. Pro, wallet, and the sync toggle were reset too.
+        val user = UserData(
+            uid = "uid-1",
+            displayName = "Aryan",
+            photoUrl = null,
+            email = null,
+        )
+        val signedIn = SharedReaderScreenState(
+            currentUser = user,
+            isProUser = true,
+            credits = 42,
+            walletMicros = 7_000L,
+            walletMigrated = true,
+            isSyncEnabled = true,
+            audiobooks = listOf(
+                SharedAudiobook(bookId = "ab-1", filePath = "/a.m4b", format = "m4b", title = "A", addedAt = 1L)
+            ),
+        )
+
+        // What a snapshot merge produces: a fresh projection, which defaults
+        // every account field.
+        val projected = SharedLibrarySnapshot().toSharedMobileReaderState()
+        assertNull(projected.currentUser)
+        assertFalse(projected.isProUser)
+        assertFalse(projected.isSyncEnabled)
+
+        val merged = projected.preservingSessionFrom(signedIn)
+        assertEquals(user, merged.currentUser)
+        assertTrue(merged.isProUser)
+        assertEquals(42, merged.credits)
+        assertEquals(7_000L, merged.walletMicros)
+        assertTrue(merged.walletMigrated)
+        assertTrue(merged.isSyncEnabled)
+    }
+
+    @Test
+    fun snapshotRebuildKeepsTheOpenBookSoSyncDoesNotEjectTheReader() {
+        val reading = SharedReaderScreenState(
+            selectedBookId = "b7",
+            selectedUriString = "/b7.epub",
+            selectedFileType = FileType.EPUB,
+            renderMode = RenderMode.PAGINATED,
+            viewingShelfId = "shelf-1",
+        )
+
+        val merged = SharedLibrarySnapshot().toSharedMobileReaderState().preservingSessionFrom(reading)
+
+        assertEquals("b7", merged.selectedBookId)
+        assertEquals("/b7.epub", merged.selectedUriString)
+        assertEquals(FileType.EPUB, merged.selectedFileType)
+        assertEquals(RenderMode.PAGINATED, merged.renderMode)
+        assertEquals("shelf-1", merged.viewingShelfId)
+    }
+
+    @Test
+    fun snapshotRebuildStillAppliesLibraryContent() {
+        // The fix must not stop the snapshot from doing its actual job.
+        val snapshot = SharedLibrarySnapshot(
+            books = listOf(book("remote", 5L)),
+            sortOrder = SortOrder.TITLE_ASC,
+            hideReaderAi = true,
+        )
+        val previous = SharedReaderScreenState(
+            currentUser = UserData(uid = "uid-1", displayName = "Aryan", photoUrl = null, email = null),
+            isSyncEnabled = true,
+        )
+
+        val merged = snapshot.toSharedMobileReaderState().preservingSessionFrom(previous)
+
+        assertEquals("remote", merged.libraryBooks.single().id)
+        assertEquals(SortOrder.TITLE_ASC, merged.sortOrder)
+        assertTrue(merged.hideReaderAi)
+        // and the session still survives
+        assertEquals("uid-1", merged.currentUser?.uid)
+        assertTrue(merged.isSyncEnabled)
     }
 
     private fun book(id: String, timestamp: Long): BookItem {

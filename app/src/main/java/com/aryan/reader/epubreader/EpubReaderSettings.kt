@@ -65,9 +65,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
 import com.aryan.reader.shared.ui.whitebear.Button
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.DropdownMenu
+import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,7 +75,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import com.aryan.reader.shared.ui.whitebear.Switch
@@ -118,6 +118,10 @@ import com.aryan.reader.readerModalMaxHeightDp
 import com.aryan.reader.readerFontDiagnosticSummary
 import com.aryan.reader.supportedFontMimeTypes
 import com.aryan.reader.shared.CustomFontItem
+import com.aryan.reader.shared.reader.DefaultPerceptionLinesColorArgb
+import com.aryan.reader.shared.reader.DefaultPerceptionLinesInsetFraction
+import com.aryan.reader.shared.reader.DefaultPerceptionLinesOpacity
+import com.aryan.reader.shared.reader.DefaultPerceptionLinesWidthDp
 import com.aryan.reader.shared.detectFontVariant
 import com.aryan.reader.shared.fontFaceSummary
 import com.aryan.reader.shared.familyFilenameSignature
@@ -140,6 +144,7 @@ typealias SystemUiMode = com.aryan.reader.shared.SystemUiMode
 typealias PageInfoMode = com.aryan.reader.shared.PageInfoMode
 typealias PageInfoPosition = com.aryan.reader.shared.PageInfoPosition
 typealias ReaderPageSpreadMode = com.aryan.reader.shared.reader.ReaderPageSpreadMode
+typealias ReaderPerceptionLinesSettings = com.aryan.reader.shared.reader.ReaderPerceptionLinesSettings
 typealias FormatSettings = com.aryan.reader.shared.FormatSettings
 
 const val SETTINGS_PREFS_NAME = "epub_reader_settings"
@@ -157,10 +162,19 @@ private const val VOLUME_SCROLL_ENABLED_KEY = "volume_scroll_enabled"
 private const val SYSTEM_UI_MODE_KEY = "reader_system_ui_mode"
 private const val PAGE_INFO_MODE_KEY = "reader_page_info_mode"
 private const val PAGE_INFO_POSITION_KEY = "reader_page_info_position"
+// Fork: the look of the page info bar. All three default to on.
+private const val PAGE_INFO_BAR_PLAIN_KEY = "reader_page_info_bar_plain"
+private const val PAGE_INFO_BAR_COMPACT_KEY = "reader_page_info_bar_compact"
+private const val PAGE_INFO_BAR_SEPARATOR_KEY = "reader_page_info_bar_separator"
 private const val PULL_TO_TURN_ENABLED_KEY = "reader_pull_to_turn_enabled"
 private const val HIDE_IMAGES_KEY = "reader_hide_images"
 private const val NATIVE_VERTICAL_RENDERER_KEY = "reader_native_vertical_renderer"
 private const val PAGE_SPREAD_MODE_KEY = "reader_page_spread_mode"
+private const val PERCEPTION_LINES_ENABLED_KEY = "reader_perception_lines_enabled"
+private const val PERCEPTION_LINES_COLOR_KEY = "reader_perception_lines_color"
+private const val PERCEPTION_LINES_OPACITY_KEY = "reader_perception_lines_opacity"
+private const val PERCEPTION_LINES_WIDTH_KEY = "reader_perception_lines_width_dp"
+private const val PERCEPTION_LINES_INSET_KEY = "reader_perception_lines_inset"
 
 const val DEFAULT_FONT_SIZE_VAL = 1.0f
 const val DEFAULT_LINE_HEIGHT_VAL = 1.0f
@@ -238,6 +252,9 @@ val PageInfoPosition.titleRes: Int
     }
 
 private const val FORMAT_IS_LOCAL_PREFIX = "format_is_local_"
+private const val THEME_IS_LOCAL_PREFIX = "theme_is_local_"
+private const val LOCAL_THEME_ID_PREFIX = "local_theme_id_"
+private const val LOCAL_THEME_TRANSPARENCY_PREFIX = "local_theme_transparency_"
 private const val LOCAL_FONT_SIZE_PREFIX = "local_font_size_"
 private const val LOCAL_LINE_HEIGHT_PREFIX = "local_line_height_"
 private const val LOCAL_PARAGRAPH_GAP_PREFIX = "local_paragraph_gap_"
@@ -264,6 +281,38 @@ fun loadFormatIsLocal(context: Context, bookId: String): Boolean {
 fun saveFormatIsLocal(context: Context, bookId: String, isLocal: Boolean) {
     val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
     prefs.edit { putBoolean(FORMAT_IS_LOCAL_PREFIX + bookId, isLocal) }
+}
+
+fun loadThemeIsLocal(context: Context, bookId: String): Boolean {
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.getBoolean(THEME_IS_LOCAL_PREFIX + bookId, false)
+}
+
+fun saveThemeIsLocal(context: Context, bookId: String, isLocal: Boolean) {
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit { putBoolean(THEME_IS_LOCAL_PREFIX + bookId, isLocal) }
+}
+
+fun loadLocalThemeId(context: Context, bookId: String): String? {
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.getString(LOCAL_THEME_ID_PREFIX + bookId, null)
+}
+
+fun saveLocalThemeId(context: Context, bookId: String, themeId: String) {
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit { putString(LOCAL_THEME_ID_PREFIX + bookId, themeId) }
+}
+
+fun loadLocalThemeTransparency(context: Context, bookId: String): Float? {
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    return if (prefs.contains(LOCAL_THEME_TRANSPARENCY_PREFIX + bookId)) {
+        prefs.getFloat(LOCAL_THEME_TRANSPARENCY_PREFIX + bookId, 0f)
+    } else null
+}
+
+fun saveLocalThemeTransparency(context: Context, bookId: String, transparency: Float) {
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit { putFloat(LOCAL_THEME_TRANSPARENCY_PREFIX + bookId, transparency) }
 }
 
 /**
@@ -364,6 +413,25 @@ fun loadPageInfoPosition(context: Context): PageInfoPosition {
     val id = prefs.getInt(PAGE_INFO_POSITION_KEY, PageInfoPosition.BOTTOM.id)
     return PageInfoPosition.entries.find { it.id == id } ?: PageInfoPosition.BOTTOM
 }
+
+private fun saveReaderFlag(context: Context, key: String, enabled: Boolean) {
+    context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE).edit { putBoolean(key, enabled) }
+}
+
+private fun loadReaderFlag(context: Context, key: String, default: Boolean): Boolean =
+    context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE).getBoolean(key, default)
+
+/** The bar is filled with the page background instead of a tinted strip. */
+fun savePageInfoBarPlain(context: Context, enabled: Boolean) = saveReaderFlag(context, PAGE_INFO_BAR_PLAIN_KEY, enabled)
+fun loadPageInfoBarPlain(context: Context): Boolean = loadReaderFlag(context, PAGE_INFO_BAR_PLAIN_KEY, true)
+
+/** The bar is one line tall, with no padding above or below the text. */
+fun savePageInfoBarCompact(context: Context, enabled: Boolean) = saveReaderFlag(context, PAGE_INFO_BAR_COMPACT_KEY, enabled)
+fun loadPageInfoBarCompact(context: Context): Boolean = loadReaderFlag(context, PAGE_INFO_BAR_COMPACT_KEY, true)
+
+/** A faint hairline is drawn on the bar's edge that faces the page. */
+fun savePageInfoBarSeparator(context: Context, enabled: Boolean) = saveReaderFlag(context, PAGE_INFO_BAR_SEPARATOR_KEY, enabled)
+fun loadPageInfoBarSeparator(context: Context): Boolean = loadReaderFlag(context, PAGE_INFO_BAR_SEPARATOR_KEY, true)
 
 fun savePullToTurn(context: Context, enabled: Boolean) {
     val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
@@ -692,6 +760,34 @@ fun saveVolumeScrollSetting(context: Context, enabled: Boolean) {
     prefs.edit { putBoolean(VOLUME_SCROLL_ENABLED_KEY, enabled) }
 }
 
+/**
+ * Perception lines are an overlay, not a format: global like [loadVolumeScrollSetting] rather than
+ * per-book, and deliberately outside [com.aryan.reader.shared.reader.ReaderSettings] so tweaking
+ * the rails can never invalidate a pagination or measurement cache.
+ */
+fun loadPerceptionLinesSettings(context: Context): ReaderPerceptionLinesSettings {
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    return ReaderPerceptionLinesSettings(
+        enabled = prefs.getBoolean(PERCEPTION_LINES_ENABLED_KEY, false),
+        colorArgb = prefs.getLong(PERCEPTION_LINES_COLOR_KEY, DefaultPerceptionLinesColorArgb),
+        opacity = prefs.getFloat(PERCEPTION_LINES_OPACITY_KEY, DefaultPerceptionLinesOpacity),
+        lineWidthDp = prefs.getFloat(PERCEPTION_LINES_WIDTH_KEY, DefaultPerceptionLinesWidthDp),
+        insetFraction = prefs.getFloat(PERCEPTION_LINES_INSET_KEY, DefaultPerceptionLinesInsetFraction),
+    ).sanitized()
+}
+
+fun savePerceptionLinesSettings(context: Context, settings: ReaderPerceptionLinesSettings) {
+    val sanitized = settings.sanitized()
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit {
+        putBoolean(PERCEPTION_LINES_ENABLED_KEY, sanitized.enabled)
+        putLong(PERCEPTION_LINES_COLOR_KEY, sanitized.colorArgb)
+        putFloat(PERCEPTION_LINES_OPACITY_KEY, sanitized.opacity)
+        putFloat(PERCEPTION_LINES_WIDTH_KEY, sanitized.lineWidthDp)
+        putFloat(PERCEPTION_LINES_INSET_KEY, sanitized.insetFraction)
+    }
+}
+
 fun loadVolumeScrollSetting(context: Context): Boolean {
     val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
     return prefs.getBoolean(VOLUME_SCROLL_ENABLED_KEY, false)
@@ -830,7 +926,7 @@ fun ReaderTextFormatPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Original image sizes (no resizing)",
+                    com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_original_image_sizes),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f)
                 )
@@ -865,7 +961,7 @@ fun ReaderTextFormatPanel(
         ) { activeAdjustment = null }
     }
 }
-private enum class ReaderFormatAdjustment(val title: String) {
+private enum class ReaderFormatAdjustment(private val titleEn: String) {
     FONT_SIZE("Font size"),
     FONT_WEIGHT("Font weight"),
     LETTER_SPACING("Letter spacing"),
@@ -874,7 +970,9 @@ private enum class ReaderFormatAdjustment(val title: String) {
     IMAGE_SIZE("Image size"),
     HORIZONTAL_MARGIN("Horizontal margin"),
     VERTICAL_MARGIN("Vertical margin"),
-    SPREAD_GAP("Spread gap")
+    SPREAD_GAP("Spread gap");
+
+    val title: String get() = com.aryan.reader.shared.ui.whitebear.wbLabel(titleEn)
 }
 
 @Composable
@@ -1053,6 +1151,7 @@ fun FontSelectionSheetContent(
                         items(ReaderFont.entries.toTypedArray()) { font ->
                             val isSelected = currentCustomFontPath == null && currentFont == font
                             ListItem(
+                                leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.Text, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.View)) },
                                 headlineContent = {
                                     Text(font.displayName, fontFamily = getComposeFontFamily(font, null))
                                 },
@@ -1125,6 +1224,7 @@ fun FontSelectionSheetContent(
                                     )
 
                                     ListItem(
+                                        leadingContent = { androidx.compose.material3.Icon(com.aryan.reader.shared.ui.whitebear.WbMenuIcons.Text, contentDescription = null, tint = com.aryan.reader.shared.ui.whitebear.whiteBearRoleColor(com.aryan.reader.shared.ui.whitebear.MenuRole.View)) },
                                         headlineContent = {
                                             Text(family.familyName, fontFamily = fontFamily)
                                         },
@@ -1208,11 +1308,13 @@ fun VisualOptionsSheet(
     pageSpreadMode: ReaderPageSpreadMode,
     onPageSpreadModeChange: (ReaderPageSpreadMode) -> Unit,
     isPaginated: Boolean,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    pageInfoBarLook: com.aryan.reader.shared.ui.SharedReaderPageInfoBarLook? = null
 ) {
     val configuration = LocalConfiguration.current
     val maxSheetHeight = readerModalMaxHeightDp(configuration.screenHeightDp).dp
     SharedReaderVisualOptionsSheet(
+        pageInfoBarLook = pageInfoBarLook,
         systemUiMode = systemUiMode,
         onSystemUiModeChange = onSystemUiModeChange,
         pageInfoMode = pageInfoMode,
@@ -1251,7 +1353,13 @@ fun VisualOptionsSheet(
                     ReaderPageSpreadMode.SINGLE -> stringResource(R.string.visual_options_epub_spread_single)
                     ReaderPageSpreadMode.TWO_PAGE -> stringResource(R.string.visual_options_epub_spread_two)
                 }
-            }
+            },
+            pageInfoBarPlain = stringResource(R.string.visual_options_page_info_bar_plain),
+            pageInfoBarPlainDescription = stringResource(R.string.visual_options_page_info_bar_plain_desc),
+            pageInfoBarCompact = stringResource(R.string.visual_options_page_info_bar_compact),
+            pageInfoBarCompactDescription = stringResource(R.string.visual_options_page_info_bar_compact_desc),
+            pageInfoBarSeparator = stringResource(R.string.visual_options_page_info_bar_separator),
+            pageInfoBarSeparatorDescription = stringResource(R.string.visual_options_page_info_bar_separator_desc)
         ),
         pageSpreadMode = pageSpreadMode.takeIf { isPaginated },
         onPageSpreadModeChange = onPageSpreadModeChange.takeIf { isPaginated },

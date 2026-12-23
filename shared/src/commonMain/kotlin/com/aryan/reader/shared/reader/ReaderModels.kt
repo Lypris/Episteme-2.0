@@ -1,10 +1,13 @@
 package com.aryan.reader.shared.reader
 
 import com.aryan.reader.paginatedreader.SemanticBlock
+import com.aryan.reader.shared.EInkDisplayProfile
 import com.aryan.reader.shared.PageInfoMode
 import com.aryan.reader.shared.PageInfoPosition
 import com.aryan.reader.shared.SystemUiMode
+import com.aryan.reader.shared.forEInk
 import com.aryan.reader.shared.pdf.PdfReverseColorMode
+import kotlin.math.abs
 
 data class SharedEpubBook(
     val id: String,
@@ -20,8 +23,24 @@ data class SharedEpubBook(
     val language: String = "en",
     val seriesName: String? = null,
     val seriesIndex: Double? = null,
-    val description: String? = null
-)
+    val description: String? = null,
+    /**
+     * EPUB media overlay facts, read from the OPF without parsing any SMIL body.
+     *
+     * `EMPTY` for the overwhelming majority of books. Built for every book, so it must stay cheap:
+     * it reuses the manifest and OPF metas the package loader already has.
+     */
+    val mediaOverlays: SharedMediaOverlayIndex = SharedMediaOverlayIndex.EMPTY
+) {
+    /**
+     * Content versions are re-derived by the pagination cache on every load/save. Hashing every
+     * chapter's HTML, plain text and semantic blocks is linear in the whole book, so compute it
+     * once per immutable parsed book instead of once per cache interaction.
+     */
+    val contentVersions: List<Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        chapters.map(::sharedEpubChapterContentVersion)
+    }
+}
 
 data class SharedEpubTocEntry(
     val label: String,
@@ -50,10 +69,12 @@ enum class ReaderReadingMode {
     VERTICAL
 }
 
-enum class ReaderScreenOrientationMode(val title: String) {
+enum class ReaderScreenOrientationMode(private val titleEn: String) {
     FOLLOW_SYSTEM("Follow system"),
     PORTRAIT("Portrait"),
-    LANDSCAPE("Landscape")
+    LANDSCAPE("Landscape");
+
+    val title: String get() = com.aryan.reader.shared.ui.whitebear.wbLabel(titleEn)
 }
 
 enum class ReaderPageSpreadMode {
@@ -79,11 +100,27 @@ enum class SharedReaderTextAlign {
     CENTER
 }
 
+/**
+ * The values a [ReaderSettings] starts from, before the reader chooses anything.
+ *
+ * They are also the "no preference" values [ReaderTypographicOverrides] reads: a setting
+ * left at its neutral value is not an override, so the publication's own rule stands.
+ */
+object SharedReaderFormatDefaults {
+    const val FontSize = 18
+    const val FontWeight = 0
+    const val LetterSpacing = 0f
+    const val LineSpacing = 1.45f
+    const val ParagraphSpacing = 1.0f
+    const val ImageScale = 1.0f
+    const val FontFamily = "Default"
+}
+
 data class ReaderSettings(
-    val fontSize: Int = 18,
-    val fontWeight: Int = 0,
-    val letterSpacing: Float = 0f,
-    val lineSpacing: Float = 1.45f,
+    val fontSize: Int = SharedReaderFormatDefaults.FontSize,
+    val fontWeight: Int = SharedReaderFormatDefaults.FontWeight,
+    val letterSpacing: Float = SharedReaderFormatDefaults.LetterSpacing,
+    val lineSpacing: Float = SharedReaderFormatDefaults.LineSpacing,
     /**
      * Default page margin in px. Matches the Android benchmark: both Android
      * surfaces render a 1.0x margin as 16 (native 16.dp, WebView 16px), so the
@@ -94,9 +131,9 @@ data class ReaderSettings(
     val readingMode: ReaderReadingMode = ReaderReadingMode.VERTICAL,
     val textAlign: SharedReaderTextAlign = SharedReaderTextAlign.START,
     val pageWidth: Int = 760,
-    val fontFamily: String = "Default",
-    val paragraphSpacing: Float = 1.0f,
-    val imageScale: Float = 1.0f,
+    val fontFamily: String = SharedReaderFormatDefaults.FontFamily,
+    val paragraphSpacing: Float = SharedReaderFormatDefaults.ParagraphSpacing,
+    val imageScale: Float = SharedReaderFormatDefaults.ImageScale,
     val horizontalMargin: Int? = null,
     val verticalMargin: Int? = null,
     val themeId: String? = null,
@@ -126,6 +163,102 @@ data class ReaderSettings(
     val resolvedHorizontalMargin: Int get() = horizontalMargin ?: margin
     val resolvedVerticalMargin: Int get() = verticalMargin ?: margin
 }
+
+/**
+ * The typography the reader has actually chosen, with `null` wherever it has no preference.
+ *
+ * The publication is the layout baseline: a book's own typeface, leading, indents,
+ * paragraph rhythm, alignment and image widths are what it is read with, and only a
+ * value the reader moved off its neutral setting is applied on top. Reading the settings
+ * through this, rather than as unconditional overrides, is what keeps the two layers
+ * separate without a mode switch to choose between them.
+ */
+data class ReaderTypographicOverrides(
+    val lineSpacing: Float? = null,
+    val paragraphSpacing: Float? = null,
+    val textAlign: SharedReaderTextAlign? = null,
+    val fontFamily: String? = null,
+    val fontWeight: Int? = null,
+    val letterSpacing: Float? = null,
+    val imageScale: Float? = null
+) {
+    /** Multiplier applied to the publication's own paragraph margins; 1 leaves them alone. */
+    val paragraphGapMultiplier: Float get() = paragraphSpacing ?: 1f
+}
+
+/**
+ * A resolved typography layer for one rendering pass.
+ *
+ * Each value is already the "reader chose it, otherwise leave the book alone" form, so a
+ * renderer can pass it straight through instead of re-deriving neutral values on its own
+ * (and drifting from measuring in the process).
+ */
+data class ReaderTypographyLayer(
+    /** True when the reader chose a leading of its own; the publication's applies otherwise. */
+    val forcesReaderLineHeight: Boolean = false,
+    /** Applied to the publication's own paragraph margins; 1 leaves them alone. */
+    val paragraphGapMultiplier: Float = 1f,
+    /** The publication's own alignment applies when this is null. */
+    val textAlign: SharedReaderTextAlign? = null,
+    /** The publication's own typeface applies when this is null. */
+    val fontFamily: String? = null,
+    /** The publication's own weight applies when this is null. */
+    val fontWeight: Int? = null,
+    /** The publication's own tracking applies when this is null. */
+    val letterSpacing: Float? = null,
+    /** Multiplier applied to the publication's own image widths; 1 leaves them alone. */
+    val imageScale: Float = 1f
+)
+
+fun ReaderSettings.readerTypographicOverrides(): ReaderTypographicOverrides = ReaderTypographicOverrides(
+    lineSpacing = lineSpacing.takeUnless { it == SharedReaderFormatDefaults.LineSpacing },
+    paragraphSpacing = paragraphSpacing.takeUnless { it == SharedReaderFormatDefaults.ParagraphSpacing },
+    textAlign = textAlign.takeUnless { it == SharedReaderTextAlign.START },
+    fontFamily = readerFontFamilyOverride(),
+    fontWeight = fontWeight.takeUnless { it == SharedReaderFormatDefaults.FontWeight },
+    letterSpacing = letterSpacing.takeUnless { it == SharedReaderFormatDefaults.LetterSpacing },
+    imageScale = imageScale.takeUnless { it == SharedReaderFormatDefaults.ImageScale },
+)
+
+/**
+ * "Original" is the other way of saying "use the book's own face", so it is not a
+ * preference the reader expressed; a custom font path always is one.
+ */
+fun ReaderSettings.readerFontFamilyOverride(): String? =
+    fontFamily.takeUnless { it == SharedReaderFormatDefaults.FontFamily || it == "Original" }
+
+/** The reader's choices as a layer a renderer can apply over the publication's own rules. */
+fun ReaderSettings.readerTypographyLayer(): ReaderTypographyLayer {
+    val overrides = readerTypographicOverrides()
+    return ReaderTypographyLayer(
+        forcesReaderLineHeight = overrides.lineSpacing != null,
+        paragraphGapMultiplier = overrides.paragraphGapMultiplier,
+        textAlign = overrides.textAlign,
+        fontFamily = overrides.fontFamily,
+        fontWeight = overrides.fontWeight,
+        letterSpacing = overrides.letterSpacing,
+        imageScale = overrides.imageScale ?: 1f
+    )
+}
+
+/**
+ * The layer a reader chose from multiplier-based settings — the paragraph decisions only,
+ * which are the ones the paginator lays blocks out with. 1.0x and [SharedReaderTextAlign.START]
+ * are the neutral positions, so a reader that never moved a control gets an empty layer and
+ * the publication is paginated exactly as written. Font, weight, tracking and image scale
+ * reach the renderer through their own paths.
+ */
+fun readerParagraphTypographyLayer(
+    textAlign: SharedReaderTextAlign,
+    lineHeightMultiplier: Float,
+    paragraphGapMultiplier: Float
+): ReaderTypographyLayer = ReaderTypographyLayer(
+    // A control the reader never touched reports the neutral step exactly; any real
+    // change is their leading, which replaces the publication's.
+    forcesReaderLineHeight = abs(lineHeightMultiplier - 1f) > 0.001f,
+    paragraphGapMultiplier = paragraphGapMultiplier,
+    textAlign = textAlign.takeUnless { it == SharedReaderTextAlign.START }
+)
 
 /**
  * Android benchmark parity: the native Android paginated reader
@@ -202,6 +335,8 @@ data class ReaderAppearanceSignature(
     val backgroundColorArgb: Long?,
     val textColorArgb: Long?,
     val pdfReverseColorMode: PdfReverseColorMode = PdfReverseColorMode.RGB,
+    /** Part of the signature so toggling e-ink repaints instead of showing the old palette. */
+    val eInk: Boolean = false,
 )
 
 fun ReaderSettings.layoutSignature(): ReaderLayoutSignature {
@@ -236,6 +371,17 @@ fun ReaderSettings.appearanceSignature(): ReaderAppearanceSignature {
         pdfReverseColorMode = pdfReverseColorMode
     )
 }
+
+/**
+ * The signature of what a renderer paints with, for the reader's given e-ink profile.
+ *
+ * `forEInk` drops the texture and quantises the colours, so the mapped settings already
+ * describe the painted result; the profile only has to widen the key so switching the mode
+ * off repaints. Deriving the key here keeps every surface (WebView document, native page,
+ * PDF) comparing the same thing.
+ */
+fun ReaderSettings.appearanceSignature(eInk: Boolean): ReaderAppearanceSignature =
+    forEInk(EInkDisplayProfile(enabled = eInk)).appearanceSignature().copy(eInk = eInk)
 
 data class ReaderViewportSpec(
     val widthPx: Int,
@@ -341,82 +487,43 @@ data class PaginatedReaderState(
 }
 
 object ReaderSpreadLayout {
-    fun pageStep(settings: ReaderSettings): Int {
-        return if (settings.isTwoPageSpreadEnabled()) 2 else 1
-    }
+    fun pageStep(settings: ReaderSettings): Int =
+        ReaderSpreadMath.pageStep(settings.isTwoPageSpreadEnabled())
 
-    fun normalizePageIndex(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Int {
-        if (pageCount <= 0) return 0
-        val clamped = pageIndex.coerceIn(0, pageCount - 1)
-        return if (settings.isTwoPageSpreadEnabled()) {
-            (clamped - (clamped % 2)).coerceIn(0, pageCount - 1)
-        } else {
-            clamped
-        }
-    }
+    fun normalizePageIndex(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Int =
+        ReaderSpreadMath.normalizePageIndex(pageIndex, pageCount, settings.isTwoPageSpreadEnabled())
 
-    fun canGoNext(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Boolean {
-        if (pageCount <= 1) return false
-        val current = normalizePageIndex(pageIndex, pageCount, settings)
-        return current + pageStep(settings) < pageCount
-    }
+    fun canGoNext(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Boolean =
+        ReaderSpreadMath.canGoNext(pageIndex, pageCount, settings.isTwoPageSpreadEnabled())
 
-    fun nextPageIndex(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Int {
-        return normalizePageIndex(pageIndex + pageStep(settings), pageCount, settings)
-    }
+    fun nextPageIndex(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Int =
+        ReaderSpreadMath.nextPageIndex(pageIndex, pageCount, settings.isTwoPageSpreadEnabled())
 
-    fun previousPageIndex(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Int {
-        return normalizePageIndex(pageIndex - pageStep(settings), pageCount, settings)
-    }
+    fun previousPageIndex(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Int =
+        ReaderSpreadMath.previousPageIndex(pageIndex, pageCount, settings.isTwoPageSpreadEnabled())
 
-    fun visiblePageIndices(pageIndex: Int, pageCount: Int, settings: ReaderSettings): List<Int> {
-        if (pageCount <= 0) return emptyList()
-        val start = normalizePageIndex(pageIndex, pageCount, settings)
-        if (!settings.isTwoPageSpreadEnabled()) return listOf(start)
-        return listOf(start, start + 1).filter { it in 0 until pageCount }
-    }
+    fun visiblePageIndices(pageIndex: Int, pageCount: Int, settings: ReaderSettings): List<Int> =
+        ReaderSpreadMath.visiblePageIndices(pageIndex, pageCount, settings.isTwoPageSpreadEnabled())
 
-    fun visiblePageIndicesForDisplay(pageIndex: Int, pageCount: Int, settings: ReaderSettings): List<Int> {
-        val indices = visiblePageIndices(pageIndex, pageCount, settings)
-        return if (settings.isRightToLeftPaginationEnabled()) indices.asReversed() else indices
-    }
+    fun visiblePageIndicesForDisplay(pageIndex: Int, pageCount: Int, settings: ReaderSettings): List<Int> =
+        ReaderSpreadMath.visiblePageIndicesForDisplay(
+            pageIndex = pageIndex,
+            pageCount = pageCount,
+            isTwoPageSpread = settings.isTwoPageSpreadEnabled(),
+            isRightToLeft = settings.isRightToLeftPaginationEnabled()
+        )
 
-    fun pageRangeLabel(pageIndex: Int, pageCount: Int, settings: ReaderSettings): String {
-        val total = pageCount.coerceAtLeast(1)
-        val pages = visiblePageIndices(pageIndex, total, settings).ifEmpty { listOf(0) }
-        val first = pages.first() + 1
-        val last = pages.last() + 1
-        return if (first == last) "$first" else "$first-$last"
-    }
+    fun pageRangeLabel(pageIndex: Int, pageCount: Int, settings: ReaderSettings): String =
+        ReaderSpreadMath.pageRangeLabel(pageIndex, pageCount, settings.isTwoPageSpreadEnabled())
 
-    fun sliderStepCount(pageCount: Int, settings: ReaderSettings): Int {
-        val total = pageCount.coerceAtLeast(1)
-        return if (settings.isTwoPageSpreadEnabled()) {
-            (total + 1) / 2
-        } else {
-            total
-        }
-    }
+    fun sliderStepCount(pageCount: Int, settings: ReaderSettings): Int =
+        ReaderSpreadMath.sliderStepCount(pageCount, settings.isTwoPageSpreadEnabled())
 
-    fun sliderPositionForPage(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Int {
-        val normalized = normalizePageIndex(pageIndex, pageCount, settings)
-        val position = if (settings.isTwoPageSpreadEnabled()) {
-            (normalized / 2) + 1
-        } else {
-            normalized + 1
-        }
-        return position.coerceIn(1, sliderStepCount(pageCount, settings))
-    }
+    fun sliderPositionForPage(pageIndex: Int, pageCount: Int, settings: ReaderSettings): Int =
+        ReaderSpreadMath.sliderPositionForPage(pageIndex, pageCount, settings.isTwoPageSpreadEnabled())
 
-    fun pageNumberForSliderPosition(position: Int, pageCount: Int, settings: ReaderSettings): Int {
-        val clamped = position.coerceIn(1, sliderStepCount(pageCount, settings))
-        val pageIndex = if (settings.isTwoPageSpreadEnabled()) {
-            (clamped - 1) * 2
-        } else {
-            clamped - 1
-        }
-        return normalizePageIndex(pageIndex, pageCount, settings) + 1
-    }
+    fun pageNumberForSliderPosition(position: Int, pageCount: Int, settings: ReaderSettings): Int =
+        ReaderSpreadMath.pageNumberForSliderPosition(position, pageCount, settings.isTwoPageSpreadEnabled())
 }
 
 fun ReaderSettings.isTwoPageSpreadEnabled(): Boolean {
@@ -474,4 +581,32 @@ fun sharedPaginatedSpreadPositionLabel(
 
 fun ReaderSettings.isRightToLeftPaginationEnabled(): Boolean {
     return readingMode == ReaderReadingMode.PAGINATED && rightToLeftPagination
+}
+
+/**
+ * Heading font scale, single-sourced for both platforms (parity item B1).
+ *
+ * Benchmark: Android's `PaginatedReaderSelection.kt` `headerFontScale`. This table used to
+ * exist three times with two different values -- Android's, and a copy in each of
+ * `SharedNativeSelectionMapping.kt` and `SharedMeasuredEpubPaginator.kt` -- and the shared
+ * copies were wrong at every level below h1:
+ *
+ * | level | Android | shared (was) |
+ * | --- | --- | --- |
+ * | 1 | 1.5 | 1.5 |
+ * | 2 | 1.4 | 1.35 |
+ * | 3 | 1.3 | 1.2 |
+ * | 4 | 1.2 | 1.1 |
+ * | 5 | 1.1 | no case -> 1.0 |
+ *
+ * So iOS rendered h2-h5 headings visibly smaller than Android, and h5 completely unscaled.
+ * Android is the benchmark, so the shared table takes Android's values.
+ */
+fun sharedHeadingFontScale(level: Int): Float = when (level) {
+    1 -> 1.5f
+    2 -> 1.4f
+    3 -> 1.3f
+    4 -> 1.2f
+    5 -> 1.1f
+    else -> 1.0f
 }

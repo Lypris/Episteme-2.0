@@ -1509,6 +1509,7 @@ val bundledPdfiumDir = layout.projectDirectory.dir(
 val bundledPdfiumLibraryPath = desktopPdfiumLibraryPath(desktopOsName, desktopOsArch)
 val desktopWindowsIconFile = layout.projectDirectory.file("src/desktopMain/resources/episteme.ico")
 val desktopLinuxIconFile = layout.projectDirectory.file("src/desktopMain/resources/episteme_icon.png")
+val desktopMacIconFile = layout.projectDirectory.file("src/desktopMain/resources/episteme.icns")
 val desktopWindowsUpgradeUuid = if (isOssOfflineDesktop) {
     "ca13b201-940a-420a-8a3f-16e7d83d12a8"
 } else {
@@ -1830,6 +1831,11 @@ compose.desktop {
                 menuGroup = "Office"
                 appCategory = "Office"
             }
+            macOS {
+                iconFile.set(desktopMacIconFile)
+                bundleID = "com.aryan.reader.desktop"
+                packageName = desktopPackageName
+            }
         }
     }
 }
@@ -1936,4 +1942,31 @@ tasks.matching {
     inputs.dir(generatedDesktopResourcesDir)
         .withPropertyName("bundledDesktopResources")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+// The agent surface is a debug-build feature: `run` is the development build, and no
+// packaged output sets the flag, so a release install can never enable the endpoint.
+tasks.matching { it.name == "run" }.configureEach {
+    if (this is JavaExec) {
+        jvmArgs("-Depisteme.desktop.debug=true")
+    }
+}
+
+// `readerctl` in a checkout without an installed app: ./gradlew :desktopApp:agentCli --args="state get"
+val desktopAgentCompilation = kotlin.targets.getByName("desktop").compilations.getByName("main")
+tasks.register<JavaExec>("agentCli") {
+    group = "application"
+    description = "Runs the local readerctl agent CLI against the app's library file."
+    mainClass.set("com.aryan.reader.desktop.agent.DesktopAgentCliMainKt")
+    classpath = files(
+        listOfNotNull(
+            desktopAgentCompilation.output.allOutputs,
+            desktopAgentCompilation.runtimeDependencyFiles,
+        ),
+    )
+    dependsOn(desktopAgentCompilation.compileTaskProvider)
+    // Point the CLI at a scratch library instead of the app's real one.
+    providers.gradleProperty("agentCliDataRoot").orNull?.let { root ->
+        systemProperty("episteme.agent.dataRoot", root)
+    }
 }

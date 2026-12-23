@@ -21,7 +21,6 @@
 package com.aryan.reader
 
 import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -41,101 +40,101 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavHostController
+import com.aryan.reader.audiobook.NowListeningHost
 import com.aryan.reader.shared.SharedLibraryEditor
-import com.aryan.reader.shared.Shelf as SharedShelf
+import com.aryan.reader.shared.ui.DebugMarketingThemeState
 import com.aryan.reader.shared.ui.SharedAddToShelfDialog
 import com.aryan.reader.shared.ui.SharedMobileMainDestination
 import com.aryan.reader.shared.ui.SharedMobileMainScaffold
+import com.aryan.reader.shared.ui.SharedMobileTagSheet
 
 @OptIn(UnstableApi::class)
 @Composable
 fun MainScreen(
     viewModel: MainViewModel,
     windowSizeClass: WindowSizeClass,
-    navController: NavHostController
+    navController: NavHostController,
+    nowListeningHost: NowListeningHost? = null,
 ) {
     val context = LocalContext.current
+    val debugMarketingThemeEnabled by DebugMarketingThemeState.enabled.collectAsStateWithLifecycle()
 
     SideEffect {
-        val activity = context as? ComponentActivity
-        activity?.enableEdgeToEdge()
+        (context as? ComponentActivity)?.applyDebugMarketingSystemBars(debugMarketingThemeEnabled)
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val discovery: com.aryan.reader.discovery.DiscoveryViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     LaunchedEffect(uiState.rawLibraryFiles) { discovery.updateBooks(uiState.rawLibraryFiles) }
-    val viewingShelfName = uiState.viewingShelfId
-
+    // Fork: three tabs — Home (dashboard), Search (bedetheque.com) and the Library.
     androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
-        if (viewingShelfName != null) {
-            ShelfScreen(viewModel = viewModel, discovery = discovery)
-        } else {
-            // Page 2 (the old Library, still the target of "open this shelf / folder sync") now
-            // shows the Library, so its tab is the one selected.
-            val selectedDestination = SharedMobileMainDestination.fromPageIndex(uiState.mainScreenStartPage)
-                .let { if (it == SharedMobileMainDestination.LIBRARY) SharedMobileMainDestination.UNIFIED_LIBRARY else it }
+        // Page 2 (the old Library, still the target of "open this shelf") now
+        // shows the Library, so its tab is the one selected.
+        val selectedDestination = SharedMobileMainDestination.fromPageIndex(uiState.mainScreenStartPage)
+            .let { if (it == SharedMobileMainDestination.LIBRARY) SharedMobileMainDestination.UNIFIED_LIBRARY else it }
 
-            SharedMobileMainScaffold(
-                selectedDestination = selectedDestination,
-                destinations = visibleMainDestinations,
-                onDestinationSelected = { destination ->
-                    val index = destination.ordinal
-                    ReaderPerfLog.d("MainPager click page=$index route=${destination.androidRoute}")
-                    if (selectedDestination != destination) {
-                        val animStart = ReaderPerfLog.nowNanos()
-                        viewModel.setMainScreenPage(index)
-                        ReaderPerfLog.d("MainPager settled page=$index elapsed=${ReaderPerfLog.elapsedMs(animStart)}ms")
-                    }
-                },
-                destinationIcon = { destination ->
-                    val label = stringResource(destination.androidLabelRes)
-                    if (destination == SharedMobileMainDestination.SEARCH) {
-                        Icon(Icons.Default.Search, contentDescription = label)
-                    } else {
-                        Icon(painterResource(destination.androidIconRes), contentDescription = label)
-                    }
-                },
-                destinationLabel = { destination -> Text(stringResource(destination.androidLabelRes)) }
-            ) { innerPadding ->
-                androidx.compose.foundation.layout.Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    when (selectedDestination) {
-                        SharedMobileMainDestination.HOME -> DashboardScreen(
-                            viewModel = viewModel,
-                            navController = navController,
-                            discovery = discovery,
-                            onSearch = { action -> discovery.open(action); viewModel.setMainScreenPage(1) }
-                        )
-                        SharedMobileMainDestination.SEARCH -> com.aryan.reader.discovery.SearchScreen(viewModel, discovery)
-                        // The old Library tab is gone from the bar (see visibleMainDestinations);
-                        // anything still sending the user to its page lands in the Library.
-                        SharedMobileMainDestination.LIBRARY,
-                        SharedMobileMainDestination.UNIFIED_LIBRARY -> UnifiedLibraryScreen(
-                            viewModel = viewModel,
-                            navController = navController,
-                            widthSizeClass = windowSizeClass.widthSizeClass,
-                            discovery = discovery,
-                        )
-                    }
+        SharedMobileMainScaffold(
+            selectedDestination = selectedDestination,
+            destinations = visibleMainDestinations,
+            onDestinationSelected = { destination ->
+                val index = destination.ordinal
+                ReaderPerfLog.d("MainPager click page=$index route=${destination.androidRoute}")
+                if (selectedDestination != destination) {
+                    val animStart = ReaderPerfLog.nowNanos()
+                    viewModel.setMainScreenPage(index)
+                    ReaderPerfLog.d("MainPager settled page=$index elapsed=${ReaderPerfLog.elapsedMs(animStart)}ms")
+                }
+            },
+            destinationIcon = { destination ->
+                val label = stringResource(destination.androidLabelRes)
+                if (destination == SharedMobileMainDestination.SEARCH) {
+                    Icon(Icons.Default.Search, contentDescription = label)
+                } else {
+                    Icon(painterResource(destination.androidIconRes), contentDescription = label)
+                }
+            },
+            destinationLabel = { destination -> Text(stringResource(destination.androidLabelRes)) }
+        ) { innerPadding ->
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                when (selectedDestination) {
+                    SharedMobileMainDestination.HOME -> DashboardScreen(
+                        viewModel = viewModel,
+                        navController = navController,
+                        discovery = discovery,
+                        onSearch = { action -> discovery.open(action); viewModel.setMainScreenPage(1) }
+                    )
+                    SharedMobileMainDestination.SEARCH -> com.aryan.reader.discovery.SearchScreen(viewModel, discovery)
+                    // The old Library tab is gone from the bar (see visibleMainDestinations);
+                    // anything still sending the user to its page lands in the Library.
+                    SharedMobileMainDestination.LIBRARY,
+                    SharedMobileMainDestination.UNIFIED_LIBRARY -> UnifiedLibraryScreen(
+                        viewModel = viewModel,
+                        navController = navController,
+                        widthSizeClass = windowSizeClass.widthSizeClass,
+                        discovery = discovery,
+                        audiobookController = nowListeningHost?.audiobookController,
+                        listenTtsController = nowListeningHost?.listenTtsController,
+                    )
                 }
             }
         }
 
         if (uiState.showTagSelectionDialogFor.isNotEmpty()) {
-            TagSelectionBottomSheet(
-                allTags = uiState.allTags,
+            SharedMobileTagSheet(
+                allTags = uiState.allTags.map { it.toSharedTag() },
                 selectedBookIds = uiState.showTagSelectionDialogFor,
-                booksWithTags = uiState.rawLibraryFiles,
+                books = uiState.rawLibraryFiles.map { it.toSharedBookItem() },
                 onCreateAndAssign = { name ->
                     viewModel.createAndAssignTag(name, uiState.showTagSelectionDialogFor)
                 },
                 onToggleTag = { tagId, assign ->
                     viewModel.toggleTagForBooks(tagId, uiState.showTagSelectionDialogFor, assign)
                 },
-                onDeleteTag = { tag -> viewModel.deleteTag(tag.id) },
+                onDeleteTag = { tagId -> viewModel.deleteTag(tagId) },
                 onDismiss = viewModel::closeTagSelection
             )
         }
@@ -143,7 +142,7 @@ fun MainScreen(
             SharedAddToShelfDialog(
                 shelves = uiState.shelves
                     .filter { shelf -> shelf.type == ShelfType.MANUAL && SharedLibraryEditor.canMutateShelf(shelf.id) }
-                    .map { shelf -> shelf.toSharedShelfForAddDialog() },
+                    .map { shelf -> shelf.toSharedShelf { it.toSharedBookItem() } },
                 onDismiss = viewModel::closeAddSelectedToShelf,
                 onCreateShelf = {
                     val selectedBookIds = uiState.showAddSelectedToShelfDialogFor
@@ -185,17 +184,3 @@ private val SharedMobileMainDestination.androidIconRes: Int
         SharedMobileMainDestination.LIBRARY,
         SharedMobileMainDestination.UNIFIED_LIBRARY -> R.drawable.library_books
     }
-
-private fun Shelf.toSharedShelfForAddDialog(): SharedShelf {
-    return SharedShelf(
-        id = id,
-        name = name,
-        type = type,
-        books = books.map { it.toSharedBookItem() },
-        directBooks = directBooks.map { it.toSharedBookItem() },
-        parentShelfId = parentShelfId,
-        childShelfIds = childShelfIds,
-        depth = depth,
-        sortKey = sortKey
-    )
-}

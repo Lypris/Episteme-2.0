@@ -33,10 +33,10 @@ internal fun SharedSettingsAction.iosDisposition(): IosSettingsActionDisposition
     SharedSettingsAction.APP_THEME,
     SharedSettingsAction.LANGUAGE,
     SharedSettingsAction.TABS_TOGGLE,
-    SharedSettingsAction.RECENT_LIMIT,
     SharedSettingsAction.STRICT_FILE_FILTER,
     SharedSettingsAction.PDF_FILENAME_DISPLAY_NAME,
     SharedSettingsAction.EXTERNAL_FILE_BEHAVIOR,
+    SharedSettingsAction.STARTUP_BEHAVIOR,
     SharedSettingsAction.CUSTOM_FONTS,
     SharedSettingsAction.SIGN_IN,
     SharedSettingsAction.SIGN_OUT,
@@ -45,13 +45,16 @@ internal fun SharedSettingsAction.iosDisposition(): IosSettingsActionDisposition
     SharedSettingsAction.TTS_SETTINGS,
     SharedSettingsAction.HIDE_READER_AI,
     SharedSettingsAction.CLEAR_REFLOW_CACHE,
+    SharedSettingsAction.CLEAR_BOOK_CACHE,
     SharedSettingsAction.EXPORT_LOGS,
     SharedSettingsAction.HELP_FEEDBACK,
-    SharedSettingsAction.SUPPORT,
     SharedSettingsAction.ABOUT -> IosSettingsActionDisposition.IMPLEMENTED_ON_IOS
 
-    SharedSettingsAction.SCREEN_CAPTURE_PROTECTION,
-    SharedSettingsAction.CLEAR_BOOK_CACHE -> IosSettingsActionDisposition.INTENTIONAL_PLATFORM_DIFFERENCE
+    SharedSettingsAction.SCREEN_CAPTURE_PROTECTION -> IosSettingsActionDisposition.INTENTIONAL_PLATFORM_DIFFERENCE
+
+    // App Review 3.1.1: donations may not link out to an external payment mechanism.
+    // The Support project surface is withheld on iOS; Android keeps it.
+    SharedSettingsAction.SUPPORT -> IosSettingsActionDisposition.INTENTIONAL_PLATFORM_DIFFERENCE
 
     SharedSettingsAction.AI_SETTINGS -> IosSettingsActionDisposition.IMPLEMENTED_ON_IOS
 
@@ -61,6 +64,8 @@ internal fun SharedSettingsAction.iosDisposition(): IosSettingsActionDisposition
     SharedSettingsAction.CLEAR_CLOUD_LOCAL_DATA -> IosSettingsActionDisposition.IMPLEMENTED_ON_IOS
 
     SharedSettingsAction.TEST_PANEL_DETECTION,
-    SharedSettingsAction.TEST_SPEECH_BUBBLE_DETECTION,
-    SharedSettingsAction.DEBUG_ACTIONS -> IosSettingsActionDisposition.DEBUG_ONLY
+    SharedSettingsAction.TEST_SPEECH_BUBBLE_DETECTION -> IosSettingsActionDisposition.DEBUG_ONLY
+
+    SharedSettingsAction.FPS_OVERLAY,
+    SharedSettingsAction.DEBUG_MARKETING_THEME -> IosSettingsActionDisposition.DEBUG_ONLY
 }

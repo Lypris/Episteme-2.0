@@ -24,7 +24,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import com.aryan.reader.shared.ui.whitebear.TextButton
@@ -74,11 +74,16 @@ fun SharedMobileAiResultContent(
     emptyText: String? = null,
     /**
      * Usage badge (cost / free-remaining / cache-hit) mirrors Android's
-     * credits UI. iOS hides it until credits launch — callers pass
-     * `aiCredits != null`.
+     * credits UI. Android (`AiResultContentView`) gates it on the result
+     * alone (cache hit, cost present, or loading) with no account
+     * condition, so iOS passes true and lets [sharedAiUsageBadgeVisible]
+     * decide — never on credits availability.
      */
     showUsageBadge: Boolean = true,
     walletMigrated: Boolean = false,
+    // Android parity (executeRecapLogic progress): staged recap status while
+    // loading with blank text; null keeps the generic "Thinking…".
+    progressMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
     val popupTts = rememberSharedMobileEpubLocalTts()
@@ -129,7 +134,7 @@ fun SharedMobileAiResultContent(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator()
                     Text(
-                        readerString("ai_thinking", "Thinking…"),
+                        progressMessage ?: readerString("ai_thinking", "Thinking…"),
                         modifier = Modifier.padding(start = 12.dp),
                         style = MaterialTheme.typography.bodyLarge
                     )
@@ -176,7 +181,7 @@ fun SharedMobileAiResultContent(
                             imageVector = if (isTtsSessionActive) Icons.Default.Stop else Icons.Default.PlayArrow,
                             contentDescription = readerString(
                                 if (isTtsSessionActive) "action_stop" else "action_read_aloud",
-                                if (isTtsSessionActive) "Stop" else "Read aloud"
+                                if (isTtsSessionActive) com.aryan.reader.shared.ui.whitebear.wbText("wb_up_stop", "Stop") else com.aryan.reader.shared.ui.whitebear.wbText("wb_up_read_aloud", "Read aloud")
                             )
                         )
                     }
@@ -329,6 +334,7 @@ fun SharedMobileAiTextResultSheet(
                 ttsChapterTitle = result.title.orEmpty(),
                 showUsageBadge = showUsageBadge,
                 walletMigrated = walletMigrated,
+                progressMessage = result.progressMessage,
             )
         }
     }

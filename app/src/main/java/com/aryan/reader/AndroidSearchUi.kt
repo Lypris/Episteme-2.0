@@ -53,7 +53,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -199,6 +199,7 @@ fun TooltipIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     description: String? = null,
+    active: Boolean = false,
     // 白い熊 UI: optional long-press on the same button.
     onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
@@ -209,6 +210,7 @@ fun TooltipIconButton(
         modifier = modifier,
         enabled = enabled,
         description = description,
+        active = active,
         onLongClick = onLongClick,
         content = content,
     )
@@ -364,7 +366,7 @@ fun AiDefinitionPopup(
     getAuthToken: suspend () -> String?
 ) {
     val ttsController = rememberTtsController()
-    val ttsState by ttsController.ttsState.collectAsState()
+    val ttsState by ttsController.ttsState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val maxPopupHeight = readerModalMaxHeightDp(

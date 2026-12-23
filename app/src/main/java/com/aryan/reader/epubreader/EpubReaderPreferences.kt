@@ -14,22 +14,19 @@ import android.view.View
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.core.content.edit
-import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.util.UnstableApi
 import com.aryan.reader.BuildConfig
 import com.aryan.reader.paginatedreader.TtsChunk
-import java.util.Date
-import kotlinx.coroutines.delay
+import com.aryan.reader.shared.loadAndroidReaderLookupUsesAiDictionary
+import com.aryan.reader.shared.saveAndroidReaderLookupUsesAiDictionary
 import kotlinx.coroutines.flow.filter
 import kotlin.math.max
 import kotlin.math.min
@@ -37,6 +34,7 @@ import kotlin.math.min
 private const val AUTO_SCROLL_USE_SLIDER_KEY = "auto_scroll_use_slider"
 private const val AUTO_SCROLL_MIN_SPEED_KEY = "auto_scroll_min_speed"
 private const val AUTO_SCROLL_MAX_SPEED_KEY = "auto_scroll_max_speed"
+private const val AUTO_SCROLL_ADVANCE_CHAPTERS_KEY = "auto_scroll_advance_chapters"
 private const val PAGE_TURN_ANIMATION_KEY = "page_turn_animation_enabled"
 private const val TTS_MODE_KEY = "tts_mode"
 
@@ -53,7 +51,7 @@ private const val HIDDEN_TOOLS_KEY = "hidden_reader_tools"
 private const val TOOL_ORDER_KEY = "reader_tool_order"
 private const val BOTTOM_TOOLS_KEY = "reader_bottom_tools"
 private const val HIDDEN_TOOLS_DEFAULTS_VERSION_KEY = "reader_hidden_tools_defaults_version"
-private const val HIDDEN_TOOLS_DEFAULTS_VERSION = 2
+private const val HIDDEN_TOOLS_DEFAULTS_VERSION = 3
 private const val TTS_LOCATE_REASON_INITIAL_RESTORE = "initial_restore"
 private const val TTS_LOCATE_REASON_LIFECYCLE_RESUME = "lifecycle_resume"
 private const val TTS_LOCATE_REASON_OVERLAY = "overlay"
@@ -88,23 +86,6 @@ internal fun List<TtsChunk>.withInitialChunkOverride(
     return toMutableList().also { chunks ->
         chunks[startChunkIndex] = initialChunk
     }
-}
-
-@Composable
-internal fun rememberReaderClockTime(): String {
-    val context = LocalContext.current
-    val formatter = remember(context) {
-        android.text.format.DateFormat.getTimeFormat(context)
-    }
-    var currentTimeMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val now = System.currentTimeMillis()
-            currentTimeMillis = now
-            delay(60_000L - now.mod(60_000L))
-        }
-    }
-    return formatter.format(Date(currentTimeMillis))
 }
 
 internal fun View.bottomRoundedCornerRadiusPx(): Int {
@@ -170,6 +151,7 @@ internal fun readerHiddenToolsIntroducedAfter(defaultsVersion: Int): Set<String>
     return buildSet {
         if (defaultsVersion < 1) add(ReaderTool.SCREEN_ORIENTATION.name)
         if (defaultsVersion < 2) add(ReaderTool.BRIGHTNESS.name)
+        if (defaultsVersion < 3) add(ReaderTool.PERCEPTION_LINES.name)
     }
 }
 
@@ -294,28 +276,35 @@ internal fun loadAutoScrollUseSlider(context: Context): Boolean {
     return prefs.getBoolean(AUTO_SCROLL_USE_SLIDER_KEY, false)
 }
 
+internal fun saveAutoScrollAdvanceChapters(context: Context, enabled: Boolean) {
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit { putBoolean(AUTO_SCROLL_ADVANCE_CHAPTERS_KEY, enabled) }
+}
+
+internal fun loadAutoScrollAdvanceChapters(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.getBoolean(AUTO_SCROLL_ADVANCE_CHAPTERS_KEY, true)
+}
+
 internal fun saveTtsMode(context: Context, modeName: String) {
     val prefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
     prefs.edit { putString(TTS_MODE_KEY, modeName) }
 }
 
-private const val PREF_USE_ONLINE_DICT = "use_online_dictionary"
 private const val PREF_EXTERNAL_DICT_PKG = "external_dictionary_package"
 private const val PREF_EXTERNAL_TRANSLATE_PKG = "external_translate_package"
 private const val PREF_EXTERNAL_SEARCH_PKG = "external_search_package"
 
 internal fun loadUseOnlineDict(context: Context): Boolean {
     @Suppress("KotlinConstantConditions") if (BuildConfig.FLAVOR == "oss" && BuildConfig.IS_OFFLINE) return false
-    val prefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
-    // Default false ("no selection"): nothing is preselected, so a lookup
-    // with no external app chosen opens the dictionary settings sheet and
-    // lets the user pick Smart AI or an external app.
-    return prefs.getBoolean(PREF_USE_ONLINE_DICT, false)
+    // Android benchmark: Smart AI is the default engine. The shared module owns
+    // the persisted copy (migrating this reader's legacy "reader_prefs" value
+    // once) so the selection menu and this sheet always agree.
+    return loadAndroidReaderLookupUsesAiDictionary(context)
 }
 
 internal fun saveUseOnlineDict(context: Context, useOnline: Boolean) {
-    val prefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
-    prefs.edit { putBoolean(PREF_USE_ONLINE_DICT, useOnline) }
+    saveAndroidReaderLookupUsesAiDictionary(context, useOnline)
 }
 
 internal fun loadExternalDictPackage(context: Context): String? {

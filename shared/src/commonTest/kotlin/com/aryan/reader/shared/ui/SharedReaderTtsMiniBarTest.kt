@@ -84,7 +84,7 @@ class SharedReaderTtsMiniBarTest {
 
     @Test
     fun `chunk label follows android chunk slash total format`() {
-        assertEquals("Chunk 1/10", activeState().chunkLabel())
+        assertEquals("Part 1/10", activeState().chunkLabel())
         assertEquals("", activeState().copy(chunkIndex = 10).chunkLabel())
         assertEquals("", activeState().copy(chunkIndex = -1).chunkLabel())
         assertEquals("", activeState().copy(totalChunks = 0).chunkLabel())

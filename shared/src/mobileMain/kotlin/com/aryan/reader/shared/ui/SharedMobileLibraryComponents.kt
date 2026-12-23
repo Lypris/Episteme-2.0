@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,7 +49,6 @@ import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderSpecial
@@ -57,21 +57,18 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.FileOpen
 import com.aryan.reader.shared.ui.whitebear.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Card
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.aryan.reader.shared.ui.whitebear.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -80,11 +77,12 @@ import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import com.aryan.reader.shared.ui.whitebear.OutlinedButton
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
@@ -131,6 +129,7 @@ import com.aryan.reader.shared.SharedFileCapabilities
 import com.aryan.reader.shared.cardAuthor
 import com.aryan.reader.shared.cardTitle
 import com.aryan.reader.shared.canAddSyncedFolder
+import kotlin.math.roundToInt
 
 
 
@@ -153,7 +152,7 @@ fun SharedMobileLibrarySortControl(
             Spacer(Modifier.width(8.dp))
             Text(labels[sortOrder].orEmpty())
         }
-        DropdownMenu(
+        SharedDropdownMenu(
             expanded = showSortMenu,
             onDismissRequest = { showSortMenu = false },
         ) {
@@ -191,25 +190,23 @@ fun SharedMobileLibraryBookListCardFrame(
     metadata: @Composable RowScope.() -> Unit,
     progress: @Composable () -> Unit,
 ) {
-    ElevatedCard(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-        elevation = CardDefaults.elevatedCardElevation(
-            defaultElevation = if (isSelected) 6.dp else 2.dp,
-        ),
+    // Tonal + hairline rather than elevation: the shared visual language (SharedM3Surfaces) keeps
+    // Home, the sections and these rows on one look, and elevation is reserved for things that
+    // actually float.
+    Card(
+        shape = sharedCardShape(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = if (isSelected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            sharedCardBorder(0.45f)
+        },
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = if (isAvailable) 1f else 0.8f }
-            .then(
-                if (isSelected) {
-                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.large)
-                } else {
-                    Modifier
-                },
-            )
-            .clip(MaterialTheme.shapes.large)
+            // Clips the ripple to the card's corners; the Card's own clip sits inside the
+            // clickable in the modifier chain and cannot clip the indication.
+            .clip(sharedCardShape())
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Row(
@@ -262,24 +259,17 @@ fun SharedMobileShelfListCardFrame(
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
-    ElevatedCard(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-        elevation = CardDefaults.elevatedCardElevation(
-            defaultElevation = if (isSelected) 8.dp else 2.dp,
-        ),
+    Card(
+        shape = sharedCardShape(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = if (isSelected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            sharedCardBorder(0.45f)
+        },
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (isSelected) {
-                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.large)
-                } else {
-                    Modifier
-                },
-            )
-            .clip(MaterialTheme.shapes.large)
+            .clip(sharedCardShape())
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Row(
@@ -340,267 +330,6 @@ fun SharedMobileTopBanner(
     }
 }
 
-@Composable
-fun SharedMobileTopAppBar(
-    modifier: Modifier = Modifier,
-    title: @Composable () -> Unit,
-    navigationIcon: @Composable () -> Unit = {},
-    actions: @Composable RowScope.() -> Unit = {},
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shadowElevation = 2.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(56.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            navigationIcon()
-            Box(
-                modifier = Modifier.weight(1f).padding(start = 12.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                ProvideTextStyle(MaterialTheme.typography.titleLarge) { title() }
-            }
-            Row(
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-                content = actions,
-            )
-        }
-    }
-}
-
-data class SharedMobileContextualActionLabels(
-    val selectedCount: String,
-    val clearSelection: String,
-    val info: String,
-    val pin: String,
-    val selectAll: String,
-    val delete: String,
-    val moreOptions: String,
-    val tag: String,
-    val addToShelf: String,
-    val save: String,
-    val share: String,
-    val exportAnnotations: String,
-    val clear: String,
-)
-
-@Composable
-fun SharedMobileContextualActionBar(
-    selectedItemCount: Int,
-    labels: SharedMobileContextualActionLabels,
-    onNavigateBack: () -> Unit,
-    onDelete: () -> Unit,
-    compact: Boolean,
-    onInfo: (() -> Unit)? = null,
-    onSave: (() -> Unit)? = null,
-    onShare: (() -> Unit)? = null,
-    onExportAnnotations: (() -> Unit)? = null,
-    onTag: (() -> Unit)? = null,
-    onAddToShelf: (() -> Unit)? = null,
-    onSelectAll: (() -> Unit)? = null,
-    onPin: (() -> Unit)? = null,
-    onClear: (() -> Unit)? = null,
-    tagIcon: @Composable (String?) -> Unit,
-    // shiroikuma fork: extra leading action (parallel reading).
-    leadingActions: (@Composable RowScope.() -> Unit)? = null,
-) {
-    SharedMobileTopAppBar(
-        title = {
-            Text(labels.selectedCount, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        navigationIcon = {
-            IconButton(onClick = onNavigateBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = labels.clearSelection)
-            }
-        },
-        actions = {
-            leadingActions?.invoke(this)
-            if (compact) {
-                SharedMobileCompactSelectionActions(
-                    selectedItemCount = selectedItemCount,
-                    labels = labels,
-                    onInfo = onInfo,
-                    onPin = onPin,
-                    onSelectAll = onSelectAll,
-                    onTag = onTag,
-                    onAddToShelf = onAddToShelf,
-                    onSave = onSave,
-                    onShare = onShare,
-                    onExportAnnotations = onExportAnnotations,
-                    onClear = onClear ?: onNavigateBack,
-                    onDelete = onDelete,
-                    tagIcon = tagIcon,
-                )
-            } else {
-                onTag?.let { action ->
-                    IconButton(onClick = action) { tagIcon(labels.tag) }
-                }
-                onPin?.let { action ->
-                    IconButton(onClick = action) {
-                        Icon(Icons.Default.PushPin, contentDescription = labels.pin)
-                    }
-                }
-                if (selectedItemCount == 1) {
-                    onInfo?.let { action ->
-                        IconButton(onClick = action) {
-                            Icon(Icons.Default.Info, contentDescription = labels.info)
-                        }
-                    }
-                    onSave?.let { action ->
-                        IconButton(onClick = action) {
-                            Icon(Icons.Default.Save, contentDescription = labels.save)
-                        }
-                    }
-                    onShare?.let { action ->
-                        IconButton(onClick = action) {
-                            Icon(Icons.Default.Share, contentDescription = labels.share)
-                        }
-                    }
-                }
-                onSelectAll?.let { action ->
-                    IconButton(onClick = action) {
-                        Icon(Icons.Default.SelectAll, contentDescription = labels.selectAll)
-                    }
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = labels.delete)
-                }
-            }
-        },
-    )
-}
-
-@Composable
-internal fun SharedMobileCompactSelectionActions(
-    selectedItemCount: Int,
-    labels: SharedMobileContextualActionLabels,
-    onInfo: (() -> Unit)?,
-    onPin: (() -> Unit)?,
-    onSelectAll: (() -> Unit)?,
-    onTag: (() -> Unit)?,
-    onAddToShelf: (() -> Unit)?,
-    onSave: (() -> Unit)?,
-    onShare: (() -> Unit)?,
-    onExportAnnotations: (() -> Unit)?,
-    onClear: () -> Unit,
-    onDelete: () -> Unit,
-    tagIcon: @Composable (String?) -> Unit,
-) {
-    var showMore by remember { mutableStateOf(false) }
-    if (selectedItemCount == 1) {
-        onInfo?.let { action ->
-            IconButton(onClick = action) { Icon(Icons.Default.Info, contentDescription = labels.info) }
-        }
-    }
-    onPin?.let { action ->
-        IconButton(onClick = action) { Icon(Icons.Default.PushPin, contentDescription = labels.pin) }
-    }
-    onSelectAll?.let { action ->
-        IconButton(onClick = action) { Icon(Icons.Default.SelectAll, contentDescription = labels.selectAll) }
-    }
-    IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = labels.delete) }
-    Box {
-        IconButton(onClick = { showMore = true }) {
-            Icon(Icons.Default.MoreVert, contentDescription = labels.moreOptions)
-        }
-        DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-            onTag?.let { action ->
-                DropdownMenuItem(
-                    text = { Text(labels.tag) },
-                    leadingIcon = { tagIcon(null) },
-                    onClick = { showMore = false; action() }, role = MenuRole.Mark, opens = true)
-            }
-            onAddToShelf?.let { action ->
-                DropdownMenuItem(
-                    text = { Text(labels.addToShelf) },
-                    leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                    onClick = { showMore = false; action() }, role = MenuRole.Mark, opens = true)
-            }
-            if (selectedItemCount == 1) {
-                onSave?.let { action ->
-                    DropdownMenuItem(
-                        text = { Text(labels.save) },
-                        leadingIcon = { Icon(Icons.Default.Save, contentDescription = null) },
-                        onClick = { showMore = false; action() }, role = MenuRole.Share, opens = true)
-                }
-                onShare?.let { action ->
-                    DropdownMenuItem(
-                        text = { Text(labels.share) },
-                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
-                        onClick = { showMore = false; action() }, role = MenuRole.Share)
-                }
-                onExportAnnotations?.let { action ->
-                    DropdownMenuItem(
-                        text = { Text(labels.exportAnnotations) },
-                        leadingIcon = { Icon(Icons.Default.Save, contentDescription = null) },
-                        onClick = { showMore = false; action() }, role = MenuRole.Share, opens = true)
-                }
-            }
-            DropdownMenuItem(
-                text = { Text(labels.clear) },
-                leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
-                onClick = { showMore = false; onClear() }, role = MenuRole.Block)
-        }
-    }
-}
-
-@Composable
-fun SharedMobileLibrarySearchTopBar(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
-    showClear: Boolean,
-    onClose: () -> Unit,
-    onClear: () -> Unit,
-    placeholder: String,
-    closeContentDescription: String,
-    clearContentDescription: String,
-    focusRequester: FocusRequester,
-    textFieldModifier: Modifier = Modifier,
-) {
-    Surface(shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().height(64.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = closeContentDescription)
-            }
-            OutlinedTextField(
-                value = value,
-                onValueChange = onValueChange,
-                placeholder = { Text(placeholder) },
-                modifier = textFieldModifier
-                    .weight(1f)
-                    .padding(vertical = 4.dp)
-                    .focusRequester(focusRequester),
-                singleLine = true,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    disabledContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-                trailingIcon = {
-                    if (showClear) {
-                        IconButton(onClick = onClear) {
-                            Icon(Icons.Default.Close, contentDescription = clearContentDescription)
-                        }
-                    }
-                },
-            )
-        }
-    }
-}
-
 data class SharedMobileLibraryFilterLabels(
     val title: String,
     val fileType: String,
@@ -626,18 +355,61 @@ fun SharedMobileLibraryFilterDialog(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var currentFilters by remember { mutableStateOf(filters) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        SharedMobileLibraryFilterContent(
+            filters = filters,
+            allTags = allTags,
+            syncedFolders = syncedFolders,
+            readableFileTypes = readableFileTypes,
+            fileTypeLabels = fileTypeLabels,
+            readStatusLabels = readStatusLabels,
+            labels = labels,
+            onApply = onApply,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
+fun SharedMobileLibraryFilterContent(
+    filters: LibraryFilters,
+    allTags: List<Tag>,
+    syncedFolders: List<SyncedFolder>,
+    readableFileTypes: Set<FileType>,
+    fileTypeLabels: Map<FileType, String>,
+    readStatusLabels: Map<ReadStatusFilter, String>,
+    labels: SharedMobileLibraryFilterLabels,
+    onApply: (LibraryFilters) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var currentFilters by remember { mutableStateOf(filters) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(labels.title, style = MaterialTheme.typography.titleLarge)
+        // The sections scroll while the actions stay pinned: the file types wrap into several
+        // rows on a phone, and a non-scrolling Column in the sheet squeezes its trailing
+        // children, which drops tag rows (FlowRow clips its overflow) and flattens the Apply
+        // button to an unlabeled sliver.
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .padding(top = 16.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(labels.title, style = MaterialTheme.typography.titleLarge)
             Text(labels.fileType, style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            // FlowRow, not a horizontal scroller: a hidden chip is an option the user cannot see
+            // exists. Wrapping shows every file type without a scroll affordance.
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 readableFileTypes.forEach { type ->
                     FilterChip(
@@ -652,9 +424,10 @@ fun SharedMobileLibraryFilterDialog(
                 }
             }
             Text(labels.sourceFolder, style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
                     selected = IN_APP_STORAGE_SOURCE in currentFilters.sourceFolders,
@@ -667,26 +440,26 @@ fun SharedMobileLibraryFilterDialog(
                 )
                 syncedFolders.forEach { folder ->
                     FilterChip(
-                        selected = folder.uriString in currentFilters.sourceFolders,
+                        // Alias-tolerant: iOS books record the folder name, so a selection
+                        // stored as the canonical uriString must still show as chosen.
+                        selected = currentFilters.sourceFolders.any { it in folder.filterAliases() },
                         onClick = {
-                            currentFilters = currentFilters.copy(
-                                sourceFolders = currentFilters.sourceFolders.toggleMember(folder.uriString),
-                            )
+                            currentFilters = currentFilters.toggleFolderFilter(folder)
                         },
                         label = { Text(folder.name) },
                     )
                 }
             }
             Text(labels.readStatus, style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ReadStatusFilter.entries.forEach { status ->
-                    FilterChip(
+            // Exclusive choice, so it is a segmented group rather than four toggle-looking chips.
+            val statusOptions = ReadStatusFilter.entries
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                statusOptions.forEachIndexed { index, status ->
+                    SegmentedButton(
                         selected = currentFilters.readStatus == status,
                         onClick = { currentFilters = currentFilters.copy(readStatus = status) },
-                        label = { Text(readStatusLabels[status].orEmpty()) },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = statusOptions.size),
+                        label = { Text(readStatusLabels[status].orEmpty(), maxLines = 1) },
                     )
                 }
             }
@@ -706,11 +479,11 @@ fun SharedMobileLibraryFilterDialog(
                                     tagIds = currentFilters.tagIds.toggleMember(tag.id),
                                 )
                             },
-                            label = { Text(tag.name) },
+                            label = { Text(com.aryan.reader.shared.ui.whitebear.wbTagName(tag.id, tag.name)) },
                             leadingIcon = {
                                 Box(
                                     modifier = Modifier.size(10.dp).background(
-                                        Color(tag.color ?: 0xFF64B5F6.toInt()),
+                                        tag.color?.let(::Color) ?: SharedTagColorFallback,
                                         CircleShape,
                                     ),
                                 )
@@ -719,15 +492,14 @@ fun SharedMobileLibraryFilterDialog(
                     }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = { currentFilters = LibraryFilters() }) { Text(labels.clearAll) }
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = { onApply(currentFilters); onDismiss() }) { Text(labels.apply) }
-            }
-            Spacer(Modifier.height(32.dp))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = { currentFilters = LibraryFilters() }) { Text(labels.clearAll) }
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { onApply(currentFilters); onDismiss() }) { Text(labels.apply) }
         }
     }
 }
@@ -745,11 +517,11 @@ internal fun SharedMobileSearchTopBar(
     }
     CenterAlignedTopAppBar(
         title = {
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                placeholder = { Text(readerString("action_search", "Search")) },
-                singleLine = true,
+            SharedSearchField(
+                query = query,
+                onQueryChange = onQueryChange,
+                placeholder = readerString("action_search", "Search"),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { onQueryChange("") }) {
@@ -760,7 +532,6 @@ internal fun SharedMobileSearchTopBar(
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
             )
         },
         navigationIcon = {
@@ -769,105 +540,6 @@ internal fun SharedMobileSearchTopBar(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = readerString("content_desc_close_search", "Close search"),
                 )
-            }
-        }
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun SharedMobileContextualTopBar(
-    selectedCount: Int,
-    onClose: () -> Unit,
-    onSelectAll: (() -> Unit)?,
-    onPin: (() -> Unit)?,
-    onAddToShelf: (() -> Unit)? = null,
-    onTag: (() -> Unit)? = null,
-    onRename: (() -> Unit)? = null,
-    onInfo: (() -> Unit)? = null,
-    onSave: (() -> Unit)? = null,
-    onShare: (() -> Unit)? = null,
-    onExportAnnotations: (() -> Unit)? = null,
-    onDelete: (() -> Unit)? = null
-) {
-    var showMoreMenu by remember { mutableStateOf(false) }
-    CenterAlignedTopAppBar(
-        title = { Text(readerString("selected_count", "%1\$d selected", selectedCount)) },
-        navigationIcon = {
-            IconButton(onClick = onClose) {
-                Icon(Icons.Default.Close, contentDescription = readerString("action_clear_selection", "Clear selection"))
-            }
-        },
-        actions = {
-            if (onInfo != null && selectedCount == 1) {
-                IconButton(onClick = onInfo) {
-                    Icon(Icons.Default.Info, contentDescription = readerString("fork_lib_book_info", "Book info"))
-                }
-            }
-            if (onPin != null) {
-                IconButton(onClick = onPin) {
-                    Icon(Icons.Default.PushPin, contentDescription = readerString("desktop_pin", "Pin"))
-                }
-            }
-            if (onSelectAll != null) {
-                IconButton(onClick = onSelectAll) {
-                    Icon(Icons.Default.SelectAll, contentDescription = readerString("fork_lib_select_all", "Select all"))
-                }
-            }
-            if (onDelete != null) {
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = readerString("fork_lib_remove_selected", "Remove selected"))
-                }
-            }
-            Box {
-                IconButton(onClick = { showMoreMenu = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = readerString("fork_lib_more_actions", "More actions"))
-                }
-                DropdownMenu(
-                    expanded = showMoreMenu,
-                    onDismissRequest = { showMoreMenu = false }
-                ) {
-                    onTag?.let { tag ->
-                        DropdownMenuItem(
-                            text = { Text(readerString("section_tags", "Tags")) },
-                            onClick = { showMoreMenu = false; tag() }, icon = WbMenuIcons.Tag, role = MenuRole.Mark, opens = true)
-                    }
-                    onAddToShelf?.let { addToShelf ->
-                        DropdownMenuItem(
-                            text = { Text(readerString("desktop_add_to_shelf", "Add to shelf")) },
-                            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                            onClick = { showMoreMenu = false; addToShelf() }, role = MenuRole.Mark, opens = true)
-                    }
-                    onRename?.let { rename ->
-                        DropdownMenuItem(
-                            text = { Text(readerString("action_rename", "Rename")) },
-                            onClick = { showMoreMenu = false; rename() }, icon = WbMenuIcons.Edit, role = MenuRole.Mark, opens = true)
-                    }
-                    if (selectedCount == 1) {
-                        onSave?.let { save ->
-                            DropdownMenuItem(
-                                text = { Text(readerString("action_save_copy_to_device", "Save copy to device")) },
-                                leadingIcon = { Icon(Icons.Default.Save, contentDescription = null) },
-                                onClick = { showMoreMenu = false; save() }, role = MenuRole.Share, opens = true)
-                        }
-                        onShare?.let { share ->
-                            DropdownMenuItem(
-                                text = { Text(readerString("action_share_original_file", "Share original file")) },
-                                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
-                                onClick = { showMoreMenu = false; share() }, role = MenuRole.Share)
-                        }
-                        onExportAnnotations?.let { export ->
-                            DropdownMenuItem(
-                                text = { Text(readerString("action_export_annotations", "Export annotations")) },
-                                leadingIcon = { Icon(Icons.Default.Save, contentDescription = null) },
-                                onClick = { showMoreMenu = false; export() }, role = MenuRole.Share, opens = true)
-                        }
-                    }
-                    DropdownMenuItem(
-                        text = { Text(readerString("action_clear", "Clear")) },
-                        leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
-                        onClick = { showMoreMenu = false; onClose() }, role = MenuRole.Block)
-                }
             }
         }
     )
@@ -918,54 +590,6 @@ fun SharedMobileLibraryFilterChips(
                 label = { Text(tagsLabel) },
                 trailingIcon = { Icon(Icons.Default.Close, contentDescription = clearContentDescription, modifier = Modifier.size(16.dp)) },
             )
-        }
-    }
-}
-
-@Composable
-internal fun SharedMobileActiveTabs(
-    openTabs: List<BookItem>,
-    onOpenTab: (BookItem) -> Unit,
-    onCloseTab: (BookItem) -> Unit,
-    onCloseAllTabs: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(readerString("fork_lib_active_tabs", "Active tabs"), style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = onCloseAllTabs) {
-                Icon(Icons.Default.Close, contentDescription = readerString("fork_lib_close_all_tabs", "Close all tabs"), tint = MaterialTheme.colorScheme.error)
-            }
-        }
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(openTabs, key = { "tab_${it.id}" }) { tab ->
-                InputChip(
-                    selected = false,
-                    onClick = { onOpenTab(tab) },
-                    label = {
-                        Text(
-                            text = tab.cardTitle(LocalUsePdfFileNameAsDisplayName.current),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 150.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { onCloseTab(tab) },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = readerString("fork_lib_close_tab", "Close tab"), modifier = Modifier.size(16.dp))
-                        }
-                    }
-                )
-            }
         }
     }
 }
@@ -1074,15 +698,20 @@ internal fun SharedMobileBookCard(
     onTogglePinned: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    ElevatedCard(
+    Card(
         modifier = modifier
             .graphicsLayer { alpha = if (book.isAvailable) 1f else 0.8f }
-            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.large) else Modifier)
-            .clip(MaterialTheme.shapes.large)
+            .clip(sharedCardShape())
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = if (selected) 6.dp else 2.dp)
+        shape = sharedCardShape(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        // Selection is carried by the border and the check badge on the cover; raising the card as
+        // well made a grid of selected cells re-flow visually against unselected ones.
+        border = if (selected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            sharedCardBorder()
+        },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box {
@@ -1119,7 +748,6 @@ internal fun SharedMobileBookCard(
                     maxLines = 2,
                     minLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    lineHeight = 20.sp
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -1138,7 +766,7 @@ internal fun SharedMobileBookCard(
 /**
  * Android parity (`BookTagChipsRow` in `SharedComposables.kt`): compact
  * horizontally scrolling tag chips. Tag tint follows the established shared
- * convention (`Color(tag.color ?: 0xFF64B5F6)`).
+ * convention (`SharedTagColorFallback` when a tag stores no colour).
  */
 @Composable
 internal fun SharedMobileBookTagChipsRow(
@@ -1148,34 +776,25 @@ internal fun SharedMobileBookTagChipsRow(
     if (tags.isEmpty()) return
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tags.forEach { tag ->
-            val tagColor = Color(tag.color ?: 0xFF64B5F6.toInt())
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = tagColor.copy(alpha = 0.14f),
-                contentColor = tagColor,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .background(tagColor, CircleShape)
+            // 白い熊 UI: a tag here is a label, not something to press — so it is not a pill:
+            // a small square-cornered box with a thin dim frame, like the cards around it.
+            Text(
+                text = com.aryan.reader.shared.ui.whitebear.wbTagName(tag.id, tag.name),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                modifier = Modifier
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        RoundedCornerShape(4.dp)
                     )
-                    Text(
-                        text = tag.name,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
-                }
-            }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
         }
     }
 }
@@ -1191,16 +810,19 @@ internal fun SharedMobileLibraryListItem(
     onLongClick: () -> Unit,
     onTogglePinned: () -> Unit
 ) {
-    ElevatedCard(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = if (book.isAvailable) 1f else 0.8f }
-            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.large) else Modifier)
-            .clip(MaterialTheme.shapes.large)
+            .clip(sharedCardShape())
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = if (selected) 6.dp else 2.dp),
+        shape = sharedCardShape(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = if (selected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            sharedCardBorder(0.45f)
+        },
     ) {
         Box {
             Row(
@@ -1331,13 +953,14 @@ internal fun SharedMobileLibraryListItem(
                 // always shows the progress bar + pill, even at 0%. Home grid
                 // keeps the >0f hide rule via the cover badge.
                 val listProgress = (book.progressPercentage ?: 0f).coerceIn(0f, 100f)
-                LinearProgressIndicator(
-                    progress = { listProgress / 100f },
+                SharedProgressBar(
+                    progress = listProgress / 100f,
                     modifier = Modifier.fillMaxWidth(),
+                    barHeight = 4.dp,
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    readerString("dashboard_progress", "%1\$d%%", listProgress.toInt()),
+                    readerString("dashboard_progress", "%1\$d%%", listProgress.roundToInt()),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1371,7 +994,7 @@ internal fun SharedMobileBookCover(
     val progressPercent = book.progressPercentage
         ?.takeIf { it > 0f }
         ?.coerceIn(0f, 100f)
-        ?.toInt()
+        ?.roundToInt()
     Surface(
         modifier = modifier,
         color = color,
@@ -1683,9 +1306,11 @@ internal fun SharedMobileFolderCard(
     onRemove: () -> Unit,
 ) {
     var showMenu by remember { mutableStateOf(false) }
-    ElevatedCard(
+    Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        shape = sharedCardShape(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = sharedCardBorder(),
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1713,9 +1338,9 @@ internal fun SharedMobileFolderCard(
                 }
                 Box {
                     IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = readerString("fork_lib_folder_options", "Folder options"))
+                        Icon(Icons.Default.MoreVert, contentDescription = readerString("wb_up_dir_options", "Directory options"))
                     }
-                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    SharedDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         DropdownMenuItem(
                             text = { Text(readerString("menu_edit_filters", "Edit Filters")) },
                             onClick = { showMenu = false; onEditFilters() }, icon = WbMenuIcons.Filter, role = MenuRole.Mark, opens = true)
@@ -1903,69 +1528,12 @@ internal fun SharedMobileShelfRow(
     }
 }
 
-@Composable
-fun SharedMobileEmptyLibrary(
-    title: String,
-    message: String,
-    actionLabel: String?,
-    onAction: () -> Unit,
-    secondaryActionLabel: String? = null,
-    onSecondaryAction: () -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.FileOpen,
-            contentDescription = readerString("content_desc_no_files_icon", "No files"),
-            modifier = Modifier.size(80.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(24.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (actionLabel != null) {
-            Spacer(Modifier.height(32.dp))
-            FilledTonalButton(
-                onClick = onAction,
-                shape = MaterialTheme.shapes.medium,
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                Text(actionLabel)
-            }
-        }
-        if (secondaryActionLabel != null) {
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = onSecondaryAction) {
-                Text(secondaryActionLabel)
-            }
-        }
-    }
-}
-
 internal fun sharedMobileFileTypeColor(type: FileType): Color {
     return when (type) {
         FileType.PDF -> Color(0xFFE53935)
         FileType.EPUB, FileType.MOBI, FileType.FB2 -> Color(0xFF1E88E5)
         FileType.CBZ, FileType.CBR, FileType.CB7, FileType.CBT -> Color(0xFF8E24AA)
-        FileType.DOCX, FileType.ODT, FileType.FODT -> Color(0xFF3949AB)
+        FileType.DOCX, FileType.DOC, FileType.ODT, FileType.FODT -> Color(0xFF3949AB)
         FileType.MD, FileType.TXT, FileType.HTML -> Color(0xFF00897B)
         FileType.PPTX -> Color(0xFFF4511E)
         FileType.AUDIOBOOK -> Color(0xFF6D4C41)
@@ -1981,7 +1549,7 @@ internal fun List<BookItem>.filteredSharedMobileBooks(query: String): List<BookI
             book.title?.contains(normalized, ignoreCase = true) == true ||
             book.author?.contains(normalized, ignoreCase = true) == true ||
             book.sourceFolder?.contains(normalized, ignoreCase = true) == true ||
-            book.tags.any { it.name.contains(normalized, ignoreCase = true) }
+            book.tags.any { com.aryan.reader.shared.ui.whitebear.wbTagMatches(it.id, it.name, normalized) }
     }
 }
 

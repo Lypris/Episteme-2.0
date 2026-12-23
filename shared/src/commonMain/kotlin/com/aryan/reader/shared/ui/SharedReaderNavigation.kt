@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,7 +39,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
@@ -56,7 +54,6 @@ import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,14 +64,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.aryan.reader.shared.LocalEInkDisplay
 import com.aryan.reader.shared.filterReaderTocEntries
-import com.aryan.reader.shared.HighlightColor
 import com.aryan.reader.shared.ReaderHighlightPalette
 import com.aryan.reader.shared.ReaderLocator
 import com.aryan.reader.shared.ReaderTool
@@ -396,7 +396,7 @@ internal fun SharedReaderSidebar(
     onGoToHighlight: (UserHighlight) -> Unit,
     onEditHighlight: (UserHighlight) -> Unit,
     highlightPalette: ReaderHighlightPalette,
-    onHighlightColorChange: (UserHighlight, HighlightColor) -> Unit,
+    onHighlightColorChange: (UserHighlight, Int) -> Unit,
     onOpenHighlightPaletteManager: () -> Unit,
     onDeleteHighlight: (UserHighlight) -> Unit
 ) {
@@ -922,7 +922,7 @@ internal fun SharedReaderAnnotationsTab(
     onGoToHighlight: (UserHighlight) -> Unit,
     onEditHighlight: (UserHighlight) -> Unit,
     highlightPalette: ReaderHighlightPalette,
-    onHighlightColorChange: (UserHighlight, HighlightColor) -> Unit,
+    onHighlightColorChange: (UserHighlight, Int) -> Unit,
     onOpenHighlightPaletteManager: () -> Unit,
     onDeleteHighlight: (UserHighlight) -> Unit
 ) {
@@ -930,165 +930,190 @@ internal fun SharedReaderAnnotationsTab(
         SharedReaderEmptyNavigation(readerString("desktop_no_annotations_yet", "No annotations yet"))
     } else {
         val listState = rememberLazyListState()
+        // Keys must be unique within the list (the bookmarks list dedupes its rows the same way):
+        // a repeated id crashes the measure pass with "Key ... was already used" mid-scroll, and
+        // two rows sharing an id are one highlight, so showing both would be wrong anyway.
+        val highlights = remember(session.highlights) { session.highlights.distinctBy { it.id } }
         var menuExpandedFor by remember { mutableStateOf<UserHighlight?>(null) }
         var deleteConfirmFor by remember { mutableStateOf<UserHighlight?>(null) }
-        val colors = highlightPalette.sanitized().colors
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .sharedAcceleratedLazyWheelScroll(listState)
-                        .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(session.highlights, key = { it.id }) { highlight ->
-                        val locator = highlight.locator.withFallbacks(
-                            chapterIndex = highlight.chapterIndex,
-                            cfi = highlight.cfi,
-                            textQuote = highlight.text
-                        )
-                        val chapterTitle = session.reader.book.chapters
-                            .getOrNull(locator.chapterIndex ?: highlight.chapterIndex)
-                            ?.title
-                            ?: readerString("chapter_number_format", "Chapter %1\$d", (locator.chapterIndex ?: highlight.chapterIndex) + 1)
-                        val pageLabel = locator.pageIndex?.let { readerString("pdf_page_short", "Page %1\$d", it + 1) }
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.fillMaxWidth()
+        val colors = highlightPalette.sanitized()
+        var filters by remember { mutableStateOf(SharedAnnotationFilterState()) }
+        val colorFilterOptions = remember(highlights) { highlights.map { it.effectiveArgb } }
+        val visibleHighlights = remember(highlights, filters) {
+            highlights.filter { filters.matches(it.effectiveArgb, it.note) }
+        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            SharedAnnotationFilterBar(
+                filters = filters,
+                annotationColorArgbs = colorFilterOptions,
+                onFiltersChange = { filters = it },
+            )
+            if (visibleHighlights.isEmpty()) {
+                SharedAnnotationFilteredEmptyState(onClearFilters = { filters = filters.cleared() })
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .sharedAcceleratedLazyWheelScroll(listState)
+                                .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp).fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable { onGoToHighlight(highlight) },
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                            items(visibleHighlights, key = { it.id }) { highlight ->
+                                val locator = highlight.locator.withFallbacks(
+                                    chapterIndex = highlight.chapterIndex,
+                                    cfi = highlight.cfi,
+                                    textQuote = highlight.text
+                                )
+                                val chapterTitle = session.reader.book.chapters
+                                    .getOrNull(locator.chapterIndex ?: highlight.chapterIndex)
+                                    ?.title
+                                    ?: readerString("chapter_number_format", "Chapter %1\$d", (locator.chapterIndex ?: highlight.chapterIndex) + 1)
+                                val pageLabel = locator.pageIndex?.let { readerString("pdf_page_short", "Page %1\$d", it + 1) }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp).fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(12.dp)
-                                                .height(12.dp)
-                                                .background(highlight.effectiveColor, RoundedCornerShape(2.dp))
-                                        )
-                                        Text(
-                                            listOfNotNull(chapterTitle, pageLabel).joinToString(" - "),
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    Box {
-                                        IconButton(onClick = { menuExpandedFor = highlight }) {
-                                            Icon(Icons.Default.MoreVert, contentDescription = readerString("desktop_annotation_options", "Annotation options"))
-                                        }
-                                        DropdownMenu(
-                                            expanded = menuExpandedFor == highlight,
-                                            onDismissRequest = { menuExpandedFor = null }
-                                        ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Row(
                                                 modifier = Modifier
-                                                    .padding(vertical = 8.dp, horizontal = 10.dp)
-                                                    .fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.Center,
+                                                    .weight(1f)
+                                                    .clickable { onGoToHighlight(highlight) },
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                colors.forEach { color ->
-                                                    Box(
-                                                        contentAlignment = Alignment.Center,
-                                                        modifier = Modifier
-                                                            .padding(horizontal = 4.dp)
-                                                            .size(28.dp)
-                                                            .clip(CircleShape)
-                                                            .background(color.color)
-                                                            .clickable {
-                                                                menuExpandedFor = null
-                                                                onHighlightColorChange(highlight, color)
-                                                            }
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .matchParentSize()
-                                                                .border(
-                                                                    width = if (highlight.color == color) 3.dp else 1.dp,
-                                                                    color = if (highlight.color == color) {
-                                                                        MaterialTheme.colorScheme.onSurface
-                                                                    } else {
-                                                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
-                                                                    },
-                                                                    shape = CircleShape
-                                                                )
-                                                        )
-                                                        if (highlight.color == color) {
-                                                            Icon(
-                                                                imageVector = Icons.Default.Check,
-                                                                contentDescription = null,
-                                                                tint = if (color == HighlightColor.WHITE || color == HighlightColor.YELLOW) Color.Black else Color.White,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                SharedReaderHighlightPaletteSpectrumButton(
-                                                    onClick = {
-                                                        menuExpandedFor = null
-                                                        onOpenHighlightPaletteManager()
-                                                    },
-                                                    size = 28.dp
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(12.dp)
+                                                        .height(12.dp)
+                                                        .background(highlight.effectiveColor, RoundedCornerShape(2.dp))
+                                                )
+                                                Text(
+                                                    listOfNotNull(chapterTitle, pageLabel).joinToString(" - "),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
                                                 )
                                             }
-                                            HorizontalDivider()
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        if (highlight.note.isNullOrBlank()) {
-                                                            readerString("menu_add_note", "Add note")
-                                                        } else {
-                                                            readerString("menu_edit_note", "Edit note")
+                                            Box {
+                                                IconButton(onClick = { menuExpandedFor = highlight }) {
+                                                    Icon(Icons.Default.MoreVert, contentDescription = readerString("desktop_annotation_options", "Annotation options"))
+                                                }
+                                                SharedDropdownMenu(
+                                                    expanded = menuExpandedFor == highlight,
+                                                    onDismissRequest = { menuExpandedFor = null }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .padding(vertical = 8.dp, horizontal = 10.dp)
+                                                            .fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.Center,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        colors.colors.indices.forEach { slot ->
+                                                            val slotArgb = colors.argbAt(slot)
+                                                            val slotColor = Color(slotArgb)
+                                                            val isSelected = highlight.effectiveArgb == slotArgb
+                                                            Box(
+                                                                contentAlignment = Alignment.Center,
+                                                                modifier = Modifier
+                                                                    .padding(horizontal = 4.dp)
+                                                                    .size(28.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(slotColor)
+                                                                    .clickable {
+                                                                        menuExpandedFor = null
+                                                                        onHighlightColorChange(highlight, slotArgb)
+                                                                    }
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .matchParentSize()
+                                                                        .border(
+                                                                            width = if (isSelected) 3.dp else 1.dp,
+                                                                            color = if (isSelected) {
+                                                                                MaterialTheme.colorScheme.onSurface
+                                                                            } else {
+                                                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+                                                                            },
+                                                                            shape = CircleShape
+                                                                        )
+                                                                )
+                                                                if (isSelected) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.Check,
+                                                                        contentDescription = null,
+                                                                        tint = if (slotColor.luminance() > 0.5f) Color.Black else Color.White,
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                }
+                                                            }
                                                         }
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        SharedReaderHighlightPaletteSpectrumButton(
+                                                            onClick = {
+                                                                menuExpandedFor = null
+                                                                onOpenHighlightPaletteManager()
+                                                            },
+                                                            size = 28.dp
+                                                        )
+                                                    }
+                                                    HorizontalDivider()
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                if (highlight.note.isNullOrBlank()) {
+                                                                    readerString("menu_add_note", "Add Note")
+                                                                } else {
+                                                                    readerString("menu_edit_note", "Edit Note")
+                                                                }
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            menuExpandedFor = null
+                                                            onEditHighlight(highlight)
+                                                        },
+                                                        icon = WbMenuIcons.Edit, role = MenuRole.Mark, opens = true
                                                     )
-                                                },
-                                                onClick = {
-                                                    menuExpandedFor = null
-                                                    onEditHighlight(highlight)
-                                                }, icon = WbMenuIcons.Edit, role = MenuRole.Mark, opens = true)
-                                            DropdownMenuItem(
-                                                text = { Text(readerString("action_delete", "Delete")) },
-                                                onClick = {
-                                                    menuExpandedFor = null
-                                                    deleteConfirmFor = highlight
-                                                }, icon = WbMenuIcons.Delete, role = MenuRole.Delete)
+                                                    DropdownMenuItem(
+                                                        text = { Text(readerString("action_delete", "Delete")) },
+                                                        onClick = {
+                                                            menuExpandedFor = null
+                                                            deleteConfirmFor = highlight
+                                                        },
+                                                        icon = WbMenuIcons.Delete, role = MenuRole.Delete
+                                                    )
+                                                }
+                                            }
                                         }
-                                    }
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onGoToHighlight(highlight) },
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(highlight.text, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                    highlight.note?.takeIf { it.isNotBlank() }?.let { note ->
-                                        Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onGoToHighlight(highlight) },
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(highlight.text, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                            highlight.note?.takeIf { it.isNotBlank() }?.let { note ->
+                                                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
+                        SharedReaderVerticalScrollbar(
+                            listState = listState,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
                     }
-                }
-                SharedReaderVerticalScrollbar(
-                    listState = listState,
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                )
-            }
             deleteConfirmFor?.let { highlight ->
                 AlertDialog(
                     onDismissRequest = { deleteConfirmFor = null },
@@ -1110,6 +1135,8 @@ internal fun SharedReaderAnnotationsTab(
                         }
                     }
                 )
+            }
+                }
             }
         }
     }
@@ -1137,133 +1164,60 @@ internal fun ReaderWorkspaceLeftSection.readerNavigationTabLabel(): String {
     }
 }
 
+/**
+ * Highlight palette editor for the reader's four ARGB slots.
+ *
+ * Android benchmark (`EpubReaderAnnotations.kt` PaletteManagerDialog): one screen with the slot
+ * row and the HSV editor together — every slot stays visible while one is edited — plus hex/RGB
+ * inputs, a reset of the selected slot to its stock colour, and Save / Cancel. The body is
+ * [SharedHighlightPaletteSlotDialog], which is also what the Android hosts now mount, so the
+ * spectrum/slider/inputs/reset machinery has exactly one implementation across all three.
+ */
 @Composable
-internal fun SharedReaderHighlightPaletteDialog(
+fun SharedReaderHighlightPaletteDialog(
     palette: ReaderHighlightPalette,
     onDismiss: () -> Unit,
-    onSave: (ReaderHighlightPalette) -> Unit
+    onSave: (ReaderHighlightPalette) -> Unit,
+    modifier: Modifier = Modifier,
+    initialSelection: Int = 0,
+    maxDialogHeight: Dp = 600.dp
 ) {
-    var draftColors by remember(palette) { mutableStateOf(palette.sanitized().colors) }
-    var selectedSlotIndex by remember { mutableIntStateOf(0) }
-
-    fun replaceSlot(color: HighlightColor) {
-        if (draftColors.isEmpty()) return
-        val next = draftColors.toMutableList()
-        val slot = selectedSlotIndex.coerceIn(0, next.lastIndex)
-        next[slot] = color
-        draftColors = next
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                readerString("dialog_customize_palette", "Customize palette"),
-                style = MaterialTheme.typography.titleMedium
+    SharedHighlightPaletteSlotDialog(
+        title = readerString("highlight_customize_title", "Customize palette"),
+        slots = palette.sanitized().colors.map { Color(it) },
+        defaultSlots = ReaderHighlightPalette.defaultColors.map { Color(it) },
+        initialSelection = initialSelection,
+        maxDialogHeight = maxDialogHeight,
+        onSave = { saved ->
+            onSave(
+                palette.sanitized().let { base ->
+                    saved.foldIndexed(base) { index, acc, color -> acc.withColorAt(index, color.toArgb()) }
+                }
             )
         },
-        text = {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    readerString("palette_tap_slot_to_edit", "Tap a slot to edit it."),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Row(
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    draftColors.forEachIndexed { index, color ->
-                        val selected = index == selectedSlotIndex
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(color.color, CircleShape)
-                                .border(
-                                    width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                    shape = CircleShape
-                                )
-                                .clip(CircleShape)
-                                .clickable { selectedSlotIndex = index },
-                        ) {
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = if (color == HighlightColor.WHITE) Color.Black else Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                HorizontalDivider()
-                Text(
-                    readerString("palette_select_color_for_slot", "Select a color for the slot."),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 40.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.height(200.dp)
-                ) {
-                    items(HighlightColor.entries) { color ->
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .background(color.color, CircleShape)
-                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.20f), CircleShape)
-                                .clickable { replaceSlot(color) }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(ReaderHighlightPalette(draftColors).sanitized()) }) {
-                Text(readerString("action_save", "Save"))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(readerString("action_cancel", "Cancel"))
-            }
-        }
+        onDismiss = onDismiss,
+        modifier = modifier
     )
 }
 
 @Composable
-internal fun SharedReaderHighlightPaletteSpectrumButton(
+/**
+ * Spectrum swatch that opens the highlight palette editor. The single implementation:
+ * the PDF selection overlay, the EPUB library sheets, reader navigation and search chrome all
+ * use it, and Android's reader WebView used to keep a byte-identical local copy.
+ *
+ * [readerColorWheelBackground] decides how it is drawn, so an e-ink panel gets an outlined
+ * neutral swatch instead of a rainbow it cannot display.
+ */
+fun SharedReaderHighlightPaletteSpectrumButton(
     onClick: () -> Unit,
     size: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier
 ) {
-    val rainbowColors = listOf(
-        Color.Red,
-        Color(0xFFFF7F00),
-        Color.Yellow,
-        Color.Green,
-        Color.Blue,
-        Color(0xFF4B0082),
-        Color(0xFF8B00FF)
-    )
     Box(
         modifier = modifier
             .size(size)
-            .background(
-                brush = Brush.sweepGradient(rainbowColors),
-                shape = CircleShape
-            )
+            .then(readerColorWheelBackground())
             .clickable(onClick = onClick)
     )
 }

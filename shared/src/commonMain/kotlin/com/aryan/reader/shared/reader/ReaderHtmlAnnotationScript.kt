@@ -1,5 +1,17 @@
 package com.aryan.reader.shared.reader
 
+import com.aryan.reader.shared.pdf.HIGHLIGHT_NOTE_BADGE_END_OVERHANG_FRACTION
+import com.aryan.reader.shared.pdf.HIGHLIGHT_NOTE_BADGE_HEIGHT_FRACTION
+import com.aryan.reader.shared.pdf.HIGHLIGHT_NOTE_BADGE_LIFT_FRACTION
+import com.aryan.reader.shared.pdf.HIGHLIGHT_NOTE_BADGE_PROTRUSION_FRACTION
+import com.aryan.reader.shared.ui.HIGHLIGHT_NOTE_MARK_CSS_COLOR
+import com.aryan.reader.shared.ui.HIGHLIGHT_NOTE_MARK_CSS_FOLD
+import com.aryan.reader.shared.ui.HIGHLIGHT_NOTE_MARK_CSS_OUTLINE
+import com.aryan.reader.shared.ui.HIGHLIGHT_NOTE_MARK_FOLD_OUTLINE_WIDTH
+import com.aryan.reader.shared.ui.HIGHLIGHT_NOTE_MARK_OUTLINE_WIDTH
+import com.aryan.reader.shared.ui.SHARED_NOTE_MARK_BODY_PATH_DATA
+import com.aryan.reader.shared.ui.SHARED_NOTE_MARK_FOLD_PATH_DATA
+
 internal fun readerHtmlAnnotationScript(): String = """
               function wrapRangeTextSegments(range, markerFactory, shiftContext) {
                 var segments = textSegmentsInRange(range);
@@ -401,7 +413,12 @@ internal fun readerHtmlAnnotationScript(): String = """
                 } catch (error) {}
                 return 'reader-hl-' + color + '-' + style + suffix;
               }
-              function readerUserHighlightPaintColor(colorId, colorArgb) {
+              function readerUserHighlightPaintColor(colorId, colorArgb, fillCss) {
+                // Prefer the colour resolved by the native side. It carries the fill alpha, so the
+                // highlight has the same tone here as it does in the paginated and scrolling readers.
+                // Deriving it here instead meant emitting #RRGGBB, which has no alpha and painted the
+                // highlight as an opaque slab.
+                if (typeof fillCss === 'string' && fillCss) return fillCss;
                 try {
                   if (colorArgb !== undefined && colorArgb !== null && Number.isFinite(Number(colorArgb))) {
                     var rgb = (Number(colorArgb) >>> 0) & 0xFFFFFF;
@@ -472,6 +489,13 @@ internal fun readerHtmlAnnotationScript(): String = """
                 var locator = (highlight && highlight.locator) || {};
                 if ((entry.styleId || 'background') !== (highlight.style || 'background')) return false;
                 if ((entry.colorId || 'yellow') !== (highlight.colorId || 'yellow')) return false;
+                // See markerMatchesHighlight: the id cannot distinguish two custom colours. Compared
+                // strictly, missing included — an entry painted with no ARGB of its own is genuinely
+                // a different colour from one painted with one, and treating "unknown" as "matches"
+                // left a highlight created in the document never picking up a custom colour at all.
+                var incomingArgb = readerHighlightArgbValue(highlight.colorArgb);
+                var entryArgb = readerHighlightArgbValue(entry.colorArgb);
+                if (incomingArgb !== entryArgb) return false;
                 var s = locator.startOffset;
                 var e = locator.endOffset;
                 if (s === undefined || s === null || e === undefined || e === null) return true;
@@ -496,9 +520,20 @@ internal fun readerHtmlAnnotationScript(): String = """
                 } catch (error) {}
                 delete readerUserHighlightsPainted[key];
               }
+              function logHighlightWebDecision(highlight, stage, detail) {
+                // Highlight decisions reach logcat through onConsoleMessage, which routes on a prefix.
+                // One helper so every stage is reported the same way.
+                try {
+                  console.log('WEB_HIGHLIGHT ' + stage +
+                    ' id=' + ((highlight && highlight.id) || 'range') + ' ' + (detail || ''));
+                } catch (error) {}
+              }
               function paintRangeWithUserHighlightRegistry(range, p) {
                 try {
                   if (!range || range.collapsed) return false;
+                  logHighlightWebDecision(null, 'paint',
+                    'key=' + p.key + ' colorCss=' + (p.colorCss || 'none') +
+                    ' registryUsable=' + userHighlightRegistryUsable());
                   if (!userHighlightRegistryUsable()) return wrapRangeTextSegments(range, p.markerFactory, p.ctx);
                   readerEnsureUserHighlightPaint(p.paintName, p.styleId, p.colorCss);
                   if (!readerUserHighlightPaints[p.paintName]) {
@@ -518,7 +553,9 @@ internal fun readerHtmlAnnotationScript(): String = """
                       paintName: p.paintName, ranges: [], spans: [],
                       chapterIndex: p.chapterIndex, startOffset: p.startOffset, endOffset: p.endOffset,
                       cfi: p.cfi, colorId: p.colorId, styleId: p.styleId,
-                      temp: !p.realId, id: p.realId || ''
+                      // Recorded so paintedEntryMatches can see a recolour; see markerMatchesHighlight.
+                      colorArgb: readerHighlightArgbValue(p.colorArgb),
+                      temp: !p.realId, id: p.id || ''
                     };
                     readerUserHighlightsPainted[p.key] = entry;
                   }
@@ -540,14 +577,20 @@ internal fun readerHtmlAnnotationScript(): String = """
                 }
               }
               function paintParamsForHighlight(highlight, chapterIndex, segStart, segEnd, key, realId, markerFactory, ctx) {
-                var colorCss = readerUserHighlightPaintColor(highlight.colorId || 'yellow', highlight.colorArgb);
+                var colorCss = readerUserHighlightPaintColor(highlight.colorId || 'yellow', highlight.colorArgb, highlight.fillCss);
                 return {
                   paintName: readerUserHighlightPaintName(highlight.colorId || 'yellow', highlight.style || 'background', highlight.colorArgb),
                   key: key, realId: !!realId,
+                  // Every caller passes the highlight's id in `realId`, but the flag above coerces it
+                  // to a boolean, so the entry was built with `id: true` and the tap resolved the
+                  // literal string "true" — which matches no highlight, and the sheet silently never
+                  // opened. Carried separately from the flag.
+                  id: realId || '',
                   chapterIndex: (chapterIndex === undefined || chapterIndex === null) ? highlight.chapterIndex : chapterIndex,
                   startOffset: segStart, endOffset: segEnd,
                   cfi: ((highlight.locator || {}).cfi || highlight.cfi || ''),
                   colorId: highlight.colorId || 'yellow', styleId: highlight.style || 'background',
+                  colorArgb: highlight.colorArgb,
                   colorCss: colorCss, markerFactory: markerFactory, ctx: ctx
                 };
               }
@@ -559,6 +602,20 @@ internal fun readerHtmlAnnotationScript(): String = """
                   var locator = candidate.locator || {};
                   if ((candidate.style || 'background') !== (entry.styleId || 'background')) continue;
                   if ((candidate.colorId || 'yellow') !== (entry.colorId || 'yellow')) continue;
+                  return candidate;
+                }
+                return null;
+              }
+              function findIncomingForPaintedEntryByCfi(incoming, entry) {
+                // Same identity test as findIncomingForPaintedEntry minus the mutable colour. A cfi
+                // names one highlight, and style still has to agree, so this cannot adopt an entry
+                // belonging to a different highlight. It exists only so a recolour does not strand a
+                // temp entry that is waiting to be adopted.
+                for (var i = 0; i < incoming.length; i++) {
+                  var candidate = incoming[i];
+                  if (!candidate) continue;
+                  if (String(candidate.cfi || '') !== String(entry.cfi || '')) continue;
+                  if ((candidate.style || 'background') !== (entry.styleId || 'background')) continue;
                   return candidate;
                 }
                 return null;
@@ -577,7 +634,16 @@ internal fun readerHtmlAnnotationScript(): String = """
                   var entry = readerUserHighlightsPainted[key];
                   if (!entry) return;
                   if (entry.temp) {
-                    var match = findIncomingForPaintedEntry(list, entry);
+                    // A temp entry is one the reader just made in this document; it has a cfi but no
+                    // id yet. Which highlight it *is* is settled by the cfi. Colour cannot answer
+                    // that: a recolour changes the incoming colourId while the temp entry still
+                    // carries the old one, and matching on it left the entry orphaned under its
+                    // `local:` key — never adopted, so never tappable, with its old paint left in
+                    // the CSS highlight group underneath. So the colour match is a preference and the
+                    // cfi is the fallback; either way the entry is adopted and
+                    // paintedEntryMatches decides whether it then needs repainting.
+                    var match = findIncomingForPaintedEntry(list, entry) ||
+                                findIncomingForPaintedEntryByCfi(list, entry);
                     if (match && match.id) {
                       delete readerUserHighlightsPainted[key];
                       entry.temp = false;
@@ -586,6 +652,14 @@ internal fun readerHtmlAnnotationScript(): String = """
                       try {
                         if (window.readerHighlightShiftLog) readerHighlightShiftLog('registry_adopt', 'temp=' + key + ' id=' + match.id);
                       } catch (error) {}
+                      // Adopting only settles *which* highlight this is. It is still painted in the
+                      // colour it was created with, so when the incoming highlight no longer matches
+                      // — a recolour — the old paint has to come off and be laid down again, or the
+                      // entry stays tappable while showing the previous colour.
+                      if (!paintedEntryMatches(entry, match)) {
+                        unpaintUserHighlightByKey(match.id);
+                        applyHighlightObject(match);
+                      }
                     } else if (!cfiPresentInIncoming(list, entry)) {
                       unpaintUserHighlightByKey(key);
                     }
@@ -638,8 +712,20 @@ internal fun readerHtmlAnnotationScript(): String = """
                   if (!contents.length) {
                     contents = Array.prototype.slice.call(document.querySelectorAll('[data-reader-chapter-index] .reader-content'));
                   }
+                  // Why a tap resolved to nothing is otherwise indistinguishable from a tap that was
+                  // never delivered, and those two need different fixes. Reported once per miss:
+                  // no content hosts at all, or hosts present but no painted span covering the point.
+                  if (!contents.length) {
+                    try {
+                      if (window.readerHighlightShiftLog) {
+                        readerHighlightShiftLog('tap_miss', 'reason=no_reader_content');
+                      }
+                    } catch (ignored) {}
+                    return '';
+                  }
                   var bestId = '';
                   var bestSpan = Number.MAX_SAFE_INTEGER;
+                  var tapCandidates = [];
                   contents.forEach(function (content) {
                     var segmentRange = null;
                     try {
@@ -663,10 +749,31 @@ internal fun readerHtmlAnnotationScript(): String = """
                           }
                         });
                       });
+                      tapCandidates.push('ch=' + chapterIndex + ' at=' + offsets.start);
                     } finally {
                       if (segmentRange && segmentRange.detach) segmentRange.detach();
                     }
                   });
+                  if (!bestId) {
+                    // The registry had entries but none covered the tap. Either every entry is still
+                    // temp (never adopted, so untappable by construction) or the painted offsets do
+                    // not line up with the content the tap landed in. Both look identical from the
+                    // outside, so both are reported.
+                    try {
+                      if (window.readerHighlightShiftLog) {
+                        var paintedKeys = Object.keys(readerUserHighlightsPainted);
+                        var tappable = paintedKeys.filter(function (key) {
+                          var entry = readerUserHighlightsPainted[key];
+                          return entry && entry.id && !entry.temp;
+                        }).length;
+                        readerHighlightShiftLog('tap_miss',
+                          'reason=no_span entries=' + paintedKeys.length +
+                          ' tappable=' + tappable +
+                          ' temps=' + paintedKeys.filter(function (key) { return readerUserHighlightsPainted[key] && readerUserHighlightsPainted[key].temp; }).length +
+                          ' candidates=[' + tapCandidates.join(' ') + ']');
+                      }
+                    } catch (ignored) {}
+                  }
                   return bestId;
                 } catch (error) {
                   return '';
@@ -697,7 +804,7 @@ internal fun readerHtmlAnnotationScript(): String = """
                     range.selectNodeContents(marker);
                     if (highlight && highlight.id && !range.collapsed) {
                       var locator = highlight.locator || {};
-                      var colorCss = readerUserHighlightPaintColor(highlight.colorId || 'yellow', highlight.colorArgb);
+                      var colorCss = readerUserHighlightPaintColor(highlight.colorId || 'yellow', highlight.colorArgb, highlight.fillCss);
                       var paintName = readerUserHighlightPaintName(highlight.colorId || 'yellow', highlight.style || 'background', highlight.colorArgb);
                       readerEnsureUserHighlightPaint(paintName, highlight.style || 'background', colorCss);
                       if (readerUserHighlightPaints[paintName]) {
@@ -833,7 +940,6 @@ internal fun readerHtmlAnnotationScript(): String = """
                     );
                   }
                 }
-                var hasPreciseOffsets = !(chapterIndex === undefined || chapterIndex === null || startOffset === undefined || startOffset === null || endOffset === undefined || endOffset === null || endOffset <= startOffset);
                 if (chapterIndex === undefined || chapterIndex === null || startOffset === undefined || startOffset === null || endOffset === undefined || endOffset === null || endOffset <= startOffset) {
                   readerDesktopHighlightMapLog(
                     'web_apply_fallback_request id=' + (highlight.id || '') +
@@ -851,7 +957,15 @@ internal fun readerHtmlAnnotationScript(): String = """
                     ' reason=no_target_chapters chapter=' + chapterIndex +
                     ' offsets=' + startOffset + '..' + endOffset
                   );
-                  if (hasPreciseOffsets) return;
+                  logHighlightWebDecision(highlight, 'no_target_chapters',
+                    'chapter=' + chapterIndex + ' offsets=' + startOffset + '..' + endOffset);
+                  // Fall back even when the offsets look precise. Those offsets say where the highlight
+                  // was *recorded*; these hosts are what this document happens to be built from, and a
+                  // chapter split differently here has no host covering that range. Giving up left a
+                  // highlight unpainted in this surface and fine everywhere else, because it was placed
+                  // from those same offsets in pagination. The stored text can still place it, and the
+                  // text search is the one the native surfaces use, so it cannot disagree with them
+                  // about which occurrence this is.
                   applyHighlightTextFallback(highlight);
                   return;
                 }
@@ -925,7 +1039,7 @@ internal fun readerHtmlAnnotationScript(): String = """
                     highlight, chapterIndex, segmentStart, segmentEnd, highlight.id || ('cfi:' + (sourceCfi || highlight.cfi || '')),
                     highlight.id,
                     function () {
-                      var marker = createReaderHighlightMarker(highlight.id, highlight.colorId || 'yellow', segmentStart, segmentEnd, highlight.colorArgb, highlight.style || 'background');
+                      var marker = createReaderHighlightMarker(highlight.id, highlight.colorId || 'yellow', segmentStart, segmentEnd, highlight.colorArgb, highlight.style || 'background', highlight.fillCss);
                       marker.setAttribute('data-cfi', sourceCfi || highlight.cfi || ('desktop:' + chapterIndex + ':' + startOffset + ':' + endOffset));
                       return marker;
                     },
@@ -949,7 +1063,12 @@ internal fun readerHtmlAnnotationScript(): String = """
                     ' reason=no_segments_applied chapter=' + chapterIndex +
                     ' offsets=' + startOffset + '..' + endOffset
                   );
-                  if (hasPreciseOffsets) return;
+                  logHighlightWebDecision(highlight, 'no_segments_applied',
+                    'chapter=' + chapterIndex + ' offsets=' + startOffset + '..' + endOffset);
+                  // Same reasoning as the no-target-chapters case: no segment applied means the
+                  // offsets do not address anything in this document, not that the highlight is
+                  // unplaceable. Guarded by `applied`, so this cannot double-paint a highlight that did
+                  // land on the offsets path.
                   applyHighlightTextFallback(highlight);
                 }
               }
@@ -979,6 +1098,8 @@ internal fun readerHtmlAnnotationScript(): String = """
                   ' cfi=' + readerTtsPreview(sourceCfi, 160)
                 );
                 var range = normalizedRangeForText(content, expectedText, false);
+                logHighlightWebDecision(highlight, range ? 'text_fallback_range_found' : 'text_fallback_no_range',
+                  'chapter=' + chapterIndex + ' expectedChars=' + expectedText.length);
                 if (!range || range.collapsed) {
                   readerDesktopHighlightMapLog(
                     'web_text_fallback_result id=' + ((highlight && highlight.id) || '') +
@@ -990,7 +1111,7 @@ internal fun readerHtmlAnnotationScript(): String = """
                   highlight, chapterIndex, null, null, highlight.id || ('cfi:' + (locator.cfi || highlight.cfi || '')),
                   highlight.id,
                   function () {
-                    var marker = createReaderHighlightMarker(highlight.id, highlight.colorId || 'yellow', null, null, highlight.colorArgb, highlight.style || 'background');
+                    var marker = createReaderHighlightMarker(highlight.id, highlight.colorId || 'yellow', null, null, highlight.colorArgb, highlight.style || 'background', highlight.fillCss);
                     marker.setAttribute('data-cfi', locator.cfi || highlight.cfi || '');
                     return marker;
                   },
@@ -1007,10 +1128,24 @@ internal fun readerHtmlAnnotationScript(): String = """
                 var match = String(marker.className || '').match(/user-highlight-([a-z]+)/);
                 return match ? match[1] : '';
               }
+              function readerHighlightArgbValue(value) {
+                if (value === undefined || value === null || value === '') return null;
+                var number = Number(value);
+                if (!Number.isFinite(number)) return null;
+                return number >>> 0;
+              }
               function markerMatchesHighlight(marker, highlight) {
                 var locator = highlight.locator || {};
                 if ((marker.getAttribute('data-reader-highlight-style') || 'background') !== (highlight.style || 'background')) return false;
                 if (readerHighlightColorIdFromMarker(marker) !== (highlight.colorId || 'yellow')) return false;
+                // The named colour alone cannot decide this. Every custom palette colour reports the
+                // same fallback id, so a recolour between two of them left the marker looking current
+                // and the repaint was skipped. The ARGB the marker was painted with is compared too,
+                // strictly: a marker with no ARGB of its own is a different colour from one painted
+                // with a custom one, not an unknown that matches anything.
+                var incomingArgb = readerHighlightArgbValue(highlight.colorArgb);
+                var markerArgb = readerHighlightArgbValue(marker.getAttribute('data-reader-highlight-color-argb'));
+                if (incomingArgb !== markerArgb) return false;
                 var start = locator.startOffset;
                 var end = locator.endOffset;
                 if (start === undefined || start === null || end === undefined || end === null) return true;
@@ -1090,6 +1225,10 @@ internal fun readerHtmlAnnotationScript(): String = """
                   }
                 } catch (error) {}
                 window.scrollTo({ top: previousY, left: previousX, behavior: 'auto' });
+                // Which highlights carry a note travels with this payload, so the marks are rebuilt
+                // here rather than tracked separately: a note added, edited or cleared arrives as a
+                // new payload and the marks follow without any other hook.
+                if (window.readerScheduleNoteBadgeUpdate) window.readerScheduleNoteBadgeUpdate();
               };
               function scheduleReaderHighlightReconcile() {
                 if (readerHighlightReconcileTimer !== null) window.clearTimeout(readerHighlightReconcileTimer);
@@ -1098,6 +1237,110 @@ internal fun readerHtmlAnnotationScript(): String = """
                   if (window.readerApplyHighlights) window.readerApplyHighlights(readerCurrentHighlights);
                 }, 1200);
               }
+              window.readerCurrentSearchQuery = null;
+              window.readerCurrentSearchSnapshot = function () {
+                return window.readerCurrentSearchQuery;
+              };
+              // Reader search highlight-all (Android highlightAllOccurrences
+              // parity): wraps every occurrence of the query in translucent
+              // marks. Word-start, flattened the way the search scanners flatten
+              // (a block boundary separates words, inline markup does not), so
+              // the k-th mark is the k-th result; theme-tinted from the payload,
+              // and scoped to [root] when provided so freshly loaded virtual
+              // chunks repaint only themselves. Queries shorter than 2 chars
+              // only clear, like the benchmark.
+              window.readerApplySearchHighlights = function (payload, root) {
+                var query = payload && payload.query ? String(payload.query) : '';
+                var dark = !!(payload && payload.dark);
+                window.readerCurrentSearchQuery = query ? { query: query, dark: dark } : null;
+                var scope = root || document.body;
+                if (!scope || !scope.querySelectorAll) return 0;
+                var stale = scope.querySelectorAll('mark.reader-search-all, mark.reader-ios-search-hit');
+                for (var s = 0; s < stale.length; s++) {
+                  var el = stale[s], parent = el.parentNode;
+                  if (!parent) continue;
+                  while (el.firstChild) parent.insertBefore(el.firstChild, el);
+                  parent.removeChild(el);
+                  parent.normalize();
+                }
+                if (!query || query.trim().length < 2) return 0;
+                var needle = query.trim().toLowerCase();
+                var bg = dark ? 'rgba(0, 90, 156, 0.8)' : 'rgba(160, 207, 241, 0.8)';
+                var fg = dark ? '#E0E0E0' : 'black';
+                // Word-start, like the results list and the native locator: a
+                // substring-only painter marks occurrences that are not hits, so
+                // the k-th mark stops being the k-th result. The walk tracks the
+                // character before each text node in flattened order, so a
+                // paragraph that follows a letter-ending paragraph still starts
+                // a word while "here<sup>1</sup>" does not.
+                var wordChar = /[\p{L}\p{N}]/u;
+                var boundary = { address: 1, article: 1, aside: 1, blockquote: 1, br: 1, caption: 1, dd: 1,
+                  div: 1, dl: 1, dt: 1, figcaption: 1, figure: 1, footer: 1, h1: 1, h2: 1, h3: 1, h4: 1,
+                  h5: 1, h6: 1, header: 1, hr: 1, li: 1, main: 1, nav: 1, ol: 1, p: 1, pre: 1, section: 1,
+                  table: 1, td: 1, th: 1, tr: 1, ul: 1 };
+                var skipped = { script: 1, style: 1, noscript: 1, template: 1, mark: 1 };
+                var lastChar = null;
+                var matches = [];
+                function visitSearchNode(node) {
+                  if (!node) return;
+                  if (node.nodeType === 3) {
+                    var value = String(node.nodeValue || '');
+                    if (!value.length) return;
+                    var lower = value.toLowerCase();
+                    var from = 0, ranges = [];
+                    while (from <= lower.length - needle.length) {
+                      var found = lower.indexOf(needle, from);
+                      if (found < 0) break;
+                      var before = found === 0 ? lastChar : value.charAt(found - 1);
+                      if (before === null || before === ' ' || !wordChar.test(before)) {
+                        ranges.push({ start: found, end: found + needle.length });
+                      }
+                      from = found + needle.length;
+                    }
+                    if (ranges.length) matches.push({ node: node, ranges: ranges });
+                    var tail = value.charAt(value.length - 1);
+                    lastChar = /\s/.test(tail) ? ' ' : tail;
+                    return;
+                  }
+                  if (node.nodeType !== 1) return;
+                  var name = String(node.tagName || '').toLowerCase();
+                  if (skipped[name]) return;
+                  if (name === 'br') { lastChar = ' '; return; }
+                  var kids = node.childNodes;
+                  for (var k = 0; k < kids.length; k++) visitSearchNode(kids[k]);
+                  if (boundary[name]) lastChar = ' ';
+                }
+                visitSearchNode(scope);
+                var painted = 0, previousY = window.scrollY;
+                matches.forEach(function (entry) {
+                  // Descending inside a node: each split shifts only later offsets.
+                  entry.ranges
+                    .slice()
+                    .sort(function (a, b) { return b.start - a.start; })
+                    .forEach(function (range) {
+                      var textNode = entry.node;
+                      var nodeValue = textNode.nodeValue || '';
+                      var start = Math.max(0, Math.min(range.start, nodeValue.length));
+                      var end = Math.max(start, Math.min(range.end, nodeValue.length));
+                      if (end <= start) return;
+                      var after = textNode.splitText(start);
+                      after.splitText(end - start);
+                      var mark = document.createElement('mark');
+                      mark.className = 'reader-search-all';
+                      mark.style.background = bg;
+                      mark.style.color = fg;
+                      mark.style.borderRadius = '3px';
+                      mark.style.display = 'inline';
+                      mark.style.padding = '0';
+                      mark.style.margin = '0';
+                      after.parentNode.replaceChild(mark, after);
+                      mark.appendChild(after);
+                      painted++;
+                    });
+                });
+                window.scrollTo({ top: previousY, behavior: 'auto' });
+                return painted;
+              };
               var readerTtsLocator = null;
               var readerTtsOverlayTimer = null;
               function ensureTtsLayer() {
@@ -1199,11 +1442,63 @@ internal fun readerHtmlAnnotationScript(): String = """
               window.readerSetTtsLocator = function (locator, follow) {
                 try {
                   applyTtsLocator(locator);
-                  if (follow && locator) scrollToLocator(locator, { align: 'center', trackRestore: false });
+                  if (follow && locator) {
+                    // Android parity (EpubReaderScreen TTS follow): the follow
+                    // scroll is keep-visible, not unconditional. Centering the
+                    // spoken chunk on every chunk change yanked the page
+                    // around mid-sentence, which read as a stutter; scrolling
+                    // only when the chunk has drifted out of the comfortable
+                    // band matches the native vertical follow's
+                    // `keepVisible = true`.
+                    if (ttsLocatorNeedsFollowScroll(locator)) {
+                      scrollToLocator(locator, { align: 'nearest', smooth: true, trackRestore: false });
+                    } else {
+                      readerTtsLog('locator_follow_skipped reason=already_visible');
+                    }
+                  }
                 } catch (error) {
                   readerTtsLog('locator_exception error=' + readerTtsPreview(error, 180));
                 }
               };
+              /**
+               * True when the spoken chunk is not already comfortably on screen.
+               *
+               * Bands mirror what a reader can actually read without scrolling:
+               * content must sit inside the viewport with a small margin, so a
+               * chunk that is merely a line away is left alone instead of being
+               * re-centered every chunk.
+               */
+              function ttsLocatorNeedsFollowScroll(locator) {
+                if (!isVerticalReaderDocument()) return true;
+                var chapterIndex = locator.chapterIndex;
+                if (chapterIndex === undefined || chapterIndex === null || chapterIndex === '') {
+                  chapterIndex = document.body.getAttribute('data-reader-active-chapter-index');
+                }
+                var startOffset = locatorStartOffset(locator);
+                if (startOffset === undefined || startOffset === null) startOffset = numberAttribute(document.body, 'data-reader-active-start-offset', null);
+                if (chapterIndex === undefined || chapterIndex === null || chapterIndex === '') return true;
+                var chapter = document.querySelector('[data-reader-page-index="' + selectorValue(locator.pageIndex) + '"]') || readerHostForLocator(chapterIndex, startOffset, locator.endOffset);
+                if (!chapter) return true;
+                var rect = null;
+                if (startOffset !== undefined && startOffset !== null) {
+                  var end = locator.endOffset === undefined || locator.endOffset === null ? startOffset : locator.endOffset;
+                  var range = rangeForOffsets(parseInt(chapterIndex, 10), parseInt(startOffset, 10), Number(end) > Number(startOffset) ? Number(end) : Number(startOffset) + 1, locator.cfi, true);
+                  if (range) {
+                    rect = range.getClientRects().length ? range.getClientRects()[0] : range.getBoundingClientRect();
+                    if (range.detach) range.detach();
+                  }
+                }
+                if (!rect || (rect.top === 0 && rect.bottom === 0)) {
+                  rect = chapter.getBoundingClientRect();
+                }
+                if (!rect) return true;
+                var viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+                if (!viewportHeight) return true;
+                var margin = Math.max(24, Math.round(viewportHeight * readerTtsFollowViewportMarginRatio));
+                var visible = rect.top >= margin && rect.bottom <= viewportHeight - margin;
+                readerTtsLog('locator_follow_check top=' + Math.round(rect.top) + ' bottom=' + Math.round(rect.bottom) + ' viewport=' + Math.round(viewportHeight) + ' visible=' + visible);
+                return !visible;
+              }
               function refreshTtsHighlight() {
                 if (!readerTtsLocator) return;
                 applyTtsLocator(readerTtsLocator);
@@ -1211,7 +1506,142 @@ internal fun readerHtmlAnnotationScript(): String = """
               window.addEventListener('resize', function () {
                 if (readerTtsOverlayTimer !== null) window.clearTimeout(readerTtsOverlayTimer);
                 readerTtsOverlayTimer = window.setTimeout(refreshTtsHighlight, 80);
+                if (readerMediaOverlayOverlayTimer !== null) window.clearTimeout(readerMediaOverlayOverlayTimer);
+                readerMediaOverlayOverlayTimer = window.setTimeout(refreshMediaOverlayHighlight, 80);
               });
+
+              // --- EPUB media overlays -------------------------------------------------------------
+              //
+              // A publisher's pre-recorded narration, highlighted where it is speaking. Kept apart
+              // from the read-aloud machinery above on purpose, in three ways:
+              //
+              //   - its own CSS highlight name and its own overlay layer, so an overlay and a spoken
+              //     chunk can be mid-handoff without one deleting the other's paint;
+              //   - no quote fallback, because an overlay anchor is resolved from the same parse
+              //     that produced the blocks, so offsets and cfi are already exact. The quote path
+              //     above exists to *repair* anchors recorded against a different reflow, and
+              //     reaching for it here would hide a genuinely wrong offset behind a fuzzy match;
+              //   - its own visibility check, because a clip is a line: the comfortable-band margin
+              //     read-aloud uses is tuned for sentences, and a line leaves it on almost every
+              //     clip, which would re-centre the page continuously.
+              var readerMediaOverlayFragment = null;
+              var readerMediaOverlayOverlayTimer = null;
+              function ensureMediaOverlayLayer() {
+                var layer = document.getElementById('reader-media-overlay-highlight-layer');
+                if (!layer) {
+                  layer = document.createElement('div');
+                  layer.id = 'reader-media-overlay-highlight-layer';
+                  document.body.appendChild(layer);
+                }
+                return layer;
+              }
+              function clearMediaOverlayHighlight() {
+                if (window.CSS && CSS.highlights && CSS.highlights.delete) {
+                  CSS.highlights.delete('reader-media-overlay-highlight');
+                }
+                var layer = document.getElementById('reader-media-overlay-highlight-layer');
+                if (layer) layer.innerHTML = '';
+              }
+              function paintMediaOverlayOverlay(range) {
+                var layer = ensureMediaOverlayLayer();
+                layer.innerHTML = '';
+                var rects = Array.prototype.slice.call(range.getClientRects());
+                var painted = 0;
+                rects.forEach(function (rect) {
+                  if (!rect || rect.width <= 0 || rect.height <= 0) return;
+                  var marker = document.createElement('div');
+                  marker.className = 'reader-media-overlay-highlight-rect';
+                  marker.style.left = (rect.left + window.scrollX) + 'px';
+                  marker.style.top = (rect.top + window.scrollY) + 'px';
+                  marker.style.width = rect.width + 'px';
+                  marker.style.height = rect.height + 'px';
+                  layer.appendChild(marker);
+                  painted++;
+                });
+                readerTtsLog('media_overlay_paint rects=' + rects.length + ' painted=' + painted);
+              }
+              /**
+               * True when the narrated line has left the comfortable band.
+               *
+               * A tighter band than read-aloud's, and for the same reason the clip size differs: a
+               * line only has to be on screen, not comfortably inside it. Following on
+               * "not comfortably visible" would scroll on nearly every clip.
+               */
+              function mediaOverlayFragmentNeedsFollowScroll(fragment) {
+                if (!isVerticalReaderDocument()) return true;
+                var range = mediaOverlayRange(fragment);
+                if (!range) return true;
+                var rect = range.getClientRects().length ? range.getClientRects()[0] : range.getBoundingClientRect();
+                if (!rect || (rect.top === 0 && rect.bottom === 0)) return true;
+                var viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+                if (!viewportHeight) return true;
+                // Far smaller than the read-aloud margin on purpose: see the note above.
+                var margin = Math.max(4, Math.round(viewportHeight * readerMediaOverlayFollowViewportMarginRatio));
+                return rect.top < margin || rect.bottom > viewportHeight - margin;
+              }
+              function mediaOverlayRange(fragment) {
+                if (!fragment) return null;
+                var chapterIndex = fragment.chapterIndex;
+                var startOffset = fragment.startOffset;
+                var endOffset = fragment.endOffset;
+                if (chapterIndex === undefined || chapterIndex === null || chapterIndex === '') {
+                  chapterIndex = document.body.getAttribute('data-reader-active-chapter-index');
+                }
+                if (startOffset === undefined || startOffset === null) {
+                  startOffset = numberAttribute(document.body, 'data-reader-active-start-offset', null);
+                }
+                if (chapterIndex === undefined || chapterIndex === null || chapterIndex === '') return null;
+                if (startOffset === undefined || startOffset === null) return null;
+                var end = endOffset === undefined || endOffset === null ? startOffset : endOffset;
+                var range = rangeForOffsets(
+                  parseInt(chapterIndex, 10),
+                  parseInt(startOffset, 10),
+                  Number(end) > Number(startOffset) ? Number(end) : Number(startOffset) + 1,
+                  fragment.cfi,
+                  true
+                );
+                if (range && !range.collapsed) return range;
+                if (range && range.detach) range.detach();
+                return null;
+              }
+              function applyMediaOverlayFragment(fragment) {
+                clearMediaOverlayHighlight();
+                readerMediaOverlayFragment = fragment || null;
+                if (!readerMediaOverlayFragment) return;
+                var range = mediaOverlayRange(readerMediaOverlayFragment);
+                if (!range) {
+                  readerTtsLog('media_overlay_no_range');
+                  return;
+                }
+                if (window.CSS && window.Highlight && CSS.highlights && CSS.highlights.set) {
+                  CSS.highlights.set('reader-media-overlay-highlight', new Highlight(range));
+                }
+                paintMediaOverlayOverlay(range);
+              }
+              /**
+               * Sets the narrated fragment. `follow` asks for a scroll when the line is off screen;
+               * callers decide whether to ask at all, which is how a chapter change scrolls and a
+               * line change does not.
+               */
+              window.readerSetMediaOverlayFragment = function (fragment, follow) {
+                try {
+                  applyMediaOverlayFragment(fragment);
+                  if (follow && fragment && mediaOverlayFragmentNeedsFollowScroll(fragment)) {
+                    scrollToLocator({
+                      chapterIndex: fragment.chapterIndex,
+                      startOffset: fragment.startOffset,
+                      endOffset: fragment.endOffset,
+                      cfi: fragment.cfi
+                    }, { align: 'nearest', smooth: true, trackRestore: false });
+                  }
+                } catch (error) {
+                  readerTtsLog('media_overlay_exception error=' + readerTtsPreview(error, 180));
+                }
+              };
+              function refreshMediaOverlayHighlight() {
+                if (!readerMediaOverlayFragment) return;
+                applyMediaOverlayFragment(readerMediaOverlayFragment);
+              }
               function highlightRange(colorId) {
                 if (!restoreRange()) return;
                 var selection = window.getSelection();
@@ -1571,10 +2001,301 @@ internal fun readerHtmlAnnotationScript(): String = """
               });
               scrollToActiveLocator();
               reportVisiblePage();
+              // Re-assert the restore landing once webfonts settle: the exact
+              // scroll measures against fallback metrics while fonts swap, and
+              // the reflow drifts the anchor. The landing is only dropped by a
+              // takeover (gesture/transient scroll) or after its bound, and it
+              // is re-asserted exact-only — never parked at the chapter top.
+              if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
+                document.fonts.ready.then(function () {
+                  if (typeof reassertRestoreLanding === 'function') {
+                    reassertRestoreLanding('fonts_ready');
+                  }
+                });
+              }
               window.setTimeout(function () { readerPaginationLayoutLog('initial_timeout'); }, 80);
               window.addEventListener('load', scrollToActiveLocator, { once: true });
               window.addEventListener('load', reportVisiblePage, { once: true });
               window.addEventListener('load', function () { readerPaginationLayoutLog('window_load'); }, { once: true });
             })();
+              // Note marks.
+              //
+              // A highlight that carries a note gets the sticky-note glyph pinned to its end. The mark
+              // is an overlay element and never part of the text: wrapping text perturbs justified
+              // line breaking (the HIGHLIGHT_SHIFT logging exists for exactly that), so the mark is
+              // positioned from the highlight's own rects and only ever moves.
+              //
+              // Placement is the rule the Compose surfaces use
+              // (shared/src/commonMain/kotlin/com/aryan/reader/shared/pdf/HighlightNoteBadge.kt):
+              // right-aligned with the highlight's last line, most of the glyph inside the highlight's
+              // fill and the rest in the leading above that line -- never more leading than the line
+              // actually has, so it cannot touch the line above, and it needs no slot of its own.
+              var readerNoteBadges = {};
+              var readerNoteBadgeUpdateHandle = null;
+              /**
+               * Inline `!important`, so no stylesheet can re-size what this layer draws.
+               *
+               * The reader's own CSS and, more importantly, publisher CSS are injected into this same
+               * document and routinely constrain `svg`. Those rules (`max-width: 100% !important`,
+               * `height: auto !important`) beat a plain inline style, and a mark whose containing
+               * block is 0 wide then resolves to 0x0 — in the DOM, painted as nothing. The highlight
+               * markers are pinned the same way for the same reason.
+               */
+              function readerNoteBadgeSetImportant(element, property, value) {
+                try {
+                  element.style.setProperty(property, value, 'important');
+                } catch (error) {
+                  element.style[property] = value;
+                }
+              }
+              function readerNoteBadgeLayer() {
+                var existing = document.getElementById('reader-note-badge-layer');
+                if (existing) return existing;
+                var element = document.createElement('div');
+                element.id = 'reader-note-badge-layer';
+                // Fixed to the viewport so a mark keeps its place through scrolling and pagination
+                // without ever joining the chapter's layout. The layer ignores pointer events; the
+                // marks opt back in so they can be tapped. Above the text but below the selection
+                // menu (99999) and its handles (99998): those must stay tappable over a mark.
+                //
+                // Full viewport rather than 0x0: percentage constraints resolve against the
+                // containing block, and against a 0-wide layer they collapse every mark to nothing.
+                readerNoteBadgeSetImportant(element, 'position', 'fixed');
+                readerNoteBadgeSetImportant(element, 'left', '0');
+                readerNoteBadgeSetImportant(element, 'top', '0');
+                readerNoteBadgeSetImportant(element, 'width', '100%');
+                readerNoteBadgeSetImportant(element, 'height', '100%');
+                readerNoteBadgeSetImportant(element, 'overflow', 'visible');
+                readerNoteBadgeSetImportant(element, 'pointer-events', 'none');
+                readerNoteBadgeSetImportant(element, 'z-index', '9990');
+                document.body.appendChild(element);
+                return element;
+              }
+              function readerNoteBadgeList() {
+                return readerCurrentHighlights.filter(function (highlight) {
+                  return highlight && highlight.hasNote === true && (highlight.id || highlight.cfi);
+                });
+              }
+              function readerCreateNoteBadge(highlight) {
+                var badge = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                badge.setAttribute('viewBox', '0 0 24 24');
+                badge.setAttribute('class', 'reader-note-badge');
+                badge.setAttribute('data-reader-note-highlight-id', highlight.id || highlight.cfi || '');
+                badge.setAttribute('aria-hidden', 'true');
+                readerNoteBadgeSetImportant(badge, 'position', 'absolute');
+                readerNoteBadgeSetImportant(badge, 'left', '0');
+                readerNoteBadgeSetImportant(badge, 'top', '0');
+                readerNoteBadgeSetImportant(badge, 'display', 'none');
+                // Zero-sized until the placement pass sizes it: an svg with a viewBox and no width
+                // renders at the width of its containing block, which for this layer is the page.
+                readerNoteBadgeSetImportant(badge, 'width', '0');
+                readerNoteBadgeSetImportant(badge, 'height', '0');
+                readerNoteBadgeSetImportant(badge, 'overflow', 'visible');
+                readerNoteBadgeSetImportant(badge, 'pointer-events', 'auto');
+                readerNoteBadgeSetImportant(badge, 'margin', '0');
+                readerNoteBadgeSetImportant(badge, 'min-width', '0');
+                readerNoteBadgeSetImportant(badge, 'min-height', '0');
+                readerNoteBadgeSetImportant(badge, 'max-width', 'none');
+                readerNoteBadgeSetImportant(badge, 'max-height', 'none');
+                var svgNs = 'http://www.w3.org/2000/svg';
+                // A solid gold plate, not an outline: at this size an outlined glyph loses its
+                // interior strokes and reads as a hairline. One fixed colour on every highlight, a
+                // darker folded corner, and a hairline outline so it separates from a highlight of
+                // the same hue. Every value comes from the shared constants the canvas surfaces draw
+                // with, so the WebView cannot drift from them.
+                var body = document.createElementNS(svgNs, 'path');
+                body.setAttribute('d', '${SHARED_NOTE_MARK_BODY_PATH_DATA}');
+                body.setAttribute('fill', '${HIGHLIGHT_NOTE_MARK_CSS_COLOR}');
+                body.setAttribute('stroke', '${HIGHLIGHT_NOTE_MARK_CSS_OUTLINE}');
+                body.setAttribute('stroke-width', '${HIGHLIGHT_NOTE_MARK_OUTLINE_WIDTH}');
+                body.setAttribute('stroke-linejoin', 'round');
+                badge.appendChild(body);
+                var fold = document.createElementNS(svgNs, 'path');
+                fold.setAttribute('d', '${SHARED_NOTE_MARK_FOLD_PATH_DATA}');
+                fold.setAttribute('fill', '${HIGHLIGHT_NOTE_MARK_CSS_FOLD}');
+                fold.setAttribute('stroke', '${HIGHLIGHT_NOTE_MARK_CSS_OUTLINE}');
+                fold.setAttribute('stroke-width', '${HIGHLIGHT_NOTE_MARK_FOLD_OUTLINE_WIDTH}');
+                fold.setAttribute('stroke-linejoin', 'round');
+                badge.appendChild(fold);
+                badge.readerNoteHighlight = highlight;
+                readerNoteBadgeLayer().appendChild(badge);
+                return badge;
+              }
+              // One tap handler for every mark, on the window in the capture phase.
+              //
+              // The document's own tap handler also captures clicks, and a mark overlaps the text it
+              // belongs to: without priority here, the document would resolve the tap by position and
+              // could open the highlight under the glyph — a neighbour's, when the mark sits in the
+              // leading above its own line. The window's capture phase runs first, so a tap on a mark
+              // always opens the mark's highlight, and stops the tap from also starting a selection.
+              window.addEventListener('click', function (event) {
+                var target = event.target;
+                if (!target || !target.closest) return;
+                var badge = target.closest('.reader-note-badge');
+                var current = badge ? badge.readerNoteHighlight : null;
+                if (!current) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (window.getSelection) window.getSelection().removeAllRanges();
+                var id = current.id || '';
+                if (id && typeof sendReaderHighlightClick === 'function') sendReaderHighlightClick(id);
+              }, true);
+              function readerNoteBadgeFor(highlight) {
+                var key = highlight.id || highlight.cfi;
+                var badge = readerNoteBadges[key];
+                if (!badge) {
+                  badge = readerCreateNoteBadge(highlight);
+                  readerNoteBadges[key] = badge;
+                }
+                badge.readerNoteHighlight = highlight;
+                return badge;
+              }
+              function readerPaintedEntryFor(highlight) {
+                // The painter keys entries by the highlight's id, or by 'cfi:<cfi>' when it has none,
+                // and re-keys them on adoption. Looking the entry up by id alone would miss the
+                // registry's own ranges and leave the mark measuring a span that may not exist.
+                var id = highlight.id || '';
+                if (id && readerUserHighlightsPainted[id]) return readerUserHighlightsPainted[id];
+                var cfi = (highlight.locator || {}).cfi || highlight.cfi || '';
+                var keys = Object.keys(readerUserHighlightsPainted);
+                for (var i = 0; i < keys.length; i++) {
+                  var entry = readerUserHighlightsPainted[keys[i]];
+                  if (!entry) continue;
+                  if (id && entry.id === id) return entry;
+                  if (cfi && entry.cfi === cfi) return entry;
+                }
+                return null;
+              }
+              function readerNoteRectList(highlight) {
+                var rects = [];
+                var painted = readerPaintedEntryFor(highlight);
+                // Registry-painted highlights have no DOM element to measure: their ranges are kept
+                // by the painter, which is what the tap hit test already reads too.
+                if (painted && painted.ranges) {
+                  painted.ranges.forEach(function (range) {
+                    try {
+                      var list = range.getClientRects ? range.getClientRects() : null;
+                      for (var i = 0; list && i < list.length; i++) {
+                        if (list[i] && list[i].height > 0) rects.push(list[i]);
+                      }
+                    } catch (error) {}
+                  });
+                }
+                if (!rects.length) {
+                  var markers = document.querySelectorAll('span[data-reader-highlight-id]');
+                  for (var m = 0; m < markers.length; m++) {
+                    if (markers[m].getAttribute('data-reader-highlight-id') !== highlight.id) continue;
+                    var markerRects = markers[m].getClientRects ? markers[m].getClientRects() : null;
+                    for (var r = 0; markerRects && r < markerRects.length; r++) {
+                      if (markerRects[r] && markerRects[r].height > 0) rects.push(markerRects[r]);
+                    }
+                  }
+                }
+                return rects;
+              }
+              function readerNoteLineHeight(highlight, rect) {
+                var element = null;
+                var painted = readerPaintedEntryFor(highlight);
+                if (painted && painted.ranges && painted.ranges.length) {
+                  // The mark sits at the highlight's end, so that is the element whose line metrics
+                  // decide its size: a heading and a paragraph in one highlight set different ones.
+                  var container = painted.ranges[painted.ranges.length - 1].endContainer;
+                  element = container && container.nodeType === Node.TEXT_NODE
+                    ? container.parentElement
+                    : container;
+                }
+                if (!element) {
+                  element = document.querySelector('span[data-reader-highlight-id="' + highlight.id + '"]');
+                }
+                var lineHeight = NaN;
+                try {
+                  if (element && window.getComputedStyle) {
+                    lineHeight = parseFloat(window.getComputedStyle(element).lineHeight);
+                  }
+                } catch (error) {}
+                if (!isFinite(lineHeight) || lineHeight <= 0) lineHeight = rect.height * 1.3;
+                return lineHeight;
+              }
+              function readerUpdateNoteBadges() {
+                readerNoteBadgeUpdateHandle = null;
+                if (!document.body) return;
+                var viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+                var viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+                var seen = {};
+                readerNoteBadgeList().forEach(function (highlight) {
+                  var key = highlight.id || highlight.cfi;
+                  seen[key] = true;
+                  var badge = readerNoteBadgeFor(highlight);
+                  var rects = readerNoteRectList(highlight);
+                  if (!rects.length) {
+                    readerNoteBadgeSetImportant(badge, 'display', 'none');
+                    return;
+                  }
+                  // The highlight's last line: the rect furthest down, right-most among equals.
+                  var last = rects[0];
+                  for (var i = 1; i < rects.length; i++) {
+                    var candidate = rects[i];
+                    var lower = candidate.top > last.top + 0.5;
+                    var sameLineFurtherRight =
+                      Math.abs(candidate.top - last.top) <= 0.5 && candidate.right > last.right;
+                    if (lower || sameLineFurtherRight) last = candidate;
+                  }
+                  var lineHeight = readerNoteLineHeight(highlight, last);
+                  // Only the leading that exists: an inline background box is shorter than its line
+                  // box, and the mark never takes more than the room above the text.
+                  var leadingAbove = Math.max(0, (lineHeight - last.height) / 2);
+                  // Sized from the line, not from the highlight's own inline box, so the mark keeps
+                  // its weight against the type. Same basis as the shared geometry the canvas
+                  // surfaces use.
+                  var size = lineHeight * ${HIGHLIGHT_NOTE_BADGE_HEIGHT_FRACTION};
+                  if (!isFinite(size) || size < 4) {
+                    readerNoteBadgeSetImportant(badge, 'display', 'none');
+                    return;
+                  }
+                  // The leading the line actually has, plus a sliver of descender space in the line
+                  // box above: that sliver is what lifts the mark clear of the ascenders it sits on.
+                  var protrusion = Math.min(
+                    size * ${HIGHLIGHT_NOTE_BADGE_PROTRUSION_FRACTION},
+                    leadingAbove + size * ${HIGHLIGHT_NOTE_BADGE_LIFT_FRACTION}
+                  );
+                  // Hangs past the end rather than sitting flush on the last character's shoulder: it
+                  // sits on the passage's edge and leaves the last letter legible.
+                  var markRight = last.right + size * ${HIGHLIGHT_NOTE_BADGE_END_OVERHANG_FRACTION};
+                  var left = markRight - size;
+                  var top = last.top - protrusion;
+                  if (viewportWidth > 0 && (left + size < 0 || left > viewportWidth)) {
+                    readerNoteBadgeSetImportant(badge, 'display', 'none');
+                    return;
+                  }
+                  if (viewportHeight > 0 && (top + size < 0 || top > viewportHeight)) {
+                    readerNoteBadgeSetImportant(badge, 'display', 'none');
+                    return;
+                  }
+                  readerNoteBadgeSetImportant(badge, 'display', 'block');
+                  readerNoteBadgeSetImportant(badge, 'width', size + 'px');
+                  readerNoteBadgeSetImportant(badge, 'height', size + 'px');
+                  readerNoteBadgeSetImportant(badge, 'transform', 'translate(' + left + 'px,' + top + 'px)');
+                });
+                // A highlight whose note was cleared, or is no longer present, loses its mark.
+                Object.keys(readerNoteBadges).forEach(function (key) {
+                  if (seen[key]) return;
+                  var stale = readerNoteBadges[key];
+                  if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+                  delete readerNoteBadges[key];
+                });
+              }
+              window.readerScheduleNoteBadgeUpdate = function () {
+                // setTimeout rather than requestAnimationFrame: the frame callback does not run while
+                // the view is hidden, which would leave the guard set and stop every later update.
+                if (readerNoteBadgeUpdateHandle !== null) return;
+                readerNoteBadgeUpdateHandle = window.setTimeout(readerUpdateNoteBadges, 0);
+              };
+              window.addEventListener('scroll', window.readerScheduleNoteBadgeUpdate, { passive: true });
+              window.addEventListener('resize', window.readerScheduleNoteBadgeUpdate, { passive: true });
+              if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', window.readerScheduleNoteBadgeUpdate, { once: true });
+              } else {
+                window.readerScheduleNoteBadgeUpdate();
+              }
           </script>
 """.trimIndent()

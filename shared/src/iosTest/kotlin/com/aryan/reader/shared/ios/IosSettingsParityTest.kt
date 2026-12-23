@@ -4,6 +4,7 @@ import com.aryan.reader.shared.CloudSyncSetupIntent
 import com.aryan.reader.shared.CloudSyncSetupRoute
 import com.aryan.reader.shared.SharedSettingsAction
 import com.aryan.reader.shared.SharedSettingsHubInput
+import com.aryan.reader.shared.SharedSettingsHubModel
 import com.aryan.reader.shared.SharedSettingsPlatform
 import com.aryan.reader.shared.cloudSyncSetupRoute
 import com.aryan.reader.shared.sharedSettingsHubModel
@@ -28,8 +29,17 @@ class IosSettingsParityTest {
             .toSet()
 
         assertTrue(gaps.isEmpty())
+        // Pinned as a set rather than merely "non-empty" so that *adding* a difference is a conscious
+        // decision: this assertion is the ratchet, and an ratchet that accepts anything new is not
+        // one. Each entry needs its own reason in `IosSettingsParity.kt`, and the two do not share
+        // one — screen capture protection is a platform capability, and Support is withheld by
+        // App Review 3.1.1. Clearing the book cache used to be a storage-layout consequence, but the
+        // iOS EPUB load + pagination caches are now wiped by the same settings action.
         assertEquals(
-            setOf(SharedSettingsAction.SCREEN_CAPTURE_PROTECTION, SharedSettingsAction.CLEAR_BOOK_CACHE),
+            setOf(
+                SharedSettingsAction.SCREEN_CAPTURE_PROTECTION,
+                SharedSettingsAction.SUPPORT,
+            ),
             SharedSettingsAction.entries
                 .filter { it.iosDisposition() == IosSettingsActionDisposition.INTENTIONAL_PLATFORM_DIFFERENCE }
                 .toSet(),
@@ -68,7 +78,7 @@ class IosSettingsParityTest {
                 includeDiagnosticLogExport = true,
                 isDebugBuild = false,
             )
-        ).sections.flatMap { it.items }
+        ).allVisibleItems()
         val actions = items.map { it.action }.toSet()
 
         assertTrue(SharedSettingsAction.EXPORT_LOGS in actions)
@@ -89,7 +99,7 @@ class IosSettingsParityTest {
                 includeCloudLocalDataClear = true,
                 includeHideReaderAi = true,
             )
-        ).sections.flatMap { it.items }
+        ).allVisibleItems()
         val actions = items.map { it.action }.toSet()
 
         assertTrue(SharedSettingsAction.DEVICE_MANAGEMENT in actions)
@@ -118,4 +128,8 @@ class IosSettingsParityTest {
             cloudSyncSetupRoute(CloudSyncSetupIntent.NEEDS_DRIVE_AUTH),
         )
     }
+}
+
+private fun SharedSettingsHubModel.allVisibleItems() = rootCategories.flatMap { category ->
+    page(category.destination).items
 }

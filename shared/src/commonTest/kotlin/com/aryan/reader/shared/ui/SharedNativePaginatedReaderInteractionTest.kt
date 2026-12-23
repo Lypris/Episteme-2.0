@@ -19,6 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import androidx.compose.ui.graphics.toArgb
 
 class SharedNativePaginatedReaderInteractionTest {
     @Test
@@ -113,6 +114,12 @@ class SharedNativePaginatedReaderInteractionTest {
     }
 
     @Test
+    fun `reader tap only clears an active selection and never also toggles chrome`() {
+        assertEquals(SharedNativeReaderTapAction.READER_TAP, sharedNativeReaderTapAction(hasActiveSelection = false))
+        assertEquals(SharedNativeReaderTapAction.CLEAR_SELECTION, sharedNativeReaderTapAction(hasActiveSelection = true))
+    }
+
+    @Test
     fun `text tap fraction feeds the paginated zone router`() {
         // Body-text taps report a text-relative fraction so edge zones turn
         // pages instead of toggling chrome; out-of-bounds taps clamp.
@@ -184,7 +191,7 @@ class SharedNativePaginatedReaderInteractionTest {
             text = "selected passage"
         )
 
-        val highlight = sharedNativeReaderHighlightForSelection(selection, HighlightColor.YELLOW)
+        val highlight = sharedNativeReaderHighlightForSelection(selection, HighlightColor.YELLOW.color.toArgb())
 
         assertEquals("desktop:2:120:136", highlight.cfi)
         assertEquals(2, highlight.chapterIndex)
@@ -214,7 +221,7 @@ class SharedNativePaginatedReaderInteractionTest {
             endBaseCfi = "/4/2/10"
         )
 
-        val highlight = sharedNativeReaderHighlightForSelection(selection, HighlightColor.GREEN)
+        val highlight = sharedNativeReaderHighlightForSelection(selection, HighlightColor.GREEN.color.toArgb())
 
         assertEquals("/4/2/8:5|/4/2/10:20", highlight.cfi)
         assertEquals(1, highlight.chapterIndex)

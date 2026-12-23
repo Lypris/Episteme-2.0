@@ -31,11 +31,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -78,16 +77,24 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.scale
+import com.aryan.reader.shared.pdf.PdfHighlightRect
+import com.aryan.reader.shared.pdf.pdfHighlightLinePath
+import com.aryan.reader.shared.pdf.pdfHighlightLines
+import com.aryan.reader.shared.pdf.pdfHighlightNoteBadgeBoundsForRects
+import com.aryan.reader.shared.pdf.pdfHighlightStrokeStyle
+import com.aryan.reader.shared.pdf.pdfHighlightWavePath
 import com.aryan.reader.isCanvasSafeBitmap
 import com.aryan.reader.ml.SpeechBubble
 import com.aryan.reader.pdf.data.PdfAnnotation
 import com.aryan.reader.pdf.data.PdfTextBox
 import com.aryan.reader.shared.HighlightStyle
 import com.aryan.reader.shared.ui.SharedSelectionMenuRect
+import com.aryan.reader.shared.ui.SharedPdfRichTextLayer
 import com.aryan.reader.shared.ui.SharedSelectionMenuSize
 import com.aryan.reader.shared.ui.SharedSelectionMenuViewport
-import com.aryan.reader.shared.ui.SharedPdfRichTextLayer
+import com.aryan.reader.shared.ui.drawHighlightNoteBadge
 import com.aryan.reader.shared.ui.sharedSelectionMenuPlacement
+import com.aryan.reader.shared.ui.SharedMobilePdfOcrProcessingIndicator
 import com.aryan.reader.shared.pdf.PdfReverseColorMode
 import com.aryan.reader.shared.pdf.PdfReverseColorRect
 import com.aryan.reader.shared.pdf.RichParagraphUiState
@@ -117,32 +124,6 @@ private val pdfReverseTransformMutex = Mutex()
 private const val MAX_REVERSE_TILE_CACHE_ENTRIES = 16
 private const val MAX_REVERSE_TILE_CACHE_BYTES = 32L * 1024L * 1024L
 
-
-@Composable
-internal fun OcrProcessingIndicator(position: Offset) {
-    val infiniteTransition = rememberInfiniteTransition(label = "ocr_indicator_transition")
-    val animatedRadius by infiniteTransition.animateFloat(
-        initialValue = 20f, targetValue = 120f, animationSpec = infiniteRepeatable(
-            animation = tween(1200), repeatMode = RepeatMode.Restart
-        ), label = "ocr_radius"
-    )
-    val animatedAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.8f, targetValue = 0f, animationSpec = infiniteRepeatable(
-            animation = tween(1200), repeatMode = RepeatMode.Restart
-        ), label = "ocr_alpha"
-    )
-
-    val color = MaterialTheme.colorScheme.primary
-
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        drawCircle(
-            color = color.copy(alpha = animatedAlpha),
-            radius = animatedRadius,
-            center = position,
-            style = Stroke(width = (4.dp * animatedAlpha).toPx())
-        )
-    }
-}
 
 internal const val PdfTeardropViewportSize = 960f
 
@@ -784,14 +765,36 @@ internal fun PdfHighlightsLayer(
 
             // 9. Persistent User Highlights
             userHighlightScreenRects.forEach { (highlight, screenRects) ->
-                val displayColor = highlight.resolvedColor(customHighlightColors)
-                screenRects.forEach { r ->
-                    if (isVisible(r)) {
-                        drawPdfUserHighlight(
-                            color = displayColor,
-                            style = highlight.style,
-                            rect = r
+                val displayColor = highlight.displayColor(customHighlightColors)
+                drawPdfUserHighlight(
+                    color = displayColor,
+                    style = highlight.style,
+                    screenRects = screenRects,
+                    isVisible = ::isVisible,
+                )
+                // The note mark is part of the highlight, not a second layer: it is right-aligned
+                // with the highlight's end and straddles the last line's top edge, so it needs no
+                // room of its own and covers no word the highlight itself does not already own.
+                if (!highlight.note.isNullOrBlank()) {
+                    pdfHighlightNoteBadgeBoundsForRects(
+                        screenRects.map { rect ->
+                            PdfHighlightRect.from(
+                                rect.left.toFloat(),
+                                rect.top.toFloat(),
+                                rect.right.toFloat(),
+                                rect.bottom.toFloat()
+                            )
+                        }
+                    )?.let { badge ->
+                        val badgeRect = Rect(
+                            badge.left.toInt(),
+                            badge.top.toInt(),
+                            badge.right.toInt(),
+                            badge.bottom.toInt()
                         )
+                        if (isVisible(badgeRect)) {
+                            drawHighlightNoteBadge(badge)
+                        }
                     }
                 }
             }
@@ -799,86 +802,78 @@ internal fun PdfHighlightsLayer(
     }
 }
 
+/**
+ * Draws one text highlight's decoration stroke across **all** of its rects.
+ *
+ * The rects are grouped into text lines first and each line is drawn as a single path, so the
+ * baseline, the stroke width and the wave phase are resolved once per line. Drawing per rect was
+ * what produced the gaps at the end of a stroke:
+ *
+ *  - pdfium emits one rect per font run, so a normal word was already two or three rects and the
+ *    wave restarted at each one;
+ *  - the wave itself advanced in whole wavelengths and clamped only the curve *endpoints* to the
+ *    line end while leaving the control points unclamped, so the final partial period degenerated
+ *    into a loop that bulged past the last character and met the baseline at a cusp.
+ *
+ * The wave is now sine-sampled, which gives an exact amplitude and period at any width and can never
+ * leave the line horizontally.
+ *
+ * `BACKGROUND` still paints rect by rect: adjacent rects must not double-blend their shared edge.
+ */
 internal fun DrawScope.drawPdfUserHighlight(
     color: Color,
     style: HighlightStyle,
-    rect: Rect
+    screenRects: List<Rect>,
+    isVisible: (Rect) -> Boolean = { true },
 ) {
-    val left = rect.left.toFloat()
-    val top = rect.top.toFloat()
-    val width = rect.width().toFloat()
-    val height = rect.height().toFloat()
-    if (width <= 0f || height <= 0f) return
-    when (style) {
-        HighlightStyle.BACKGROUND -> drawRect(
-            color = color.copy(alpha = 0.4f),
-            topLeft = Offset(left, top),
-            size = Size(width, height)
-        )
-        HighlightStyle.UNDERLINE -> drawPdfHighlightLine(
-            color = color.copy(alpha = 0.92f),
-            left = left,
-            right = left + width,
-            y = top + height * 0.86f,
-            height = height
-        )
-        HighlightStyle.WAVY_UNDERLINE -> drawPdfHighlightWave(
-            color = color.copy(alpha = 0.92f),
-            left = left,
-            right = left + width,
-            baselineY = top + height * 0.86f,
-            height = height
-        )
-        HighlightStyle.STRIKETHROUGH -> drawPdfHighlightLine(
-            color = color.copy(alpha = 0.92f),
-            left = left,
-            right = left + width,
-            y = top + height * 0.52f,
-            height = height
-        )
-    }
-}
+    val drawable = screenRects.filter { it.width() > 0 && it.height() > 0 }
+    if (drawable.isEmpty()) return
 
-internal fun DrawScope.drawPdfHighlightLine(
-    color: Color,
-    left: Float,
-    right: Float,
-    y: Float,
-    height: Float
-) {
-    drawLine(
-        color = color,
-        start = Offset(left, y),
-        end = Offset(right, y),
-        strokeWidth = (height * 0.08f).coerceIn(1.5f, 4f),
-        cap = StrokeCap.Round
-    )
-}
-
-internal fun DrawScope.drawPdfHighlightWave(
-    color: Color,
-    left: Float,
-    right: Float,
-    baselineY: Float,
-    height: Float
-) {
-    val amplitude = (height * 0.08f).coerceIn(1.2f, 3.5f)
-    val wavelength = (height * 0.62f).coerceIn(6f, 14f)
-    val path = Path()
-    var x = left
-    path.moveTo(x, baselineY)
-    while (x < right) {
-        val midX = (x + wavelength / 2f).coerceAtMost(right)
-        val nextX = (x + wavelength).coerceAtMost(right)
-        path.quadraticBezierTo(x + wavelength / 4f, baselineY - amplitude, midX, baselineY)
-        path.quadraticBezierTo(x + wavelength * 0.75f, baselineY + amplitude, nextX, baselineY)
-        x += wavelength
+    if (style == HighlightStyle.BACKGROUND) {
+        drawable.forEach { rect ->
+            if (!isVisible(rect)) return@forEach
+            drawRect(
+                color = color.copy(alpha = 0.4f),
+                topLeft = Offset(rect.left.toFloat(), rect.top.toFloat()),
+                size = Size(rect.width().toFloat(), rect.height().toFloat())
+            )
+        }
+        return
     }
-    drawPath(
-        path = path,
-        color = color,
-        style = Stroke(width = (height * 0.06f).coerceIn(1.2f, 3f), cap = StrokeCap.Round)
+
+    val strokeColor = color.copy(alpha = 0.92f)
+    val lines = pdfHighlightLines(
+        drawable.map { PdfHighlightRect.from(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat()) }
     )
+    lines.forEach { line ->
+        val lineRect = Rect(
+            line.left.toInt(),
+            line.top.toInt(),
+            line.right.toInt(),
+            (line.top + line.height).toInt(),
+        )
+        // Cull on the union, not per rect, so a line is never dropped because its first rect sits
+        // off-screen while the visible part is on-screen.
+        if (!isVisible(lineRect)) return@forEach
+        val strokeStyle = pdfHighlightStrokeStyle(line.height)
+        when (style) {
+            HighlightStyle.WAVY_UNDERLINE -> drawPath(
+                path = pdfHighlightWavePath(strokeStyle, line),
+                color = strokeColor,
+                style = Stroke(width = strokeStyle.waveStrokeWidth, cap = StrokeCap.Round)
+            )
+            HighlightStyle.STRIKETHROUGH -> drawPath(
+                path = pdfHighlightLinePath(line, strikethrough = true),
+                color = strokeColor,
+                style = Stroke(width = strokeStyle.lineStrokeWidth, cap = StrokeCap.Round)
+            )
+            else -> drawPath(
+                path = pdfHighlightLinePath(line),
+                color = strokeColor,
+                style = Stroke(width = strokeStyle.lineStrokeWidth, cap = StrokeCap.Round)
+            )
+        }
+    }
 }
 
 @Suppress("SameParameterValue")
@@ -892,8 +887,6 @@ internal fun PdfAnnotationLayer(
     centeringOffsetY: Float,
     pageIndex: Int
 ) {
-    SideEffect { Timber.tag("PdfPerf").v("ANNOT_LAYER: Recomposing Page $pageIndex") }
-
     val staticAnnotations = annotationsProvider()
 
     val staticRenderData = remember(staticAnnotations, actualBitmapWidthPx, actualBitmapHeightPx) {
@@ -907,41 +900,6 @@ internal fun PdfAnnotationLayer(
         Timber.tag("PdfPerf").d("ANNOT_LAYER: Processed ${staticAnnotations.size} static annots in ${duration}ms")
         data
     }
-    val currentAnnotation = remember(drawingState, pageIndex) {
-        derivedStateOf {
-            val annot = drawingState?.currentAnnotation
-            val result = if (annot?.pageIndex == pageIndex) annot else null
-            if (drawingState != null) {
-                Timber.tag("PdfDrawPerf").v(
-                    "DerivedState Calc Page $pageIndex: Global=${annot?.pageIndex} -> Result=${result != null}"
-                )
-            }
-            result
-        }
-    }.value
-
-    SideEffect {
-        Timber.tag("PdfDrawPerf").v(
-            "ANNOT LAYER: State Check Page $pageIndex | AnnotHash: ${currentAnnotation?.hashCode()} | AnnotPoints: ${currentAnnotation?.points?.size}"
-        )
-    }
-
-    val activeRenderData = remember(
-        currentAnnotation,
-        currentAnnotation?.points?.size,
-        actualBitmapWidthPx,
-        actualBitmapHeightPx
-    ) {
-        val startTime = System.nanoTime()
-        val res = currentAnnotation?.let { annot ->
-            PdfAnnotationRenderHelper.createRenderData(annot, actualBitmapWidthPx, actualBitmapHeightPx)
-        }
-        val duration = (System.nanoTime() - startTime) / 1_000_000f
-        if (duration > 0.5f) {
-            Timber.tag("PdfPerf").v("ANNOT_LAYER: Active path gen took ${duration}ms")
-        }
-        res
-    }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         val drawStart = System.nanoTime()
@@ -949,10 +907,14 @@ internal fun PdfAnnotationLayer(
             fun drawData(data: AnnotationRenderData) {
                 when (data) {
                     is AnnotationRenderData.Standard -> {
+                        // The spec is immutable and comes pre-built with the render data: building
+                        // it here allocated one Stroke per annotation per frame
+                        // (docs/crashlytics-triage.md#163).
                         drawPath(
-                            path = data.path, color = data.color, style = Stroke(
-                                width = data.strokeWidth, cap = data.cap, join = StrokeJoin.Round
-                            ), blendMode = data.blendMode
+                            path = data.path,
+                            color = data.color,
+                            style = data.stroke,
+                            blendMode = data.blendMode
                         )
                     }
 
@@ -988,7 +950,22 @@ internal fun PdfAnnotationLayer(
             }
 
             staticRenderData.forEach { drawData(it) }
-            activeRenderData?.let { drawData(it) }
+
+            // The in-flight stroke is read and turned into a path here, in the
+            // draw phase, rather than during composition. Pointer input can
+            // deliver hundreds of coalesced samples per frame while the reader is
+            // busy, and Compose coalesces draw invalidations into one rebuild per
+            // frame instead of one per sample — which is the difference between
+            // a smooth live stroke and an O(n^2) path rebuild per point.
+            val activeAnnotation = drawingState?.currentAnnotation
+            if (activeAnnotation != null && activeAnnotation.pageIndex == pageIndex) {
+                val activeRenderData = PdfAnnotationRenderHelper.createRenderData(
+                    activeAnnotation, actualBitmapWidthPx, actualBitmapHeightPx
+                )
+                if (activeRenderData != null) {
+                    drawData(activeRenderData)
+                }
+            }
         }
         val drawDuration = (System.nanoTime() - drawStart) / 1_000_000f
         if (drawDuration > 2f) {
@@ -1562,7 +1539,8 @@ internal fun PdfPageRenderer(
                     magnifierZoomFactor
                 }
 
-                val popupPositionProvider = remember(pos, layoutCoordinates, density) {
+                val latestPopupPos = rememberUpdatedState(pos)
+                val popupPositionProvider = remember(layoutCoordinates, density) {
                     object : androidx.compose.ui.window.PopupPositionProvider {
                         override fun calculatePosition(
                             anchorBounds: androidx.compose.ui.unit.IntRect,
@@ -1572,7 +1550,7 @@ internal fun PdfPageRenderer(
                         ): androidx.compose.ui.unit.IntOffset {
                             val coords = layoutCoordinates ?: return androidx.compose.ui.unit.IntOffset.Zero
 
-                            val windowPos = coords.localToWindow(pos)
+                            val windowPos = coords.localToWindow(latestPopupPos.value)
                             val offsetPx = with(density) { magnifierOffsetAboveHandle.toPx() }
 
                             val x = (windowPos.x - popupContentSize.width / 2).toInt()
@@ -1740,7 +1718,7 @@ internal fun PdfPageRenderer(
         )
 
         if (isPerformingOcr && ocrRipplePos != null) {
-            OcrProcessingIndicator(position = ocrRipplePos)
+            SharedMobilePdfOcrProcessingIndicator(position = ocrRipplePos)
         }
 
         if (isBubbleZoomModeActive && isActivePage) {

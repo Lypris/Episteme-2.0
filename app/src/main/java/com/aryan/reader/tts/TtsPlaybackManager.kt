@@ -19,6 +19,7 @@
  */
 package com.aryan.reader.tts
 
+import com.aryan.reader.shared.readerTtsChunkLabel
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -51,6 +52,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -122,15 +124,16 @@ const val KEY_START_CHUNK_INDEX = "KEY_START_CHUNK_INDEX"
 private const val PREFETCH_LOOKAHEAD = 5
 private const val TTS_SESSION_ACTIVITY_REQUEST_CODE = 4207
 private const val TTS_STREAM_WAV_HEADER_BYTES = 44L
-private const val TTS_STREAM_PCM_BYTES_PER_MS = 48L
-private const val TTS_NOTIFICATION_MIN_DURATION_MS = 1_500L
-private const val TTS_NOTIFICATION_TRAILING_BUFFER_MS = 2_000L
-private const val TTS_NOTIFICATION_AVERAGE_WORD_MS = 550L
-private const val TTS_NOTIFICATION_PUNCTUATION_PAUSE_MS = 120L
 private const val NO_DEFERRED_TRANSITION_PREFETCH_GENERATION = -1
 private const val TTS_MISSING_CHUNK_RETRY_DELAY_MS = 1_000L
+
+/**
+ * How long a chunk start waits for audio focus to come back before giving up visibly.
+ * Two 600 ms attempts cover the interruption callbacks a hand-off normally waits out.
+ */
+private const val LOCAL_TTS_FOCUS_RETRY_DELAY_MS = 600L
+private const val LOCAL_TTS_FOCUS_RETRY_ATTEMPTS = 2
 internal const val MAX_CHUNK_GENERATION_FAILURES = 2
-private val TTS_NOTIFICATION_WORD_PATTERN = Regex("""\S+""")
 
 private fun ttsSessionCommand(action: String): SessionCommand {
     return SessionCommand(action, Bundle.EMPTY)
@@ -157,10 +160,10 @@ internal fun resolveTtsTranscriptWindow(currentIndex: Int, chunkCount: Int): Pai
 internal fun resolveReusableTtsPlaylistIndex(
     playlistIndex: Int?,
     direction: Int
-): Int? {
-    if (direction != 1) return null
-    return playlistIndex?.takeIf { it >= 0 }
-}
+): Int? = com.aryan.reader.shared.resolveSharedTtsReusablePlaylistIndex(
+    playlistIndex = playlistIndex,
+    direction = direction,
+)
 
 internal fun shouldAdvanceToTtsPlaylistChunk(
     currentChunkIndex: Int,
@@ -199,7 +202,7 @@ internal fun buildTtsNotificationContextLabel(
     currentChunkIndex: Int,
     totalChunks: Int
 ): String {
-    val chunkLabel = formatReaderTtsChunkLabel(currentChunkIndex, totalChunks)
+    val chunkLabel = readerTtsChunkLabel(currentChunkIndex, totalChunks)
     return buildString {
         if (chapterIndex != null && totalChapters != null) {
             append("Chapter ${chapterIndex + 1} of $totalChapters")
@@ -240,29 +243,28 @@ internal fun shouldSkipExistingTtsPrefetchLoop(
 internal fun canExposeTtsChunkInPlaylist(
     targetChunkIndex: Int,
     playlistChunkIds: List<Int>
-): Boolean {
-    if (targetChunkIndex < 0) return false
-    if (targetChunkIndex in playlistChunkIds) return true
-    return targetChunkIndex == 0 || (targetChunkIndex - 1) in playlistChunkIds
-}
+): Boolean = com.aryan.reader.shared.canExposeSharedTtsChunkInPlaylist(
+    targetChunkIndex = targetChunkIndex,
+    playlistChunkIds = playlistChunkIds,
+)
 
 internal fun resolveContiguousTtsPlaylistInsertPosition(
     targetChunkIndex: Int,
     playlistChunkIds: List<Int>
-): Int? {
-    if (!canExposeTtsChunkInPlaylist(targetChunkIndex, playlistChunkIds)) return null
-    if (targetChunkIndex in playlistChunkIds) return null
-    val largerIndex = playlistChunkIds.indexOfFirst { it > targetChunkIndex }
-    return if (largerIndex >= 0) largerIndex else playlistChunkIds.size
-}
+): Int? = com.aryan.reader.shared.resolveSharedTtsContiguousPlaylistInsertPosition(
+    targetChunkIndex = targetChunkIndex,
+    playlistChunkIds = playlistChunkIds,
+)
 
 internal fun shouldWaitForInFlightTtsSkip(
     direction: Int,
     isTargetPrefetching: Boolean,
     targetPlaylistIndex: Int?
-): Boolean {
-    return direction == 1 && isTargetPrefetching && targetPlaylistIndex == null
-}
+): Boolean = com.aryan.reader.shared.shouldWaitForSharedInFlightTtsSkip(
+    direction = direction,
+    isTargetPrefetching = isTargetPrefetching,
+    targetPlaylistIndex = targetPlaylistIndex,
+)
 
 @Suppress("UNUSED_PARAMETER")
 internal fun resolveNextPlayableTtsChunkIndex(
@@ -277,9 +279,21 @@ internal fun resolveNextPlayableTtsChunkIndex(
 internal fun shouldGiveUpTtsChunkGeneration(
     failureCount: Int,
     maxFailures: Int = MAX_CHUNK_GENERATION_FAILURES
-): Boolean {
-    return failureCount >= maxFailures
-}
+): Boolean = com.aryan.reader.shared.shouldGiveUpSharedTtsChunkGeneration(
+    failureCount = failureCount,
+    maxFailures = maxFailures,
+)
+
+/**
+ * A natural completion is an event, not a repeatable flag.
+ *
+ * Both completion detectors (streamed-progress tracking and ExoPlayer STATE_ENDED) plus the
+ * direct-local utterance listener can report the same chapter end, and a continuation start
+ * carries [TtsState.completionCount] forward. Advancing only on a true `alreadyFinished` -> false
+ * transition keeps the count one-per-chapter so a watcher never advances twice for one chapter.
+ */
+internal fun nextTtsCompletionCount(current: Long, alreadyFinished: Boolean): Long =
+    if (alreadyFinished) current else current + 1
 
 internal fun shouldRetryPrematureTtsStreamTransition(
     transitionReason: Int,
@@ -291,29 +305,16 @@ internal fun shouldRetryPrematureTtsStreamTransition(
         !previousStreamFinished
 }
 
-internal fun resolveTtsStreamPcmDurationMs(totalBytes: Long): Long? {
-    if (totalBytes <= TTS_STREAM_WAV_HEADER_BYTES) return null
-    return ((totalBytes - TTS_STREAM_WAV_HEADER_BYTES) / TTS_STREAM_PCM_BYTES_PER_MS)
-        .coerceAtLeast(1L)
-}
+internal fun resolveTtsStreamPcmDurationMs(totalBytes: Long): Long? =
+    com.aryan.reader.shared.resolveSharedTtsStreamPcmDurationMs(totalBytes)
 
 internal fun estimateTtsNotificationDurationMs(
     text: String,
     currentPositionMs: Long = 0L
-): Long? {
-    val words = TTS_NOTIFICATION_WORD_PATTERN.findAll(text).count()
-    if (words == 0) return null
-    val punctuationPauses = text.count { it == '.' || it == '?' || it == '!' || it == ';' || it == ':' }
-    val estimatedDurationMs = words * TTS_NOTIFICATION_AVERAGE_WORD_MS +
-        punctuationPauses * TTS_NOTIFICATION_PUNCTUATION_PAUSE_MS
-    val playbackPositionMinimumMs = if (currentPositionMs > 0L) {
-        currentPositionMs + TTS_NOTIFICATION_TRAILING_BUFFER_MS
-    } else {
-        TTS_NOTIFICATION_MIN_DURATION_MS
-    }
-    val minimumDurationMs = maxOf(TTS_NOTIFICATION_MIN_DURATION_MS, playbackPositionMinimumMs)
-    return estimatedDurationMs.coerceAtLeast(minimumDurationMs)
-}
+): Long? = com.aryan.reader.shared.estimateSharedTtsNotificationDurationMs(
+    text = text,
+    currentPositionMs = currentPositionMs,
+)
 
 internal fun resolveWavFileDurationMs(file: File): Long? {
     if (!file.exists() || file.length() <= TTS_STREAM_WAV_HEADER_BYTES) return null
@@ -350,7 +351,10 @@ class TtsPlaybackManager(
     private val player: Player,
     private val generateAudioChunk: suspend (bookTitle: String, chapterTitle: String?, chunkIndex: Int, totalChunks: Int, textChunk: String, speakerId: String, mode: TtsMode, authToken: String?) -> TtsAudioData,
     private val onResetContext: () -> Unit,
-    private val onPlaybackSessionPreparing: (bookTitle: String?, chapterTitle: String?) -> Unit = { _, _ -> },
+    // The continuation flag lets the service skip the "preparing" notification swap on a chapter
+    // hand-off: the media notification is already up, and replacing it there is what makes OEM
+    // media cards drop and rebuild the card at every chapter change.
+    private val onPlaybackSessionPreparing: (bookTitle: String?, chapterTitle: String?, continuation: Boolean) -> Unit = { _, _, _ -> },
     private val onPlaybackSessionStopped: () -> Unit = {},
     private val onExplicitStopRequested: () -> Unit = {}
 ) : MediaSession.Callback, Player.Listener, DirectLocalTtsListener, DirectLocalTtsAudioFocusListener {
@@ -400,6 +404,17 @@ class TtsPlaybackManager(
         val currentWordSourceCfi: String? = null,
         val currentWordStartOffset: Int = -1,
         val sessionFinished: Boolean = false,
+        /**
+         * Monotonic event counter: advances once per chapter that finished naturally.
+         *
+         * [sessionFinished] is a level, so anything watching it for a chapter hand-off has to
+         * catch a one-frame edge; a coalesced or clobbered edge silently ended the session
+         * ("read-aloud stops when it changes chapter"). This counter survives continuation
+         * starts, so a watcher can compare against the last value it handled and can never
+         * miss the event. Reset only when a brand-new (non-continued) session starts, so a
+         * finished session from another book cannot advance this one.
+         */
+        val completionCount: Long = 0L,
         val playbackSource: String? = null,
         val ttsMode: String = TtsMode.CLOUD.name,
         val transcriptStartIndex: Int = 0,
@@ -439,6 +454,11 @@ class TtsPlaybackManager(
     private var localResumeOffset = 0
     private var localLatestRangeOffset = 0
     private var localQueuedThrough = -1
+    // A chunk that could not start because audio focus was refused (a transient interruption
+    // landing on a chapter hand-off). Held so it can be spoken once focus returns instead of
+    // leaving the session silently idle; see startLocalChunk.
+    private var pendingLocalSpeak: PendingLocalSpeak? = null
+    private var pendingLocalSpeakJob: Job? = null
     private var directLocalPlayerStateInvalidator: (() -> Unit)? = null
 
     init {
@@ -831,7 +851,8 @@ class TtsPlaybackManager(
         directLocalPlaybackAnchor.pause()
         localQueuedThrough = -1
         localResumeOffset = localLatestRangeOffset
-        _ttsState.value = _ttsState.value.copy(isPlaying = false, isLoading = false)
+        clearPendingLocalSpeak()
+        _ttsState.update { it.copy(isPlaying = false, isLoading = false) }
         Timber.tag(TTS_LOCAL_SPEAK_DIAG_TAG).i(
             "pause chunk=${_ttsState.value.currentChunkIndex} resumeOffset=$localResumeOffset"
         )
@@ -858,6 +879,24 @@ class TtsPlaybackManager(
     }
 
     fun localIsPlaying(): Boolean = isDirectLocalPlayback() && _ttsState.value.isPlaying
+
+    /**
+     * True while the session is producing (or preparing) audio, including the gap between two
+     * chapters. System media UIs must never be able to end such a session by clearing its
+     * notification, and its notification must stay pinned so they cannot try.
+     */
+    fun isActivelySpeaking(): Boolean {
+        val state = _ttsState.value
+        return state.isPlaying || state.isLoading || localIsPlaying()
+    }
+
+    /**
+     * Stops the silent keep-awake stream after a session finished and no continuation arrived
+     * within the service's idle grace. Any later start() restarts it.
+     */
+    fun pauseLocalPlaybackAnchorForIdle() {
+        directLocalPlaybackAnchor.pause()
+    }
 
     private fun canSkipTtsChunk(direction: Int): Boolean {
         val currentIndex = if (currentTtsMode == TtsMode.BASE) {
@@ -904,7 +943,7 @@ class TtsPlaybackManager(
             )
             player.pause()
             wordTrackingJob?.cancel()
-            _ttsState.value = _ttsState.value.copy(
+            _ttsState.update { it.copy(
                 isLoading = true,
                 isPlaying = false,
                 currentText = targetChunk.text,
@@ -917,7 +956,7 @@ class TtsPlaybackManager(
                 currentWordSourceCfi = null,
                 currentWordStartOffset = -1,
                 sessionFinished = false
-            )
+            ) }
             val waitGeneration = currentPlaybackGeneration()
             targetPrefetchJob?.invokeOnCompletion { cause ->
                 scope.launch(Dispatchers.Main) {
@@ -968,7 +1007,7 @@ class TtsPlaybackManager(
                         player.seekTo(playlistIndex, 0L)
                         player.playWhenReady = shouldResumePlayback
                         if (shouldResumePlayback) player.play()
-                        _ttsState.value = _ttsState.value.copy(isLoading = false, isPlaying = shouldResumePlayback)
+                        _ttsState.update { it.copy(isLoading = false, isPlaying = shouldResumePlayback) }
                         prefetchNextChunkAudio(targetIndex)
                     } else {
                         logChunkNavWarnMain(
@@ -998,7 +1037,7 @@ class TtsPlaybackManager(
                 "skip-reuse-before-seek",
                 "direction=$direction targetChunk=$targetIndex targetPlaylistIndex=$targetPlaylistIndex"
             )
-            _ttsState.value = _ttsState.value.copy(
+            _ttsState.update { it.copy(
                 isLoading = false,
                 isPlaying = false,
                 currentText = targetChunk.text,
@@ -1011,7 +1050,7 @@ class TtsPlaybackManager(
                 currentWordSourceCfi = null,
                 currentWordStartOffset = -1,
                 sessionFinished = false
-            )
+            ) }
             wordTrackingJob?.cancel()
             player.seekTo(targetPlaylistIndex, 0L)
             prefetchNextChunkAudio(targetIndex)
@@ -1031,7 +1070,7 @@ class TtsPlaybackManager(
             "direction=$direction targetChunk=$targetIndex resume=$shouldResumePlayback"
         )
 
-        _ttsState.value = _ttsState.value.copy(
+        _ttsState.update { it.copy(
             isLoading = true,
             isPlaying = false,
             currentText = targetChunk.text,
@@ -1044,7 +1083,7 @@ class TtsPlaybackManager(
             currentWordSourceCfi = null,
             currentWordStartOffset = -1,
             sessionFinished = false
-        )
+        ) }
 
         deferTransitionPrefetchForGeneration(newGeneration)
         preparationJob = scope.launch {
@@ -1120,7 +1159,19 @@ class TtsPlaybackManager(
         val spokenText = chunk.spokenText.ifBlank { chunk.text }
         val safeOffset = spokenStartOffset.coerceIn(0, spokenText.length)
         if (safeOffset >= spokenText.length) {
-            handleLocalChunkDone(LocalTtsUtterance(generation, chunkIndex, safeOffset))
+            // The resume offset is past this chunk (normal when a pause lands on a chunk boundary
+            // and the previous chunk's last word offset is larger than the next chunk). Advance to
+            // the next chunk rather than letting handleLocalChunkDone enqueue from the stale
+            // localQueuedThrough == -1 and restart the whole page.
+            val nextIndex = chunkIndex + 1
+            localResumeOffset = 0
+            localLatestRangeOffset = 0
+            localQueuedThrough = nextIndex - 1
+            if (nextIndex in textChunks.indices) {
+                startLocalChunk(nextIndex, 0, generation)
+            } else {
+                handleLocalChunkDone(LocalTtsUtterance(generation, chunkIndex, safeOffset))
+            }
             return
         }
         localResumeOffset = safeOffset
@@ -1131,9 +1182,15 @@ class TtsPlaybackManager(
                 "speak-blocked-no-focus chunk=$chunkIndex generation=$generation"
             )
             logMediaTransport("tts-speak-blocked-no-focus", "chunk=$chunkIndex generation=$generation")
-            publishLocalChunkState(chunkIndex, isLoading = false, isPlaying = false)
+            // Do not idle silently here: this path is reachable exactly at a chapter hand-off
+            // (focus taken between two chapters), and an idle session with no error and no
+            // pending work is indistinguishable from "read-aloud stopped on its own".
+            holdLocalSpeakForFocus(chunkIndex, safeOffset, generation)
             return
         }
+        pendingLocalSpeak = null
+        pendingLocalSpeakJob?.cancel()
+        pendingLocalSpeakJob = null
         directLocalPlaybackAnchor.start()
         publishLocalChunkState(chunkIndex, isLoading = true, isPlaying = false)
         updateLocalMediaItem(chunkIndex)
@@ -1168,7 +1225,7 @@ class TtsPlaybackManager(
 
     private fun publishLocalChunkState(chunkIndex: Int, isLoading: Boolean, isPlaying: Boolean) {
         val chunk = textChunks.getOrNull(chunkIndex) ?: return
-        _ttsState.value = _ttsState.value.copy(
+        _ttsState.update { it.copy(
             isLoading = isLoading,
             isPlaying = isPlaying,
             currentText = chunk.text,
@@ -1181,7 +1238,74 @@ class TtsPlaybackManager(
             currentWordSourceCfi = chunk.sourceCfi,
             currentWordStartOffset = chunk.startOffsetInSource,
             sessionFinished = false
-        )
+        ) }
+    }
+
+    /** A chunk whose start audio focus refused, kept until focus returns. */
+    private data class PendingLocalSpeak(
+        val chunkIndex: Int,
+        val spokenStartOffset: Int,
+        val generation: Int,
+    )
+
+    /**
+     * Audio focus refused a chunk start. Keep the session alive and retry, rather than the old
+     * behaviour of publishing an idle state and returning: at a chapter boundary that left the
+     * user with no audio, no error and nothing to resume, which read as "TTS stopped by itself".
+     *
+     * Focus usually returns through [onLocalTtsInterruptionEnded]; the bounded retry below covers
+     * a device that never sends that callback, and gives up with a visible error.
+     */
+    private fun holdLocalSpeakForFocus(chunkIndex: Int, spokenStartOffset: Int, generation: Int) {
+        pendingLocalSpeak = PendingLocalSpeak(chunkIndex, spokenStartOffset, generation)
+        publishLocalChunkState(chunkIndex, isLoading = true, isPlaying = false)
+        pendingLocalSpeakJob?.cancel()
+        pendingLocalSpeakJob = scope.launch(Dispatchers.Main) {
+            repeat(LOCAL_TTS_FOCUS_RETRY_ATTEMPTS) {
+                delay(LOCAL_TTS_FOCUS_RETRY_DELAY_MS)
+                val held = pendingLocalSpeak ?: return@launch
+                if (!isPlaybackGenerationActive(held.generation)) {
+                    pendingLocalSpeak = null
+                    return@launch
+                }
+                if (!directLocalAudioFocusManager.requestFocus()) return@repeat
+                pendingLocalSpeak = null
+                pendingLocalSpeakJob = null
+                startLocalChunk(held.chunkIndex, held.spokenStartOffset, advancePlaybackGeneration())
+                return@launch
+            }
+            val held = pendingLocalSpeak ?: return@launch
+            Timber.tag(TTS_LOCAL_SPEAK_DIAG_TAG).w("focus-retry-exhausted chunk=${held.chunkIndex}")
+            logChunkNavWarnMain("speak-focus-retry-exhausted", "chunk=${held.chunkIndex}")
+            pendingLocalSpeak = null
+            _ttsState.update { it.copy(
+                isLoading = false,
+                isPlaying = false,
+                errorMessage = appContext.getString(R.string.tts_error_playback, "audio focus")
+            ) }
+        }
+    }
+
+    /** Speaks the held chunk if focus is available now. Returns true when it restarted speech. */
+    private fun speakPendingLocalChunk(): Boolean {
+        val pending = pendingLocalSpeak ?: return false
+        if (!isPlaybackGenerationActive(pending.generation)) {
+            pendingLocalSpeak = null
+            return false
+        }
+        if (!directLocalAudioFocusManager.requestFocus()) return false
+        pendingLocalSpeak = null
+        val retryJob = pendingLocalSpeakJob
+        pendingLocalSpeakJob = null
+        retryJob?.cancel()
+        startLocalChunk(pending.chunkIndex, pending.spokenStartOffset, advancePlaybackGeneration())
+        return true
+    }
+
+    private fun clearPendingLocalSpeak() {
+        pendingLocalSpeak = null
+        pendingLocalSpeakJob?.cancel()
+        pendingLocalSpeakJob = null
     }
 
     private fun updateLocalMediaItem(chunkIndex: Int) {
@@ -1232,6 +1356,13 @@ class TtsPlaybackManager(
     override fun onStart(utterance: LocalTtsUtterance) {
         scope.launch(Dispatchers.Main) {
             if (!isPlaybackGenerationActive(utterance.generation) || currentTtsMode != TtsMode.BASE) return@launch
+            // The look-ahead chunk starts without going through startLocalChunk; without this
+            // reset a pause before its first range callback resumed from the previous chunk's
+            // last-word offset.
+            textChunks.getOrNull(utterance.chunkIndex)?.let { chunk ->
+                localLatestRangeOffset = utterance.spokenStartOffset
+                    .coerceIn(0, chunk.spokenText.ifBlank { chunk.text }.length)
+            }
             publishLocalChunkState(utterance.chunkIndex, isLoading = false, isPlaying = true)
             updateLocalMediaItem(utterance.chunkIndex)
         }
@@ -1249,10 +1380,10 @@ class TtsPlaybackManager(
                 rangeStart = start,
                 visibleTextMatchesSpokenText = chunk.spokenText.ifBlank { chunk.text } == chunk.text
             )
-            _ttsState.value = _ttsState.value.copy(
+            _ttsState.update { it.copy(
                 currentWordSourceCfi = chunk.sourceCfi,
                 currentWordStartOffset = sourceOffset
-            )
+            ) }
         }
     }
 
@@ -1271,15 +1402,19 @@ class TtsPlaybackManager(
             localResumeOffset = 0
             localLatestRangeOffset = 0
             localQueuedThrough = -1
-            directLocalAudioFocusManager.abandonFocus()
-            directLocalPlaybackAnchor.pause()
-            _ttsState.value = _ttsState.value.copy(
+            // Audio focus and the silent playback anchor are deliberately kept here. A chapter or
+            // page finishing is a hand-off, not the end of listening: the next session's start is
+            // asynchronous, and releasing either left the gap without focus/active audio, so a
+            // locked device could suspend before the next page/chapter began. Both are released
+            // on stop/pause/release or by the service's idle timeout when no continuation comes.
+            _ttsState.update { it.copy(
                 isLoading = false,
                 isPlaying = false,
                 currentWordSourceCfi = null,
                 currentWordStartOffset = -1,
-                sessionFinished = true
-            )
+                sessionFinished = true,
+                completionCount = nextTtsCompletionCount(it.completionCount, it.sessionFinished)
+            ) }
             Timber.tag(TTS_LOCAL_SPEAK_DIAG_TAG).i("session-finished chunk=${utterance.chunkIndex}")
         }
     }
@@ -1287,11 +1422,11 @@ class TtsPlaybackManager(
     override fun onError(utterance: LocalTtsUtterance?, errorCode: Int) {
         scope.launch(Dispatchers.Main) {
             if (utterance != null && !isPlaybackGenerationActive(utterance.generation)) return@launch
-            _ttsState.value = _ttsState.value.copy(
+            _ttsState.update { it.copy(
                 isLoading = false,
                 isPlaying = false,
                 errorMessage = appContext.getString(R.string.tts_error_playback, errorCode.toString())
-            )
+            ) }
         }
     }
 
@@ -1326,6 +1461,10 @@ class TtsPlaybackManager(
             )
             if (transition.action == LocalTtsInterruptionAction.RESUME) {
                 playFromTransport()
+            } else if (canResume && pendingLocalSpeak != null) {
+                // The interruption began while nothing was playing (a chapter had just ended),
+                // so the policy has nothing to resume; the held chunk still has to be spoken.
+                speakPendingLocalChunk()
             }
         }
     }
@@ -1350,7 +1489,7 @@ class TtsPlaybackManager(
         if (currentIdx == C.INDEX_UNSET) return
 
         player.pause()
-        _ttsState.value = _ttsState.value.copy(isLoading = true)
+        _ttsState.update { it.copy(isLoading = true) }
 
         advancePlaybackGeneration()
         onResetContext()
@@ -1400,7 +1539,7 @@ class TtsPlaybackManager(
     private fun handleChangeTtsMode(newMode: TtsMode) {
         if (currentTtsMode == newMode) return
         currentTtsMode = newMode
-        _ttsState.value = _ttsState.value.copy(ttsMode = newMode.name)
+        _ttsState.update { it.copy(ttsMode = newMode.name) }
         Timber.d("TTS Mode changed to $newMode (pending next start)")
     }
 
@@ -1420,7 +1559,7 @@ class TtsPlaybackManager(
         args: Bundle // Added this parameter
     ) {
         if (chunks.isEmpty()) {
-            _ttsState.value = _ttsState.value.copy(errorMessage = appContext.getString(R.string.tts_error_no_text))
+            _ttsState.update { it.copy(errorMessage = appContext.getString(R.string.tts_error_no_text)) }
             Timber.tag(TTS_NOTIFICATION_DIAG_TAG).w("handleStartTts aborted because chunks is empty.")
             return
         }
@@ -1457,7 +1596,7 @@ class TtsPlaybackManager(
             "start-session",
             "chunks=${chunks.size} startChunk=$startChunkIndex resolvedStart=${resolveTtsStartChunkIndex(startChunkIndex, chunks.size)} continueSession=$continueSession generation=$startGeneration"
         )
-        onPlaybackSessionPreparing(bookTitle, chapterTitle)
+        onPlaybackSessionPreparing(bookTitle, chapterTitle, continueSession)
 
         val effectiveSpeakerId = normalizeTtsSpeakerId(speakerId)
 
@@ -1477,6 +1616,7 @@ class TtsPlaybackManager(
         chunkGenerationFailures.clear()
         lastPrefetchIndex = -1
 
+        val previousState = _ttsState.value
         _ttsState.value = TtsState(
             isLoading = true,
             bookId = bookId,
@@ -1491,9 +1631,13 @@ class TtsPlaybackManager(
             speakerId = effectiveSpeakerId,
             playbackSource = playbackSource,
             ttsMode = ttsMode.name,
-            currentText = if (continueSession) _ttsState.value.currentText else null,
+            currentText = if (continueSession) previousState.currentText else null,
+            // A chapter continuation keeps the event count alive so the hand-off that started
+            // this session is not replayed; a fresh session starts a new count so a finished
+            // session from another book can never advance this one.
+            completionCount = if (continueSession) previousState.completionCount else 0L,
             // New listen keeps its own spend line; chapter continuations accrue.
-            cloudSessionSpendMicros = if (continueSession) _ttsState.value.cloudSessionSpendMicros else 0L
+            cloudSessionSpendMicros = if (continueSession) previousState.cloudSessionSpendMicros else 0L
         )
         Timber.tag(TTS_NOTIFICATION_DIAG_TAG).i(
             "TTS state set to loading. bookProgress=${_ttsState.value.bookProgressPercent}, currentTextRetained=${_ttsState.value.currentText != null}"
@@ -1522,11 +1666,11 @@ class TtsPlaybackManager(
 
     fun forceStopWithError(errorMessage: String) {
         scope.launch(Dispatchers.Main) {
-            _ttsState.value = _ttsState.value.copy(
+            _ttsState.update { it.copy(
                 isLoading = false,
                 isPlaying = false,
                 errorMessage = errorMessage
-            )
+            ) }
             handleStopTts(clearState = false)
         }
     }
@@ -1536,7 +1680,7 @@ class TtsPlaybackManager(
         if (currentSpeakerId == safeSpeakerId) return
         currentSpeakerId = safeSpeakerId
         saveTtsSpeaker(appContext, safeSpeakerId)
-        _ttsState.value = _ttsState.value.copy(speakerId = safeSpeakerId)
+        _ttsState.update { it.copy(speakerId = safeSpeakerId) }
         Timber.d("Speaker changed to $safeSpeakerId (pending next start)")
     }
 
@@ -1721,7 +1865,7 @@ class TtsPlaybackManager(
             "Setting sessionFinished = true for naturally completed streamed TTS. chunk=$safeChunkIndex, totalChunks=${textChunks.size}"
         )
 
-        _ttsState.value = _ttsState.value.copy(
+        _ttsState.update { it.copy(
             isPlaying = false,
             isLoading = false,
             currentChunkIndex = safeChunkIndex,
@@ -1729,8 +1873,9 @@ class TtsPlaybackManager(
             bookProgressPercent = calculateBookProgressPercent(safeChunkIndex),
             currentWordSourceCfi = null,
             currentWordStartOffset = -1,
-            sessionFinished = true
-        )
+            sessionFinished = true,
+            completionCount = nextTtsCompletionCount(it.completionCount, it.sessionFinished)
+        ) }
     }
 
     private fun clearPlaylistForContinuation() {
@@ -1763,7 +1908,7 @@ class TtsPlaybackManager(
         val generation = currentPlaybackGeneration()
         val firstChunk = textChunks.getOrNull(startAtIndex)
         if (firstChunk == null) {
-            _ttsState.value = _ttsState.value.copy(isLoading = false, errorMessage = appContext.getString(R.string.tts_error_starting_playback))
+            _ttsState.update { it.copy(isLoading = false, errorMessage = appContext.getString(R.string.tts_error_starting_playback)) }
             onPlaybackSessionStopped()
             return
         }
@@ -1802,11 +1947,11 @@ class TtsPlaybackManager(
         )
         if (ttsAudioData.costMicros > 0) {
             val currentError = _ttsState.value.errorMessage
-            _ttsState.value = _ttsState.value.copy(
-                cloudSessionSpendMicros = _ttsState.value.cloudSessionSpendMicros + ttsAudioData.costMicros,
+            _ttsState.update { it.copy(
+                cloudSessionSpendMicros = it.cloudSessionSpendMicros + ttsAudioData.costMicros,
                 // A successful chunk clears a stale rate/spend notice (e.g. after auto-retry).
                 errorMessage = if (parseSpendGuardSentinel(currentError) != null) null else currentError
-            )
+            ) }
         }
         if (!isPlaybackGenerationActive(generation)) {
             Timber.tag(TTS_NOTIFICATION_DIAG_TAG).i(
@@ -1825,7 +1970,7 @@ class TtsPlaybackManager(
             // RATE_LIMITED retries once automatically after the worker's window;
             // the overlay notice (ttsState.errorMessage) shows the countdown.
             if (spendGuard?.first == "RATE_LIMITED" && !retriedAfterRateLimit) {
-                _ttsState.value = _ttsState.value.copy(isLoading = true, errorMessage = ttsAudioData.error)
+                _ttsState.update { it.copy(isLoading = true, errorMessage = ttsAudioData.error) }
                 delay(spendGuard.second.coerceIn(1, 120) * 1000L)
                 if (isPlaybackGenerationActive(generation)) {
                     prepareAndPlayFirstChunk(startAtIndex, playWhenReady, startAtPosition, prefetchAfterPrepare, retriedAfterRateLimit = true)
@@ -1834,7 +1979,7 @@ class TtsPlaybackManager(
             }
             withContext(Dispatchers.Main) {
                 if (!isPlaybackGenerationActive(generation)) return@withContext
-                _ttsState.value = _ttsState.value.copy(isLoading = false, isPlaying = false, errorMessage = ttsAudioData.error)
+                _ttsState.update { it.copy(isLoading = false, isPlaying = false, errorMessage = ttsAudioData.error) }
                 handleStopTts(clearState = false)
             }
             return
@@ -1901,7 +2046,7 @@ class TtsPlaybackManager(
                     "prepare-first-set-media-after",
                     "chunk=$startAtIndex mediaId=${mediaItem.mediaId} resume=$playWhenReady prepMs=${System.currentTimeMillis() - prepStartTime}"
                 )
-                _ttsState.value = _ttsState.value.copy(
+                _ttsState.update { it.copy(
                     isLoading = false,
                     isPlaying = playWhenReady,
                     currentText = updatedChunk.text,
@@ -1914,7 +2059,7 @@ class TtsPlaybackManager(
                     sessionFinished = false,
                     sourceCfi = updatedChunk.sourceCfi,
                     startOffsetInSource = updatedChunk.startOffsetInSource
-                )
+                ) }
             }
             if (!isPlaybackGenerationActive(generation)) return
             if (prefetchAfterPrepare) {
@@ -1936,10 +2081,10 @@ class TtsPlaybackManager(
                     "chunk=$startAtIndex failureCount=$failureCount"
                 )
             }
-            _ttsState.value = _ttsState.value.copy(
+            _ttsState.update { it.copy(
                 isLoading = false,
                 errorMessage = ttsAudioData.error ?: appContext.getString(R.string.tts_error_load_audio)
-            )
+            ) }
             onPlaybackSessionStopped()
         }
     }
@@ -1993,11 +2138,15 @@ class TtsPlaybackManager(
         localResumeOffset = 0
         localLatestRangeOffset = 0
         localQueuedThrough = -1
+        clearPendingLocalSpeak()
         if (clearState) {
             val finalState = TtsState(
                 sessionEndedByStop = userInitiated,
                 speakerId = currentSpeakerId,
-                ttsMode = currentTtsMode.name
+                ttsMode = currentTtsMode.name,
+                // Never reset: a watcher compares against the last count it handled, and a
+                // counter that fell back to 0 would stop matching on the next session.
+                completionCount = _ttsState.value.completionCount
             )
             _ttsState.value = finalState
             updateSessionControls(finalState)
@@ -2088,7 +2237,7 @@ class TtsPlaybackManager(
         val sourceCfi = extras?.getString("sourceCfi")
         val startOffset = extras?.getInt("startOffset", -1) ?: -1
 
-        _ttsState.value = _ttsState.value.copy(
+        _ttsState.update { it.copy(
             currentText = newText,
             chapterTitle = chapterTitle,
             chapterIndex = chapterIndex,
@@ -2099,7 +2248,7 @@ class TtsPlaybackManager(
             sessionFinished = false,
             sourceCfi = sourceCfi,
             startOffsetInSource = startOffset
-        )
+        ) }
 
         wordTrackingJob?.cancel()
         if (player.isPlaying) {
@@ -2167,7 +2316,7 @@ class TtsPlaybackManager(
         cancelPrefetchWork()
         onResetContext()
 
-        _ttsState.value = _ttsState.value.copy(
+        _ttsState.update { it.copy(
             isLoading = true,
             isPlaying = false,
             currentText = chunk.text,
@@ -2180,7 +2329,7 @@ class TtsPlaybackManager(
             currentWordSourceCfi = null,
             currentWordStartOffset = -1,
             sessionFinished = false
-        )
+        ) }
 
         player.pause()
         player.stop()
@@ -2207,7 +2356,7 @@ class TtsPlaybackManager(
         cancelPrefetchWork()
         onResetContext()
 
-        _ttsState.value = _ttsState.value.copy(
+        _ttsState.update { it.copy(
             isLoading = true,
             isPlaying = false,
             currentText = chunk.text,
@@ -2220,7 +2369,7 @@ class TtsPlaybackManager(
             currentWordSourceCfi = null,
             currentWordStartOffset = -1,
             sessionFinished = false
-        )
+        ) }
 
         player.pause()
         player.stop()
@@ -2287,7 +2436,7 @@ class TtsPlaybackManager(
                         "player-ended-retry-premature-stream",
                         "currentChunk=$currentChunkIndex streamId=$currentStreamId"
                     )
-                    _ttsState.value = nextState.copy(isLoading = true, isPlaying = false)
+                    _ttsState.update { it.copy(isLoading = true, isPlaying = false) }
                     retryTtsChunkAfterPrematureStreamEnd(currentChunkIndex)
                     return
                 }
@@ -2324,7 +2473,26 @@ class TtsPlaybackManager(
             }
         }
 
-        _ttsState.value = nextState
+        // Only the fields this callback owns are written, from a fresh read: a completion that
+        // landed meanwhile (streamed-progress tracking runs on Main too, but prefetch accounting
+        // runs on IO) must not be reverted by a snapshot taken before it.
+        _ttsState.update { latest ->
+            latest.copy(
+                isPlaying = nextState.isPlaying,
+                isLoading = nextState.isLoading,
+                currentWordSourceCfi = nextState.currentWordSourceCfi,
+                currentWordStartOffset = nextState.currentWordStartOffset,
+                currentChunkIndex = nextState.currentChunkIndex,
+                totalChunks = nextState.totalChunks,
+                bookProgressPercent = nextState.bookProgressPercent,
+                sessionFinished = latest.sessionFinished || nextState.sessionFinished,
+                completionCount = if (nextState.sessionFinished) {
+                    nextTtsCompletionCount(latest.completionCount, latest.sessionFinished)
+                } else {
+                    latest.completionCount
+                },
+            )
+        }
 
         if (!isPlaying && player.playbackState == Player.STATE_IDLE) {
             if (!nextState.sessionEndedByStop && !nextState.isLoading && preparationJob?.isActive != true) {
@@ -2340,7 +2508,7 @@ class TtsPlaybackManager(
     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
         Timber.tag("TTS_CLOUD_DIAG").e(error, "Player error: [${error.errorCodeName}] ${error.message}")
         Timber.tag(TTS_NOTIFICATION_DIAG_TAG).e(error, "Player error. code=${error.errorCodeName}, message=${error.message}")
-        _ttsState.value = _ttsState.value.copy(errorMessage = appContext.getString(R.string.tts_error_playback, error.message.orEmpty()))
+        _ttsState.update { it.copy(errorMessage = appContext.getString(R.string.tts_error_playback, error.message.orEmpty())) }
         handleStopTts(userInitiated = true)
     }
 
@@ -2454,16 +2622,18 @@ class TtsPlaybackManager(
                         }
 
                         if (ttsAudioData.costMicros > 0) {
-                            val currentError = _ttsState.value.errorMessage
-                            _ttsState.value = _ttsState.value.copy(
-                                cloudSessionSpendMicros = _ttsState.value.cloudSessionSpendMicros + ttsAudioData.costMicros,
-                                errorMessage = if (parseSpendGuardSentinel(currentError) != null) null else currentError
-                            )
+                            _ttsState.update { current ->
+                                val currentError = current.errorMessage
+                                current.copy(
+                                    cloudSessionSpendMicros = current.cloudSessionSpendMicros + ttsAudioData.costMicros,
+                                    errorMessage = if (parseSpendGuardSentinel(currentError) != null) null else currentError
+                                )
+                            }
                         }
                         if (ttsAudioData.error == "INSUFFICIENT_CREDITS" || parseSpendGuardSentinel(ttsAudioData.error) != null) {
                             withContext(Dispatchers.Main) {
                                 if (!isPlaybackGenerationActive(generation)) return@withContext
-                                _ttsState.value = _ttsState.value.copy(isLoading = false, isPlaying = false, errorMessage = ttsAudioData.error)
+                                _ttsState.update { it.copy(isLoading = false, isPlaying = false, errorMessage = ttsAudioData.error) }
                                 handleStopTts(clearState = false)
                             }
                             return@launch
@@ -2532,7 +2702,7 @@ class TtsPlaybackManager(
                                         "prefetch-loading-resolved",
                                         "currentChunk=$currentChunkIndex targetChunk=$targetIndex generation=$generation"
                                     )
-                                    _ttsState.value = _ttsState.value.copy(isLoading = false)
+                                    _ttsState.update { it.copy(isLoading = false) }
                                 }
                             }
                         } else {
@@ -2655,7 +2825,7 @@ class TtsPlaybackManager(
                                             "stream-finished-next-missing-prefetch",
                                             "finishedChunk=$finishedChunkIndex expectedNext=${finishedChunkIndex + 1}"
                                         )
-                                        _ttsState.value = _ttsState.value.copy(isLoading = true)
+                                        _ttsState.update { it.copy(isLoading = true) }
                                         prefetchNextChunkAudio(finishedChunkIndex)
                                     } else {
                                         logChunkNavMain(
@@ -2689,10 +2859,10 @@ class TtsPlaybackManager(
                 if (currentWordIndex != -1) {
                     val currentWordOffset = offsets[currentWordIndex]
                     if (_ttsState.value.currentWordStartOffset != currentWordOffset || _ttsState.value.currentWordSourceCfi != sourceCfi) {
-                        _ttsState.value = _ttsState.value.copy(
+                        _ttsState.update { it.copy(
                             currentWordSourceCfi = sourceCfi,
                             currentWordStartOffset = currentWordOffset
-                        )
+                        ) }
                     }
                 }
             }
@@ -2976,6 +3146,7 @@ class TtsPlaybackManager(
             putString("currentWordSourceCfi", state.currentWordSourceCfi)
             putInt("currentWordStartOffset", state.currentWordStartOffset)
             putBoolean("sessionFinished", state.sessionFinished)
+            putLong("completionCount", state.completionCount)
             putString("playbackSource", state.playbackSource)
             putString("ttsMode", state.ttsMode)
             putInt("transcriptStartIndex", transcriptRange.first)
@@ -3007,7 +3178,7 @@ class TtsPlaybackManager(
         handleStopTts(userInitiated = true)
         directLocalAudioFocusManager.abandonFocus()
         directLocalPlaybackAnchor.release()
-        directLocalTtsPlayer.shutdown()
+        directLocalTtsPlayer.release()
         Timber.d("TtsPlaybackManager released.")
     }
 

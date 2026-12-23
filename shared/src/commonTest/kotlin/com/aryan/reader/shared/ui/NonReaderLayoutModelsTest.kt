@@ -9,6 +9,9 @@ import com.aryan.reader.shared.ReaderPlatform
 import com.aryan.reader.shared.SharedFeaturePolicy
 import com.aryan.reader.shared.SharedFileCapabilities
 import com.aryan.reader.shared.SharedReaderScreenState
+import com.aryan.reader.shared.reader.ReaderLocator
+import com.aryan.reader.shared.search.SharedGlobalSearchBookResult
+import com.aryan.reader.shared.search.SharedGlobalSearchHit
 import com.aryan.reader.shared.Shelf
 import com.aryan.reader.shared.ShelfType
 import com.aryan.reader.shared.SortOrder
@@ -90,6 +93,58 @@ class NonReaderLayoutModelsTest {
     }
 
     @Test
+    fun `unified library unions content-only books only when toggle is on`() {
+        val meta = book(id = "meta", displayName = "Alpha.epub")
+        val contentOnly = book(id = "content", displayName = "Beta.epub")
+        val books = listOf(meta, contentOnly)
+
+        val off = mobileUnifiedLibraryBooks(
+            books = books,
+            filter = MobileUnifiedLibraryFilter.ALL,
+            query = "alpha",
+            contentSearchResults = listOf(contentResult("content", score = 1.0)),
+        )
+        assertEquals(listOf("meta"), off.map { it.id })
+
+        val on = mobileUnifiedLibraryBooks(
+            books = books,
+            filter = MobileUnifiedLibraryFilter.ALL,
+            query = "alpha",
+            searchInsideFiles = true,
+            contentSearchResults = listOf(contentResult("content", score = 1.0)),
+        )
+        assertEquals(listOf("meta", "content"), on.map { it.id })
+
+        // Content-only books still respect the active status filter.
+        val finishedOnly = book(id = "done", displayName = "Zulu.epub", progress = 100f)
+        val filtered = mobileUnifiedLibraryBooks(
+            books = listOf(finishedOnly),
+            filter = MobileUnifiedLibraryFilter.UNREAD,
+            query = "harvest",
+            searchInsideFiles = true,
+            contentSearchResults = listOf(contentResult("done", score = 1.0)),
+        )
+        assertTrue(filtered.isEmpty())
+    }
+
+    @Test
+    fun `content-only books follow relevance instead of recency`() {
+        val best = book(id = "best", displayName = "Best.epub")
+        val recent = book(id = "recent", displayName = "Recent.epub", positionModified = 99_000L)
+        val ordered = mobileUnifiedLibraryBooks(
+            books = listOf(recent, best),
+            filter = MobileUnifiedLibraryFilter.ALL,
+            query = "love",
+            searchInsideFiles = true,
+            contentSearchResults = listOf(
+                contentResult("best", score = 9.0),
+                contentResult("recent", score = 1.0),
+            ),
+        )
+        assertEquals(listOf("best", "recent"), ordered.map { it.id })
+    }
+
+    @Test
     fun `unified library applies persisted filters and sort order`() {
         val folder = SyncedFolder("folder://downloads", "Downloads", lastScanTime = 0L)
         val beta = book("beta", title = "Beta", sourceFolder = "Downloads")
@@ -100,21 +155,89 @@ class NonReaderLayoutModelsTest {
             books = listOf(beta, outsideFolder, alpha),
             filter = MobileUnifiedLibraryFilter.ALL,
             query = "",
-            libraryFilters = LibraryFilters(sourceFolders = setOf(folder.uriString))
-                .withIosFolderFilterIdentities(listOf(folder)),
+            libraryFilters = LibraryFilters(sourceFolders = setOf(folder.uriString)),
             sortOrder = SortOrder.TITLE_ASC,
+            folderAliases = mapOf(folder.name to folder.uriString),
         )
 
         assertEquals(listOf("alpha", "beta"), visible.map { it.id })
     }
 
     @Test
-    fun `unified continue reading prefers most recently positioned active book`() {
+    fun `unified library keeps pinned books first without disturbing the sort`() {
+        val alpha = book("alpha", title = "Alpha")
+        val beta = book("beta", title = "Beta")
+        val gamma = book("gamma", title = "Gamma")
+
+        val visible = mobileUnifiedLibraryBooks(
+            books = listOf(beta, gamma, alpha),
+            filter = MobileUnifiedLibraryFilter.ALL,
+            query = "",
+            sortOrder = SortOrder.TITLE_ASC,
+            pinnedBookIds = setOf("gamma"),
+        )
+
+        assertEquals(listOf("gamma", "alpha", "beta"), visible.map { it.id })
+        assertEquals(
+            listOf("alpha", "beta", "gamma"),
+            mobileUnifiedLibraryBooks(
+                books = listOf(beta, gamma, alpha),
+                filter = MobileUnifiedLibraryFilter.ALL,
+                query = "",
+                sortOrder = SortOrder.TITLE_ASC,
+            ).map { it.id },
+            "an empty pin set must leave the sort untouched",
+        )
+    }
+
+    @Test
+    fun `unified continue reading follows the last opened book whatever its progress`() {
         val older = book(id = "older", displayName = "Older.epub", progress = 20f, positionModified = 20L)
         val newer = book(id = "newer", displayName = "Newer.epub", progress = 80f, positionModified = 40L)
         val finished = book(id = "finished", displayName = "Finished.epub", progress = 100f, positionModified = 80L)
 
-        assertEquals(newer, mobileUnifiedContinueReadingBook(listOf(older, newer, finished)))
+        assertEquals(finished, mobileUnifiedContinueReadingBook(listOf(older, newer, finished)))
+    }
+
+    @Test
+    fun `unified continue reading picks a book opened at zero progress over an older one in progress`() {
+        val partway = book(id = "partway", displayName = "Partway.epub", progress = 42f, positionModified = 20L)
+        val justOpened = book(
+            id = "just-opened",
+            displayName = "JustOpened.epub",
+            progress = 0f,
+            positionModified = 90L,
+        )
+
+        assertEquals(justOpened, mobileUnifiedContinueReadingBook(listOf(partway, justOpened)))
+    }
+
+    @Test
+    fun `derived reflow books stay out of home and library projections`() {
+        val pdf = book(id = "doc", displayName = "Doc.pdf", progress = 40f, positionModified = 20L)
+        val reflow = book(
+            id = "doc_reflow",
+            displayName = "Doc (Text View).html",
+            progress = 70f,
+            positionModified = 90L,
+        ).copy(isRecent = true)
+        val state = SharedReaderScreenState(
+            rawLibraryBooks = listOf(reflow, pdf),
+            recentBooks = listOf(reflow, pdf),
+        )
+
+        assertEquals(listOf("doc"), state.mobileRecentBooks().map { it.id })
+        assertEquals(pdf, mobileUnifiedContinueReadingBook(listOf(reflow, pdf)))
+        assertEquals(
+            listOf("doc"),
+            mobileUnifiedLibraryBooks(
+                books = listOf(reflow, pdf),
+                filter = MobileUnifiedLibraryFilter.ALL,
+                query = "",
+            ).map { it.id },
+        )
+        assertEquals(listOf("doc"), state.visibleIosLibraryBooks().map { it.id })
+        assertEquals("doc", state.toNonReaderHomeLayoutModel().continueBook?.id)
     }
 
     @Test
@@ -166,23 +289,46 @@ class NonReaderLayoutModelsTest {
     }
 
     @Test
-    fun `ios folder filters normalize legacy uri selections to scanned book identities`() {
+    fun `folder filters store the canonical uri and still match ios name-bearing books`() {
         val folder = SyncedFolder("ios-local-folder://downloads", "Downloads", lastScanTime = 0L)
+        val aliases = mapOf(folder.name to folder.uriString)
 
-        assertEquals(
-            setOf("Downloads", IN_APP_STORAGE_SOURCE),
-            LibraryFilters(sourceFolders = setOf(folder.uriString, IN_APP_STORAGE_SOURCE))
-                .withIosFolderFilterIdentities(listOf(folder))
-                .sourceFolders,
-        )
-        val selected = LibraryFilters().toggleIosFolderFilter(folder)
-        assertEquals(setOf("Downloads"), selected.sourceFolders)
-        assertTrue(book("folder-book", sourceFolder = "Downloads").matchesSourceFolders(selected.sourceFolders))
-        assertTrue(selected.toggleIosFolderFilter(folder).sourceFolders.isEmpty())
+        // Android is the benchmark, so the uriString is what gets stored.
+        val selected = LibraryFilters().toggleFolderFilter(folder)
+        assertEquals(setOf(folder.uriString), selected.sourceFolders)
+
+        // An Android book carries the uri, an iOS book carries the name. Both must match.
+        assertTrue(book("android", sourceFolder = folder.uriString).matchesSourceFolders(selected.sourceFolders, aliases))
+        assertTrue(book("ios", sourceFolder = folder.name).matchesSourceFolders(selected.sourceFolders, aliases))
+        assertFalse(book("other", sourceFolder = "Elsewhere").matchesSourceFolders(selected.sourceFolders, aliases))
+
+        // Toggling again deselects it, whichever spelling it was stored under.
+        assertTrue(selected.toggleFolderFilter(folder).sourceFolders.isEmpty())
     }
 
     @Test
-    fun `removing an ios folder clears both uri and name filter identities`() {
+    fun `legacy name-based folder selections are normalized to the canonical uri`() {
+        val folder = SyncedFolder("ios-local-folder://downloads", "Downloads", lastScanTime = 0L)
+
+        // A selection persisted by the old iOS dialog stored the name; it must be rewritten
+        // so it keeps matching after the canonical model landed.
+        assertEquals(
+            setOf(folder.uriString, IN_APP_STORAGE_SOURCE),
+            LibraryFilters(sourceFolders = setOf(folder.name, IN_APP_STORAGE_SOURCE))
+                .withCanonicalFolderFilterIdentities(listOf(folder))
+                .sourceFolders,
+        )
+        // An already-canonical selection is left alone.
+        assertEquals(
+            setOf(folder.uriString),
+            LibraryFilters(sourceFolders = setOf(folder.uriString))
+                .withCanonicalFolderFilterIdentities(listOf(folder))
+                .sourceFolders,
+        )
+    }
+
+    @Test
+    fun `removing a folder clears both uri and name filter identities`() {
         val folder = SyncedFolder("ios-local-folder://downloads", "Downloads", lastScanTime = 0L)
 
         assertEquals(
@@ -194,7 +340,7 @@ class NonReaderLayoutModelsTest {
                     IN_APP_STORAGE_SOURCE,
                     "Other",
                 )
-            ).withoutIosFolderFilter(folder).sourceFolders,
+            ).withoutFolderFilter(folder).sourceFolders,
         )
     }
 
@@ -502,15 +648,6 @@ class NonReaderLayoutModelsTest {
             SharedReaderScreenState(
                 rawLibraryBooks = listOf(activeTab.copy(isRecent = false), inProgress, pinned, recent),
                 pinnedHomeBookIds = setOf(pinned.id),
-            ).mobileRecentBooks().map { it.id },
-        )
-        assertEquals(
-            listOf(pinned.id, inProgress.id),
-            SharedReaderScreenState(
-                rawLibraryBooks = listOf(activeTab.copy(isRecent = false), inProgress, pinned, recent),
-                recentBooks = listOf(inProgress, pinned, recent),
-                pinnedHomeBookIds = setOf(pinned.id),
-                recentFilesLimit = 2,
             ).mobileRecentBooks().map { it.id },
         )
         assertEquals(listOf(recent.id), layout.selectedBooks.map { it.id })
@@ -901,3 +1038,22 @@ class NonReaderLayoutModelsTest {
         sourceFolder = sourceFolder
     )
 }
+
+private fun contentResult(bookId: String, score: Double, hits: Int = 1) =
+    SharedGlobalSearchBookResult(
+        bookId = bookId,
+        score = score,
+        matchingChunkCount = hits,
+        hits = (0 until hits).map { index ->
+            SharedGlobalSearchHit(
+                bookId = bookId,
+                chunkIndex = index,
+                locator = ReaderLocator(chapterIndex = index),
+                snippet = "match $index",
+                matchRanges = emptyList(),
+                score = score,
+                chapterIndex = index,
+                pageIndex = null,
+            )
+        },
+    )

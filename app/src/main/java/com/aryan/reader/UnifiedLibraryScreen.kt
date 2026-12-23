@@ -1,5 +1,6 @@
 package com.aryan.reader
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.view.View
@@ -28,10 +29,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,12 +42,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,14 +53,17 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -68,8 +71,8 @@ import androidx.compose.material3.BadgedBox
 import com.aryan.reader.shared.ui.whitebear.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.aryan.reader.shared.ui.whitebear.DropdownMenu
+import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.aryan.reader.shared.ui.whitebear.ExtendedFloatingActionButton
@@ -79,14 +82,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import com.aryan.reader.shared.ui.whitebear.NavigationDrawerItem
 import com.aryan.reader.shared.ui.whitebear.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
@@ -105,11 +107,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -123,26 +127,39 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavHostController
-import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.aryan.reader.data.RecentFileItem
 import com.aryan.reader.data.AppDatabase
 import com.aryan.reader.data.AudiobookImporter
 import com.aryan.reader.audiobook.AudiobookController
+import com.aryan.reader.audiobook.BookTtsAudiobookController
+import com.aryan.reader.audiobook.ListenOverlayHost
+import com.aryan.reader.shared.ui.readerString
 import com.aryan.reader.shared.AnnotationExportFormat
 import com.aryan.reader.shared.CloudFolderSyncSelection
+import com.aryan.reader.shared.search.SharedGlobalSearchBookResult
 import com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerAppearance
+import com.aryan.reader.shared.ui.rememberReaderMotionPolicy
 import com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerCapabilities
 import com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerDestination
 import com.aryan.reader.shared.ui.mobileUnifiedLibraryDrawerModel
 import com.aryan.reader.shared.ui.SharedAnnotationExportFormatDialog
 import com.aryan.reader.shared.ui.sharedAnnotationExportFormatOptions
+import com.aryan.reader.shared.ui.activeFilterCount
+import com.aryan.reader.shared.ui.matchesMobileUnifiedLibraryFilter
+import com.aryan.reader.shared.ui.mobileUnifiedContinueReadingBook
+import com.aryan.reader.shared.withPinnedFirst
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import timber.log.Timber
 
 internal typealias UnifiedLibrarySection = com.aryan.reader.shared.ui.MobileUnifiedLibrarySection
 internal typealias UnifiedLibraryFilter = com.aryan.reader.shared.ui.MobileUnifiedLibraryFilter
+
+/** Home imports accept both reader books and audiobook files; audio lands in Listen. */
+private val UNIFIED_IMPORT_MIME_TYPES: Array<String> =
+    MainViewModel.SUPPORTED_MIME_TYPES + arrayOf("audio/*")
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun shouldAutoStartTtsAudiobook(
@@ -163,6 +180,14 @@ fun UnifiedLibraryScreen(
     navController: NavHostController,
     widthSizeClass: WindowWidthSizeClass,
     discovery: com.aryan.reader.discovery.DiscoveryViewModel,
+    /**
+     * The app-scoped controller, when there is one. Passing it in keeps a single poller for the
+     * process and ensures leaving the library does not drop the session the reader is using.
+     * Null falls back to a screen-scoped controller for previews and tests.
+     */
+    audiobookController: AudiobookController? = null,
+    /** The app-wide Listen TTS controller, so a session started from a sheet stays observable. */
+    listenTtsController: BookTtsAudiobookController? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -174,13 +199,32 @@ fun UnifiedLibraryScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val bookTtsProgress by remember(context) { AppDatabase.getDatabase(context).bookTtsListeningProgressDao().observeAll() }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val globalAudiobookController = remember(context) { AudiobookController(context) }
+    // Only build a fallback when no host supplied one; the host's controller must be the only
+    // extra MediaController the library opens, or two pollers disagree for half a second after
+    // every command.
+    val screenAudiobookController = remember(context, audiobookController) {
+        audiobookController ?: AudiobookController(context)
+    }
+    val globalAudiobookController = screenAudiobookController
     val importedPlayback by globalAudiobookController.state.collectAsStateWithLifecycle()
     val ttsPlayback by viewModel.ttsController.ttsState.collectAsStateWithLifecycle()
+    // Publisher narration outlives the player sheet by design (ListenOverlayHost
+    // is process-wide), so the mini player observes it directly: collapsing the
+    // sheet must leave a way back, exactly like the TTS service state above.
+    val listenOverlayHost = remember(context) { ListenOverlayHost.get(context.applicationContext) }
+    val overlayPlayback by listenOverlayHost.playback.collectAsStateWithLifecycle()
+    val overlayBook by listenOverlayHost.book.collectAsStateWithLifecycle()
+    val overlayChapter by listenOverlayHost.chapterIndex.collectAsStateWithLifecycle()
+    val overlayProgress by listenOverlayHost.progress.collectAsStateWithLifecycle()
     LaunchedEffect(importedAudiobooks.isNotEmpty()) {
         if (importedAudiobooks.isNotEmpty()) globalAudiobookController.connectSession()
     }
-    DisposableEffect(globalAudiobookController) { onDispose(globalAudiobookController::release) }
+    // Only release what this screen created. The app-scoped controller outlives the route.
+    DisposableEffect(screenAudiobookController) {
+        onDispose {
+            if (audiobookController == null) screenAudiobookController.release()
+        }
+    }
     val activeListeningItemId = when {
         ttsPlayback.playbackSource == "AUDIOBOOK_TTS" ->
             ttsPlayback.bookId?.let { "tts-$it" }
@@ -191,6 +235,7 @@ fun UnifiedLibraryScreen(
         else -> null
     }
     var selectedShelfId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTagId by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf(UnifiedLibraryFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
     // Filtering + sorting is O(n log n) on Main; debounce keystrokes so each
@@ -201,12 +246,12 @@ fun UnifiedLibraryScreen(
         delay(300)
         debouncedQuery = query
     }
+    // Content-index search follows the same debounce; the engine publishes
+    // matching book ids into uiState for the union in visibleBooks.
+    LaunchedEffect(debouncedQuery, uiState.libraryState.searchInsideFiles) {
+        viewModel.searchLibraryContent(debouncedQuery)
+    }
     var showLibraryControls by rememberSaveable { mutableStateOf(false) }
-    // shiroikuma-custom: advanced collection filters (decade, publisher, writer, penciller).
-    var decadeFilter by rememberSaveable { mutableStateOf<Int?>(null) }
-    var publisherFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    var writerFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    var pencillerFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var showAdvancedFilters by rememberSaveable { mutableStateOf(false) }
     var showThemeSheet by rememberSaveable { mutableStateOf(false) }
     var showSignOutConfirmation by rememberSaveable { mutableStateOf(false) }
@@ -218,11 +263,32 @@ fun UnifiedLibraryScreen(
     var pendingAnnotationExportText by remember { mutableStateOf<String?>(null) }
     var showAnnotationExportFormatDialogFor by remember { mutableStateOf<RecentFileItem?>(null) }
     var showAudiobookAddSheet by rememberSaveable { mutableStateOf(false) }
-    var showTtsBookPicker by rememberSaveable {
-        mutableStateOf(false)
-    }
     var audiobookPlayerItem by remember { mutableStateOf<AudiobookUiItem?>(null) }
+    // Shelf CRUD moved here from the retired Library screen: rename, delete, add books,
+    // and remove-from-shelf are driven off the ViewModel's shelf dialogs so both the
+    // section and its dialogs share one source of truth.
+    var shelfIdPendingRename by remember { mutableStateOf<String?>(null) }
+    var shelfIdPendingDelete by remember { mutableStateOf<String?>(null) }
+    var showRemoveSelectedFromShelfConfirmation by remember { mutableStateOf(false) }
+    var shelfIdAddingBooks by remember { mutableStateOf<String?>(null) }
+    var showCloseAllTabsDialog by remember { mutableStateOf(false) }
+    // The top-bar tab switcher replaces the Home tabs row and covers both readers, which that
+    // row never did. Keyed on the two projected lists so closing or switching a tab re-reads them.
+    val openTabs = remember(
+        uiState.textOpenTabs,
+        uiState.openTabs,
+        uiState.tabState,
+        uiState.usePdfFileNameAsDisplayName,
+    ) {
+        // Disabling multi-tab reading parks each reader on one tab; the button would then
+        // advertise a single "tab" and open an empty panel, so it follows the toggle.
+        if (uiState.isTabsEnabled) uiState.homeOpenTabs() else emptyList()
+    }
     val canUseCloudFolderSync = uiState.canUseCloudFolderSync()
+    val canPullToSync = com.aryan.reader.shared.ui.canPullToSyncLibrary(
+        cloudSyncEnabled = uiState.isSyncEnabled,
+        foldersWithLocalSyncEnabled = uiState.syncedFolders.map { it.localSyncEnabled },
+    )
     var cloudFolderSelection by remember(uiState.currentUser?.uid) {
         mutableStateOf(viewModel.cloudFolderSyncSelection())
     }
@@ -236,34 +302,93 @@ fun UnifiedLibraryScreen(
         }
     }
 
-    val filePicker = rememberFilePickerLauncher(viewModel::onFilesSelected)
+    // Drive consent is requested by the ViewModel but the intent must be launched by
+    // whichever host screen is mounted, so this observer follows Home into Library Beta.
+    val drivePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.onDrivePermissionResult(result.data)
+        } else {
+            Timber.w("Google Sign In for Drive failed with result code: ${result.resultCode}")
+            viewModel.onDrivePermissionFlowCancelled()
+        }
+    }
+    LaunchedEffect(uiState.isRequestingDrivePermission) {
+        if (uiState.isRequestingDrivePermission) {
+            drivePermissionLauncher.launch(viewModel.getDriveSignInIntent(context))
+        }
+    }
+
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(viewModel::addSyncedFolder)
     }
-    val audiobookPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let {
-            scope.launch {
-                audiobookImporter.import(it)
-                    .onSuccess { imported -> viewModel.showBanner(context.getString(R.string.audiobooks_imported, imported.book.title ?: imported.book.displayName)) }
-                    .onFailure { error -> viewModel.showBanner(error.message ?: context.getString(R.string.audiobooks_import_failed), isError = true) }
+
+    fun importAudiobooks(uris: List<Uri> = emptyList(), folder: Uri? = null) {
+        if (uris.isEmpty() && folder == null) return
+        scope.launch {
+            val results = runCatching {
+                if (folder != null) {
+                    audiobookImporter.importFolder(
+                        treeUri = folder,
+                        roleConvention = com.aryan.reader.shared.SharedAudiobookTagRoleConvention.STANDARD,
+                    )
+                } else {
+                    audiobookImporter.importAll(
+                        uris = uris,
+                        roleConvention = com.aryan.reader.shared.SharedAudiobookTagRoleConvention.STANDARD,
+                    )
+                }
+            }.getOrElse { listOf(Result.failure(it)) }
+            val imported = results.count { it.isSuccess }
+            val failures = results.count { it.isFailure }
+            when {
+                imported > 0 && failures > 0 -> viewModel.showBanner(
+                    context.resources.getQuantityString(
+                        R.plurals.listen_audiobooks_imported_partial,
+                        imported,
+                        imported,
+                        failures,
+                    )
+                )
+                imported > 0 -> viewModel.showBanner(
+                    context.resources.getQuantityString(
+                        R.plurals.listen_audiobooks_imported,
+                        imported,
+                        imported,
+                    )
+                )
+                results.isEmpty() -> viewModel.showBanner(
+                    context.getString(R.string.audiobooks_no_files_found)
+                )
+                else -> {
+                    val error = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+                    val duplicateOnly = results.all { result ->
+                        result.exceptionOrNull()?.message
+                            ?.contains("already in Listen", ignoreCase = true) == true
+                    }
+                    viewModel.showBanner(
+                        message = error?.message?.takeIf(String::isNotBlank)
+                            ?: context.getString(R.string.audiobooks_import_failed),
+                        isError = !duplicateOnly,
+                    )
+                }
             }
         }
     }
+
     val audiobookMultiplePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) scope.launch {
-            val results = audiobookImporter.importAll(uris)
-            val imported = results.count { it.isSuccess }
-            val failed = results.size - imported
-            viewModel.showBanner("Imported $imported audiobook${if (imported == 1) "" else "s"}${if (failed > 0) "; $failed failed" else ""}", isError = imported == 0)
-        }
+        importAudiobooks(uris)
     }
     val audiobookFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let { folderUri -> scope.launch {
-            val results = audiobookImporter.importFolder(folderUri)
-            val imported = results.count { it.isSuccess }
-            val failed = results.size - imported
-            viewModel.showBanner("Imported $imported audiobook${if (imported == 1) "" else "s"}${if (failed > 0) "; $failed failed" else ""}", isError = imported == 0)
-        } }
+        uri?.let { importAudiobooks(folder = it) }
+    }
+    val homeImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val audioUris = uris.filter { isAudiobookImportUri(context, it) }
+        val readerUris = uris.filterNot { it in audioUris }
+        if (audioUris.isNotEmpty()) importAudiobooks(audioUris)
+        if (readerUris.isNotEmpty()) viewModel.onFilesSelected(readerUris)
     }
     val saveOriginalLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -350,61 +475,110 @@ fun UnifiedLibraryScreen(
     val visibleBooks = remember(
         uiState.rawLibraryFiles,
         uiState.libraryFilters,
+        uiState.sortOrder,
         resolutionsForSort,
+        uiState.pinnedLibraryBookIds,
         filter,
         debouncedQuery,
-        uiState.sortOrder,
-        decadeFilter,
-        publisherFilter,
-        writerFilter,
-        pencillerFilter
+        uiState.libraryState.searchInsideFiles,
+        uiState.libraryState.contentSearchResults,
     ) {
-        sortFiles(
-            filterUnifiedLibraryBooks(
-                applyLibraryFilters(uiState.rawLibraryFiles, uiState.libraryFilters),
-                filter,
-                debouncedQuery
-            ).filter { item ->
-                (decadeFilter == null || publicationYearOf(item.publicationDate)?.toIntOrNull()?.let { it - it % 10 } == decadeFilter) &&
-                    (publisherFilter == null || item.publisher?.trim()?.equals(publisherFilter, ignoreCase = true) == true) &&
-                    (writerFilter == null || item.writer?.trim()?.equals(writerFilter, ignoreCase = true) == true) &&
-                    (pencillerFilter == null || item.penciller?.trim()?.equals(pencillerFilter, ignoreCase = true) == true)
-            },
-            uiState.sortOrder
+        // One projection cache for the whole pass: filtering, the section filter and the sort all
+        // map the same books, so the cache builds each SharedBookItem once instead of 3-4 times.
+        val projectionCache = projectionCacheFor(uiState.rawLibraryFiles)
+        filterUnifiedLibraryBooks(
+            applyLibraryFilters(uiState.rawLibraryFiles, uiState.libraryFilters, projectionCache),
+            filter,
+            debouncedQuery,
+            uiState.libraryState.searchInsideFiles,
+            uiState.libraryState.contentSearchResults,
+            uiState.sortOrder,
+            uiState.pinnedLibraryBookIds,
+            projectionCache,
         )
     }
-    val availableDecades = remember(uiState.rawLibraryFiles) {
-        uiState.rawLibraryFiles.mapNotNull { publicationYearOf(it.publicationDate)?.toIntOrNull()?.let { year -> year - year % 10 } }.distinct().sorted()
-    }
-    val availablePublishers = remember(uiState.rawLibraryFiles) {
-        uiState.rawLibraryFiles.mapNotNull { it.publisher?.trim()?.takeIf { value -> value.isNotBlank() } }.distinct().sortedBy { it.lowercase() }
-    }
-    val availableWriters = remember(uiState.rawLibraryFiles) {
-        uiState.rawLibraryFiles.mapNotNull { it.writer?.trim()?.takeIf { value -> value.isNotBlank() } }.distinct().sortedBy { it.lowercase() }
-    }
-    val availablePencillers = remember(uiState.rawLibraryFiles) {
-        uiState.rawLibraryFiles.mapNotNull { it.penciller?.trim()?.takeIf { value -> value.isNotBlank() } }.distinct().sortedBy { it.lowercase() }
-    }
     val section = UnifiedLibrarySection.fromPersisted(uiState.unifiedLibrarySection)
-    // Keyed on the list identity: recomputes when the library changes, including position writes.
-    // Use the unfiltered collection so an active library filter never hides resume.
+    // Leaving Tags keeps the section list, not a stale tag detail, as the landing view.
+    LaunchedEffect(section) {
+        if (section != UnifiedLibrarySection.TAGS) selectedTagId = null
+    }
+    // Keyed on the list identity: recomputes exactly when the library changes
+    // (including position writes, which replace the item), but skips the O(n)
+    // scan on unrelated recompositions (scroll, drawer, keystrokes).
+    // Uses the unfiltered collection so an active filter never hides resume.
     val continueReading = remember(uiState.rawLibraryFiles) {
         findContinueReadingBook(uiState.rawLibraryFiles)
     }
-    val advancedFilterCount = uiState.libraryFilters.selectedFilterCount() +
-        listOf(decadeFilter, publisherFilter, writerFilter, pencillerFilter).count { it != null }
+    val advancedFilterCount = uiState.libraryFilters.activeFilterCount()
     val selectedItems = uiState.contextualActionItems
+    // shiroikuma fork: the 白い熊 library view — cover menu, parallel reading, rescan.
+    val wbLibraryHost = rememberWhiteBearLibraryHost(
+        onInfo = { item ->
+            selectedBookForInfo = item
+            showSelectedBookInfo = true
+        },
+        onTags = { item -> viewModel.openTagSelection(setOf(item.bookId)) },
+        onShare = { item -> shareOriginal(item) },
+        onSaveCopy = { item ->
+            pendingSaveOriginalItem = item
+            launchDocumentPicker(
+                onUnavailable = { pendingSaveOriginalItem = null }
+            ) { saveOriginalLauncher.launch(item.suggestedOriginalFileName()) }
+        },
+        onRescan = { viewModel.rescanLibraryForNewBooks() },
+        onAnnotationLibrary = { navController.navigateIfReady(AppDestinations.ANNOTATION_LIBRARY_SCREEN_ROUTE) },
+        onUiPage = { navController.navigateIfReady(AppDestinations.WHITE_BEAR_UI_SCREEN_ROUTE) },
+        onBanner = { viewModel.showBanner(it) },
+        onDeletePermanently = { viewModel.deleteBookPermanently(it) },
+        onOpenBook = { viewModel.onRecentFileClicked(it) },
+        onClearSelection = { viewModel.clearContextualAction() },
+    )
+    WhiteBearLibraryDialogs(wbLibraryHost, selectedItems, uiState.usePdfFileNameAsDisplayName)
+    // Selection actions are shelf-scoped while a shelf is open in the Shelves section: delete
+    // removes from that shelf instead of deleting the book.
+    val isViewingShelf = section == UnifiedLibrarySection.SHELVES && selectedShelfId != null
 
     fun navigateShelfUp() {
         val parentId = selectedShelfId?.let { id -> uiState.shelves.find { it.id == id } }?.parentShelfId
         selectedShelfId = parentId
     }
 
-    BackHandler(enabled = selectedItems.isNotEmpty() || selectedShelfId != null) {
-        if (selectedItems.isNotEmpty()) {
-            viewModel.clearContextualAction()
-        } else {
-            navigateShelfUp()
+    val inTagDetail = section == UnifiedLibrarySection.TAGS && selectedTagId != null
+    val navigateBack = {
+        if (inTagDetail) selectedTagId = null else navigateShelfUp()
+    }
+
+    val focusManager = LocalFocusManager.current
+    // Keyboard visibility as state: back dismisses the IME first (keeping
+    // the query + results) so there is a way to hide the keyboard without
+    // leaving search. Reads the IME inset directly so no shared-API change
+    // is needed; dialogs still win because they register back later (LIFO).
+    val isKeyboardOpen = WindowInsets.isImeVisible
+    // System back unwinds library layers innermost-first: selection, then an
+    // open keyboard, then an active HOME search (query + results), then shelf
+    // navigation. Search must clear before shelf-up so a filtered shelf view
+    // doesn't pop away with the query still applied underneath.
+    val backAction = nextLibraryBackAction(
+        hasSelection = selectedItems.isNotEmpty(),
+        isKeyboardOpen = isKeyboardOpen,
+        isSearchActive = section.isBookView && query.isNotBlank(),
+        inShelf = selectedShelfId != null || inTagDetail,
+    )
+    BackHandler(enabled = backAction != LibraryBackAction.NONE) {
+        when (nextLibraryBackAction(
+            hasSelection = selectedItems.isNotEmpty(),
+            isKeyboardOpen = isKeyboardOpen,
+            isSearchActive = section.isBookView && query.isNotBlank(),
+            inShelf = selectedShelfId != null || inTagDetail,
+        )) {
+            LibraryBackAction.CLEAR_SELECTION -> viewModel.clearContextualAction()
+            LibraryBackAction.HIDE_KEYBOARD -> focusManager.clearFocus()
+            LibraryBackAction.CLEAR_SEARCH -> {
+                query = ""
+                focusManager.clearFocus()
+            }
+            LibraryBackAction.SHELF_UP -> navigateBack()
+            LibraryBackAction.NONE -> Unit
         }
     }
 
@@ -420,7 +594,7 @@ fun UnifiedLibraryScreen(
                         uiState = uiState,
                         onSignInClick = {
                             accountContext.findActivity()?.let(viewModel::signIn)
-                                ?: viewModel.showBanner("Unable to start sign in on this screen.", isError = true)
+                                ?: viewModel.showBanner(context.getString(com.aryan.reader.R.string.wb_up_sign_in_unavailable), isError = true)
                             scope.launch { accountDrawerState.close() }
                         },
                         onSignOutClick = { showSignOutConfirmation = true },
@@ -464,13 +638,26 @@ fun UnifiedLibraryScreen(
             }
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-    ModalNavigationDrawer(
+    // Wide windows get a permanent rail; phones keep the modal drawer. Both render the same shell
+    // below, so navigation parity is structural rather than duplicated.
+    val showNavigationRail = widthSizeClass != WindowWidthSizeClass.Compact
+    val railModel = remember {
+        com.aryan.reader.shared.ui.mobileUnifiedLibraryDrawerModel(
+            com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerCapabilities(
+                catalogsAvailable = !BuildConfig.IS_OFFLINE,
+                aiSettingsAvailable = !BuildConfig.IS_OFFLINE,
+            ),
+        )
+    }
+    com.aryan.reader.shared.ui.SharedAdaptiveLibraryNavigation(
+        showRail = showNavigationRail,
         drawerState = drawerState,
         drawerContent = {
             UnifiedLibraryDrawer(
                 currentSection = section,
                 onSectionSelected = { destination ->
                     selectedShelfId = null
+                    selectedTagId = null
                     scope.launch {
                         drawerState.close()
                         viewModel.setUnifiedLibrarySection(destination.persistedValue)
@@ -491,9 +678,41 @@ fun UnifiedLibraryScreen(
                 onAiSettingsClick = {
                     scope.launch { drawerState.close() }
                     navController.navigateIfReady(com.aryan.reader.shared.ui.SharedMobileAppDestination.AI_SETTINGS)
-                }
+                },
+                currentUser = uiState.currentUser,
+                onAccountClick = {
+                    scope.launch {
+                        drawerState.close()
+                        accountDrawerState.open()
+                    }
+                },
             )
-        }
+        },
+        rail = {
+            com.aryan.reader.shared.ui.SharedLibraryNavigationRail(
+                destinations = railModel.destinations,
+                selectedSection = section,
+                appearance = railModel.appearance,
+                onDestinationSelected = { destination ->
+                    selectedShelfId = null
+                    selectedTagId = null
+                    viewModel.setUnifiedLibrarySection(destination.section.persistedValue)
+                },
+                onAppearanceSelected = { appearance ->
+                    // The rail is already on screen, so there is no drawer to close first.
+                    when (appearance) {
+                        com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerAppearance.THEME ->
+                            showThemeSheet = true
+                        com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerAppearance.SETTINGS ->
+                            navController.navigateIfReady(com.aryan.reader.shared.ui.SharedMobileAppDestination.SETTINGS)
+                        com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerAppearance.FONTS ->
+                            navController.navigateIfReady(com.aryan.reader.shared.ui.SharedMobileAppDestination.FONTS)
+                        com.aryan.reader.shared.ui.MobileUnifiedLibraryDrawerAppearance.AI ->
+                            navController.navigateIfReady(com.aryan.reader.shared.ui.SharedMobileAppDestination.AI_SETTINGS)
+                    }
+                },
+            )
+        },
     ) {
         com.aryan.reader.shared.ui.SharedAndroidUnifiedScaffold(
             section = section,
@@ -501,19 +720,56 @@ fun UnifiedLibraryScreen(
             importDescription = stringResource(R.string.unified_library_import),
             addAudiobookDescription = stringResource(R.string.listen_add),
             newShelfLabel = stringResource(R.string.fab_new_shelf),
-            onImport = { launchDocumentPicker { filePicker.launch(if (uiState.useStrictFileFilter) MainViewModel.SUPPORTED_MIME_TYPES else arrayOf("*/*")) } },
+            onImport = {
+                launchDocumentPicker {
+                    homeImportPicker.launch(
+                        if (uiState.useStrictFileFilter) UNIFIED_IMPORT_MIME_TYPES else arrayOf("*/*")
+                    )
+                }
+            },
             onAddAudiobook = { showAudiobookAddSheet = true },
             onNewShelf = viewModel::showCreateShelfDialog,
+            canPullToSync = canPullToSync,
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = viewModel::refreshLibrary,
+            reduceMotion = rememberReaderMotionPolicy().reduceMotion,
             bottomBar = {
                 val activeTtsBook = ttsPlayback.bookId
                     ?.takeIf { ttsPlayback.playbackSource == "AUDIOBOOK_TTS" }
                     ?.let { id -> uiState.rawLibraryFiles.firstOrNull { it.bookId == id } }
                 val activeImported = importedPlayback.bookId
-                    ?.let { id -> importedAudiobooks.firstOrNull { it.bookId == id } }
+                    ?.let { id -> importedAudiobooks.firstOrNull { it.audiobook.bookId == id } }
+                // Narration continues with no TTS service session, so it gets
+                // the first slot: the other branches are necessarily idle then.
+                val activeOverlayBook = overlayBook
+                    ?.takeIf { overlayPlayback.hasBook }
+                    ?.let { listenBook ->
+                        uiState.rawLibraryFiles.firstOrNull { it.bookId == listenBook.bookId }
+                            ?.toTtsAudiobookUiItem(
+                                overlayProgress?.takeIf { it.bookId == listenBook.bookId }
+                                    ?: bookTtsProgress.firstOrNull { it.bookId == listenBook.bookId }
+                            )
+                            ?.copy(
+                                chapter = com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_narration_chapter, (overlayChapter.takeIf { it >= 0 } ?: 0) + 1),
+                                narrator = listenBook.mediaOverlay.narrator ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_publisher_narration),
+                            )
+                    }
                 when {
+                    activeOverlayBook != null -> {
+                        AudiobookMiniPlayer(
+                            item = activeOverlayBook,
+                            isPlaying = overlayPlayback.isPlaying,
+                            progress = activeOverlayBook.progress,
+                            onTogglePlay = { listenOverlayHost.toggle() },
+                            onExpand = {
+                                audiobookPlayerItem = activeOverlayBook
+                            },
+                            onStop = { listenOverlayHost.stop() }
+                        )
+                    }
                     activeTtsBook != null -> {
                         val item = activeTtsBook.toTtsAudiobookUiItem(bookTtsProgress.firstOrNull { it.bookId == activeTtsBook.bookId })
-                            .copy(chapter = ttsPlayback.chapterTitle ?: "Listening with TTS")
+                            .copy(chapter = ttsPlayback.chapterTitle ?: com.aryan.reader.wbString(com.aryan.reader.R.string.wb_up_listening_tts))
                         AudiobookMiniPlayer(
                             item = item,
                             isPlaying = ttsPlayback.isPlaying,
@@ -548,7 +804,10 @@ fun UnifiedLibraryScreen(
                             progress = liveProgress,
                             onTogglePlay = {
                                 globalAudiobookController.togglePlay(
-                                    viewModel.ttsController::stop
+                                    onBeforePlay = {
+                                        viewModel.ttsController.stop()
+                                        listenOverlayHost.stop()
+                                    }
                                 )
                             },
                             onExpand = {
@@ -559,24 +818,25 @@ fun UnifiedLibraryScreen(
                     }
                 }
             },
-            topBar = {
-                if (selectedItems.isNotEmpty()) {
-                    ContextualTopAppBar(
-                        selectedItemCount = selectedItems.size,
-                        onNavIconClick = viewModel::clearContextualAction,
-                        onInfoClick = selectedItems.singleOrNull()?.let { item ->
+            selectionToolbar = if (selectedItems.isEmpty()) {
+                null
+            } else {
+                {
+                    com.aryan.reader.shared.ui.SharedSelectionToolbar(
+                        selectedCount = selectedItems.size,
+                        onSelectAll = viewModel::selectAllLibraryFiles,
+                        onPin = { viewModel.togglePinForContextualItems(isHome = false) },
+                        onAddToShelf = { viewModel.openAddSelectedToShelf(selectedItems.map { it.bookId }.toSet()) },
+                        onTag = { viewModel.openTagSelection(selectedItems.map { it.bookId }.toSet()) },
+                        onInfo = selectedItems.singleOrNull()?.let { item ->
                             {
                                 selectedBookForInfo = item
                                 showSelectedBookInfo = true
                             }
                         },
-                        onTagClick = { viewModel.openTagSelection(selectedItems.map { it.bookId }.toSet()) },
-                        onAddToShelfClick = { viewModel.openAddSelectedToShelf(selectedItems.map { it.bookId }.toSet()) },
-                        onPinClick = { viewModel.togglePinForContextualItems(isHome = false) },
-                        onMarkReadClick = viewModel::markSelectedAsRead,
-                        onMarkUnreadClick = viewModel::markSelectedAsUnread,
-                        onSelectAllClick = viewModel::selectAllLibraryFiles,
-                        onSaveClick = selectedItems.singleOrNull()
+                        onMarkRead = viewModel::markSelectedAsRead,
+                        onMarkUnread = viewModel::markSelectedAsUnread,
+                        onSave = selectedItems.singleOrNull()
                             ?.takeIf { it.canExportOriginalFile() }
                             ?.let { item ->
                                 {
@@ -586,26 +846,72 @@ fun UnifiedLibraryScreen(
                                     ) { saveOriginalLauncher.launch(item.suggestedOriginalFileName()) }
                                 }
                             },
-                        onShareClick = selectedItems.singleOrNull()
+                        onShare = selectedItems.singleOrNull()
                             ?.takeIf { it.canExportOriginalFile() }
                             ?.let { item -> { shareOriginal(item) } },
-                        onExportAnnotationsClick = selectedItems.singleOrNull()
+                        onExportAnnotations = selectedItems.singleOrNull()
                             ?.let { item -> { showAnnotationExportFormatDialogFor = item } },
-                        onDeleteClick = { showPermanentDeleteConfirmation = true },
-                        compactSelectionActions = true,
-                        overflowDeleteLabelRes = R.string.action_delete,
-                        onClearSelectionClick = viewModel::clearContextualAction
+                        // Inside a shelf, "delete" means remove from that shelf; on the
+                        // library surface it stays a destructive permanent delete.
+                        onDelete = if (isViewingShelf) {
+                            { showRemoveSelectedFromShelfConfirmation = true }
+                        } else {
+                            { showPermanentDeleteConfirmation = true }
+                        },
+                        onClear = viewModel::clearContextualAction,
+                        // shiroikuma fork: two or three books selected can be read side by side.
+                        leadingActions = if (selectedItems.size in 2..3) {
+                            {
+                                IconButton(
+                                    onClick = { wbLibraryHost.showParallelOrder = true },
+                                    modifier = Modifier.testTag("SelectionToolbarParallel"),
+                                ) {
+                                    Icon(
+                                        painterResource(R.drawable.wb_grid),
+                                        contentDescription = stringResource(R.string.wb_lib_parallel_read),
+                                    )
+                                }
+                            }
+                        } else null,
+                    )
+                }
+            },
+            topBar = {
+                if (selectedItems.isNotEmpty()) {
+                    // The count and the way out stay up here; everything that acts on the
+                    // selection is within thumb reach at the bottom of the screen.
+                    com.aryan.reader.shared.ui.SharedSelectionTopBar(
+                        selectedCount = selectedItems.size,
+                        onClose = viewModel::clearContextualAction,
                     )
                 } else {
                     UnifiedLibraryTopBar(
                         section = section,
                         selectedShelf = selectedShelfId?.let { id -> uiState.shelves.find { it.id == id } },
-                        onMenuClick = { scope.launch { drawerState.open() } },
-                        onBackFromShelf = ::navigateShelfUp,
+                        onMenuClick = if (showNavigationRail) {
+                            null
+                        } else {
+                            { scope.launch { drawerState.open() } }
+                        },
+                        onBackFromShelf = navigateBack,
+                        titleOverride = if (section == UnifiedLibrarySection.TAGS) {
+                            selectedTagId?.let { id -> uiState.allTags.find { it.id == id }?.name }
+                        } else null,
                         uiState = uiState,
                         onAccountClick = { scope.launch { accountDrawerState.open() } },
-                        searchQuery = if (section == UnifiedLibrarySection.HOME) query else null,
+                        searchQuery = if (section.isBookView) query else null,
                         onSearchQueryChange = { query = it },
+                        searchInsideFiles = uiState.libraryState.searchInsideFiles,
+                        onSearchInsideFilesChange = viewModel::setSearchInsideFiles,
+                        openTabs = openTabs,
+                        onOpenTabSelected = viewModel::switchTab,
+                        onOpenTabClosed = viewModel::closeTabFromLibrary,
+                        onTabOrderCommitted = viewModel::reorderTabs,
+                        onCloseAllTabs = if (openTabs.size > 1) {
+                            { showCloseAllTabsDialog = true }
+                        } else {
+                            null
+                        },
                     )
                 }
             },
@@ -630,12 +936,29 @@ fun UnifiedLibraryScreen(
                     onAdvancedFiltersClick = { showAdvancedFilters = true },
                     onListViewChange = viewModel::setUnifiedLibraryListView,
                     widthSizeClass = widthSizeClass,
-                    onBookClick = { item ->
-                        if (item.type == FileType.AUDIOBOOK) {
-                            importedAudiobooks.firstOrNull { it.bookId == item.bookId }?.let { audiobookPlayerItem = it.toUiItem() }
-                        } else viewModel.onRecentFileClicked(item)
+                    onBookClick = { item -> viewModel.onRecentFileClicked(item) },
+                    onBookLongClick = viewModel::onRecentItemLongPress,
+                    onContentHitClick = { item, hit, hitQuery ->
+                        viewModel.openLibrarySearchHit(item, hit, hitQuery)
                     },
-                    onBookLongClick = viewModel::onRecentItemLongPress
+                    searchInsideFiles = uiState.libraryState.searchInsideFiles,
+                    contentSearchResults = uiState.libraryState.contentSearchResults,
+                    isLoading = uiState.isLoading,
+                    clearFiltersLabel = stringResource(R.string.action_clear_filters),
+                    onClearFilters = {
+                        filter = UnifiedLibraryFilter.ALL
+                        query = ""
+                    },
+                    winterThemeEnabled = uiState.appWinterThemeEnabled,
+                    winterReduceMotion = rememberReaderMotionPolicy().reduceMotion,
+                    whiteBear = wbLibraryHost,
+                    whiteBearAuthorSource = uiState.rawLibraryFiles,
+                    whiteBearTags = uiState.allTags,
+                    whiteBearRefreshing = uiState.isRefreshing,
+                    whiteBearFilters = uiState.libraryFilters,
+                    whiteBearFolders = uiState.syncedFolders,
+                    onWhiteBearFilters = viewModel::updateLibraryFilters,
+                    onWhiteBearSortOrder = viewModel::setSortOrder,
                 )
                 UnifiedLibrarySection.AUDIOBOOKS -> AudiobooksLibrarySection(
                     modifier = Modifier.padding(padding),
@@ -663,35 +986,99 @@ fun UnifiedLibraryScreen(
                             else item
                     },
                     onListenWithTtsClick = { book ->
-                        val shouldStart = shouldAutoStartTtsAudiobook(book.bookId, ttsPlayback)
-
-                        if (shouldStart) {
-                            viewModel.ttsController.connect()
-                        }
-
+                        // Card tap only opens the player. Playback starts from
+                        // a play button (row or sheet), never from opening.
                         audiobookPlayerItem = book
                             .toTtsAudiobookUiItem(
                                 bookTtsProgress.firstOrNull { it.bookId == book.bookId }
                             )
-                            .copy(autoStart = shouldStart)
+                            .copy(autoStart = false)
+                    },
+                    onPlayTtsClick = { book ->
+                        viewModel.ttsController.connect()
+                        audiobookPlayerItem = book
+                            .toTtsAudiobookUiItem(
+                                bookTtsProgress.firstOrNull { it.bookId == book.bookId }
+                            )
+                            .copy(autoStart = true)
+                    },
+                    onPlayAudiobookClick = { item ->
+                        audiobookPlayerItem = item.copy(autoStart = true)
                     },
                     onAddAudiobookClick = {
                         showAudiobookAddSheet = true
                     }
                 )
-                UnifiedLibrarySection.SHELVES -> UnifiedShelvesSection(
+                UnifiedLibrarySection.SHELVES -> {
+                    val shelfBeingAddedTo = shelfIdAddingBooks?.let { id -> uiState.shelves.find { it.id == id } }
+                    if (shelfBeingAddedTo != null) {
+                        UnifiedAddBooksSection(
+                            modifier = Modifier.padding(padding),
+                            shelf = shelfBeingAddedTo,
+                            availableBooks = remember(
+                                uiState.rawLibraryFiles,
+                                uiState.shelves,
+                                shelfBeingAddedTo.id,
+                                uiState.addBooksSource,
+                            ) {
+                                androidBooksAvailableForShelfAddition(
+                                    allLibraryBooks = uiState.rawLibraryFiles,
+                                    shelves = uiState.shelves,
+                                    shelfId = shelfBeingAddedTo.id,
+                                    source = uiState.addBooksSource,
+                                )
+                            },
+                            selectedBookIds = uiState.booksSelectedForAdding,
+                            addBooksSource = uiState.addBooksSource,
+                            sortOrder = uiState.sortOrder,
+                            downloadingBookIds = uiState.downloadingBookIds,
+                            usePdfFileNameAsDisplayName = uiState.usePdfFileNameAsDisplayName,
+                            onSortOrderChange = viewModel::setSortOrder,
+                            onSourceChange = viewModel::setAddBooksSource,
+                            onBookClick = { viewModel.toggleBookSelectionForAdding(it.bookId) },
+                            onAddSelectedBooks = { viewModel.addBooksToShelf(shelfBeingAddedTo.id) },
+                            onBack = { shelfIdAddingBooks = null }
+                        )
+                    } else {
+                        UnifiedShelvesSection(
+                            modifier = Modifier.padding(padding),
+                            shelves = uiState.shelves,
+                            selectedShelfId = selectedShelfId,
+                            selectedBookIds = uiState.contextualActionItems.mapTo(mutableSetOf()) { it.bookId },
+                            downloadingBookIds = uiState.downloadingBookIds,
+                            usePdfFileNameAsDisplayName = uiState.usePdfFileNameAsDisplayName,
+                            widthSizeClass = widthSizeClass,
+                            sortOrder = uiState.sortOrder,
+                            useListView = uiState.unifiedShelfListView,
+                            onListViewChange = viewModel::setUnifiedShelfListView,
+                            onShelfSelected = { selectedShelfId = it.id },
+                            onBreadcrumbNavigate = { shelfId -> selectedShelfId = shelfId },
+                            onSortOrderChange = viewModel::setSortOrder,
+                            onRenameShelf = { shelfId -> shelfIdPendingRename = shelfId },
+                            onDeleteShelf = { shelfId -> shelfIdPendingDelete = shelfId },
+                            onAddBooks = { shelfId -> shelfIdAddingBooks = shelfId },
+                            discovery = discovery,
+                            onBookClick = viewModel::onRecentFileClicked,
+                            onBookLongClick = viewModel::onRecentItemLongPress,
+                            )
+                    }
+                }
+                UnifiedLibrarySection.TAGS -> UnifiedTagsSection(
                     modifier = Modifier.padding(padding),
-                    shelves = uiState.shelves,
-                    selectedShelfId = selectedShelfId,
+                    tags = uiState.allTags,
+                    books = uiState.rawLibraryFiles,
+                    selectedTagId = selectedTagId,
                     selectedBookIds = uiState.contextualActionItems.mapTo(mutableSetOf()) { it.bookId },
                     downloadingBookIds = uiState.downloadingBookIds,
                     usePdfFileNameAsDisplayName = uiState.usePdfFileNameAsDisplayName,
+                    useListView = uiState.unifiedShelfListView,
                     widthSizeClass = widthSizeClass,
-                    onShelfSelected = { selectedShelfId = it.id },
-                    onBreadcrumbNavigate = { shelfId -> selectedShelfId = shelfId },
+                    sortOrder = uiState.sortOrder,
+                    onTagSelected = { selectedTagId = it },
+                    onListViewChange = viewModel::setUnifiedShelfListView,
+                    onSortOrderChange = viewModel::setSortOrder,
                     onBookClick = viewModel::onRecentFileClicked,
                     onBookLongClick = viewModel::onRecentItemLongPress,
-                    discovery = discovery,
                 )
                 UnifiedLibrarySection.FOLDERS -> UnifiedFoldersSection(
                     modifier = Modifier.padding(padding),
@@ -747,20 +1134,8 @@ fun UnifiedLibraryScreen(
         UnifiedLibraryControlsSheet(
             currentFilter = filter,
             currentSortOrder = uiState.sortOrder,
-            availableDecades = availableDecades,
-            availablePublishers = availablePublishers,
-            availableWriters = availableWriters,
-            availablePencillers = availablePencillers,
-            decadeFilter = decadeFilter,
-            publisherFilter = publisherFilter,
-            writerFilter = writerFilter,
-            pencillerFilter = pencillerFilter,
             onFilterChanged = { filter = it },
             onSortChanged = viewModel::setSortOrder,
-            onDecadeFilterChanged = { decadeFilter = it },
-            onPublisherFilterChanged = { publisherFilter = it },
-            onWriterFilterChanged = { writerFilter = it },
-            onPencillerFilterChanged = { pencillerFilter = it },
             onAdvancedFiltersClick = {
                 showLibraryControls = false
                 showAdvancedFilters = true
@@ -770,18 +1145,7 @@ fun UnifiedLibraryScreen(
     }
     if (showAudiobookAddSheet) {
         AudiobookAddSheet(
-            onChooseFile = {
-                showAudiobookAddSheet = false
-                launchDocumentPicker {
-                    audiobookPicker.launch(
-                        arrayOf(
-                            "audio/*",
-                            "application/octet-stream"
-                        )
-                    )
-                }
-            },
-            onChooseMultiple = {
+            onChooseFiles = {
                 showAudiobookAddSheet = false
                 launchDocumentPicker {
                     audiobookMultiplePicker.launch(
@@ -796,42 +1160,8 @@ fun UnifiedLibraryScreen(
                 showAudiobookAddSheet = false
                 launchDocumentPicker { audiobookFolderPicker.launch(null) }
             },
-            onChooseTtsBook = {
-                showAudiobookAddSheet = false
-                showTtsBookPicker = true
-            },
             onDismiss = {
                 showAudiobookAddSheet = false
-            }
-        )
-    }
-    if (showTtsBookPicker) {
-        TtsBookPickerSheet(
-            books = uiState.rawLibraryFiles,
-            onBookSelected = { book ->
-                showTtsBookPicker = false
-
-                val shouldStart =
-                    shouldAutoStartTtsAudiobook(
-                        book.bookId,
-                        ttsPlayback
-                    )
-
-                if (shouldStart) {
-                    viewModel.ttsController.connect()
-                }
-
-                audiobookPlayerItem =
-                    book.toTtsAudiobookUiItem(
-                        bookTtsProgress.firstOrNull {
-                            it.bookId == book.bookId
-                        }
-                    ).copy(
-                        autoStart = shouldStart
-                    )
-            },
-            onDismiss = {
-                showTtsBookPicker = false
             }
         )
     }
@@ -844,12 +1174,19 @@ fun UnifiedLibraryScreen(
                         com.aryan.reader.shared.SharedListeningTarget.IMPORTED_AUDIOBOOK,
                     )
                 ) {
-                    com.aryan.reader.shared.SharedListeningHandoff.STOP_TTS -> viewModel.ttsController.stop()
+                    // An imported audiobook wins over generated listening of
+                    // either kind: TTS synthesis and publisher narration both
+                    // stop, so two real-audio sources never play at once.
+                    com.aryan.reader.shared.SharedListeningHandoff.STOP_TTS -> {
+                        viewModel.ttsController.stop()
+                        listenOverlayHost.stop()
+                    }
                     com.aryan.reader.shared.SharedListeningHandoff.STOP_AUDIOBOOK -> Unit
                 }
             },
             onDismiss = { audiobookPlayerItem = null },
             getAuthToken = viewModel::getAuthToken,
+            listenTtsController = listenTtsController,
         )
     }
     if (showAdvancedFilters) {
@@ -874,6 +1211,7 @@ fun UnifiedLibraryScreen(
             onSeedColorChanged = viewModel::setAppSeedColor,
             onCustomThemeAdded = viewModel::addCustomAppTheme,
             onCustomThemeDeleted = viewModel::deleteCustomAppTheme,
+            onWinterThemeChanged = viewModel::setAppWinterThemeEnabled,
             onDismiss = { showThemeSheet = false }
         )
     }
@@ -899,6 +1237,51 @@ fun UnifiedLibraryScreen(
             onDismiss = { showPermanentDeleteConfirmation = false },
             isPermanentDelete = true,
             containsFolderItems = selectedItems.any { it.sourceFolderUri != null }
+        )
+    }
+    shelfIdPendingRename?.let { shelfId ->
+        val shelf = uiState.shelves.find { it.id == shelfId }
+        if (shelf != null) {
+            ShelfRenameDialog(
+                initialName = shelf.name,
+                onConfirm = { newName ->
+                    viewModel.renameShelf(shelfId, newName)
+                    shelfIdPendingRename = null
+                },
+                onDismiss = { shelfIdPendingRename = null }
+            )
+        }
+    }
+    shelfIdPendingDelete?.let { shelfId ->
+        ShelfDeleteDialog(
+            shelfName = uiState.shelves.find { it.id == shelfId }?.name ?: "",
+            onConfirm = {
+                viewModel.deleteShelf(shelfId)
+                shelfIdPendingDelete = null
+                if (selectedShelfId == shelfId) selectedShelfId = null
+            },
+            onDismiss = { shelfIdPendingDelete = null }
+        )
+    }
+    if (showCloseAllTabsDialog) {
+        LibraryCloseAllTabsDialog(
+            onConfirm = {
+                viewModel.closeAllTabs(kind = null)
+                showCloseAllTabsDialog = false
+            },
+            onDismiss = { showCloseAllTabsDialog = false }
+        )
+    }
+    if (showRemoveSelectedFromShelfConfirmation) {
+        val shelf = selectedShelfId?.let { id -> uiState.shelves.find { it.id == id } }
+        ShelfRemoveSelectedDialog(
+            count = selectedItems.size,
+            shelfName = shelf?.name ?: "",
+            onConfirm = {
+                viewModel.removeContextualItemsFromShelf()
+                showRemoveSelectedFromShelfConfirmation = false
+            },
+            onDismiss = { showRemoveSelectedFromShelfConfirmation = false }
         )
     }
     showAnnotationExportFormatDialogFor?.let { item ->
@@ -949,582 +1332,164 @@ private fun UnifiedLibraryDrawer(
     onSettingsClick: () -> Unit,
     onFontsClick: () -> Unit,
     onAiSettingsClick: () -> Unit,
+    currentUser: com.aryan.reader.shared.UserData?,
+    onAccountClick: () -> Unit,
 ) {
     ModalDrawerSheet(modifier = Modifier.fillMaxHeight()) {
-        Column(modifier = Modifier.fillMaxHeight()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = RoundedCornerShape(bottomEnd = 28.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 24.dp, end = 20.dp, top = 28.dp, bottom = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
-                        AsyncImage(
-                            model = R.mipmap.ic_launcher,
-                            contentDescription = stringResource(R.string.content_desc_app_icon),
-                            modifier = Modifier.size(44.dp).padding(4.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.unified_library_drawer_title), style = MaterialTheme.typography.bodySmall)
-                    }
+        val appName = stringResource(R.string.app_name)
+        val destinationLabel = currentSection.drawerLabel()
+        // No account system in the open-source edition, so there is no one to be signed in as.
+        val isSignedIn = BuildConfig.FLAVOR != "oss" && currentUser != null
+        com.aryan.reader.shared.ui.SharedDrawerLayout(
+            header = {
+                com.aryan.reader.shared.ui.SharedDrawerHeader(
+                    title = appName,
+                    // The header reports the destination rather than repeating a tagline, so a
+                    // glance at the drawer tells the reader where they already are.
+                    subtitle = destinationLabel,
+                    leading = {
+                        ForkAppIcon(size = 44.dp, shape = RoundedCornerShape(14.dp))
+                    },
+                )
+            },
+            // The drawer is navigation, not a storefront: it shows who you are once you are
+            // signed in, and nothing at all when you are not. The edition without accounts never
+            // renders the row.
+            showFooterDivider = isSignedIn,
+            footer = {
+                if (isSignedIn) {
+                    com.aryan.reader.shared.ui.SharedDrawerAccountFooter(
+                        title = currentUser?.displayName
+                            ?: currentUser?.email
+                            ?: readerString("desktop_signed_in", "Signed in"),
+                        // Only repeat the address when it is not already the title.
+                        supporting = if (currentUser?.displayName != null) {
+                            currentUser?.email
+                        } else {
+                            readerString("account_and_sync", "Account & sync")
+                        },
+                        onClick = onAccountClick,
+                        leading = {
+                            AndroidAccountAvatar(
+                                user = currentUser!!,
+                                modifier = Modifier.size(36.dp),
+                                contentDescription = stringResource(R.string.content_desc_profile_picture),
+                            )
+                        },
+                    )
                 }
-            }
-
-            Text(
-                stringResource(R.string.library_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 28.dp, top = 20.dp, bottom = 8.dp)
-            )
+                com.aryan.reader.shared.ui.SharedDrawerVersionCaption(
+                    text = stringResource(R.string.about_version_name, BuildConfig.VERSION_NAME),
+                )
+            },
+        ) {
+            item { com.aryan.reader.shared.ui.SharedDrawerSectionLabel(stringResource(R.string.library_title)) }
             val drawerModel = mobileUnifiedLibraryDrawerModel(
                 MobileUnifiedLibraryDrawerCapabilities(
                     catalogsAvailable = !BuildConfig.IS_OFFLINE,
                     aiSettingsAvailable = !BuildConfig.IS_OFFLINE,
                 ),
             )
-            drawerModel.destinations.forEach { destination ->
-                when (destination) {
-                    MobileUnifiedLibraryDrawerDestination.HOME -> UnifiedLibraryDestination(
-                        stringResource(R.string.unified_library_home),
-                        currentSection == destination.section,
-                        { Icon(Icons.Default.Home, null) },
-                    ) { onSectionSelected(destination.section) }
-                    MobileUnifiedLibraryDrawerDestination.AUDIOBOOKS -> UnifiedLibraryDestination(
-                        stringResource(R.string.listen_title),
-                        currentSection == destination.section,
-                        { Icon(Icons.AutoMirrored.Filled.VolumeUp, null) },
-                    ) { onSectionSelected(destination.section) }
-                    MobileUnifiedLibraryDrawerDestination.SHELVES -> UnifiedLibraryDestination(
-                        stringResource(R.string.tab_shelves),
-                        currentSection == destination.section,
-                        { Icon(Icons.AutoMirrored.Filled.LibraryBooks, null) },
-                    ) { onSectionSelected(destination.section) }
-                    MobileUnifiedLibraryDrawerDestination.FOLDERS -> UnifiedLibraryDestination(
-                        stringResource(R.string.tab_folders),
-                        currentSection == destination.section,
-                        { Icon(Icons.Default.Folder, null) },
-                    ) { onSectionSelected(destination.section) }
-                    MobileUnifiedLibraryDrawerDestination.CATALOGS -> UnifiedLibraryDestination(
-                        stringResource(R.string.tab_catalogs),
-                        currentSection == destination.section,
-                        { Icon(painterResource(R.drawable.cloud), null) },
-                    ) { onSectionSelected(destination.section) }
-                    MobileUnifiedLibraryDrawerDestination.COLLECTION -> UnifiedLibraryDestination(
-                        stringResource(R.string.unified_library_collection),
-                        currentSection == destination.section,
-                        { Icon(Icons.AutoMirrored.Filled.LibraryBooks, null) },
-                    ) { onSectionSelected(destination.section) }
-                }
+            items(drawerModel.destinations, key = { it.name }) { destination ->
+                com.aryan.reader.shared.ui.SharedDrawerItem(
+                    icon = { Icon(destination.drawerIcon(), contentDescription = null) },
+                    label = stringResource(destination.drawerLabelRes()),
+                    selected = currentSection == destination.section,
+                    // The pill is the selected signal; a heavier label on top of it was a second
+                    // emphasis for the same thing.
+                    onClick = { onSectionSelected(destination.section) },
+                )
             }
 
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
-            Text(stringResource(R.string.unified_library_appearance), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 28.dp, bottom = 8.dp))
-            drawerModel.appearance.forEach { appearance ->
-                when (appearance) {
-                    MobileUnifiedLibraryDrawerAppearance.THEME -> NavigationDrawerItem(
-                        icon = { Icon(Icons.Default.Palette, null) },
-                        label = { Text(stringResource(R.string.app_theme_title)) },
-                        selected = false,
-                        onClick = onThemeClick,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                    )
-                    MobileUnifiedLibraryDrawerAppearance.SETTINGS -> NavigationDrawerItem(
-                        icon = { Icon(Icons.Default.Settings, null) },
-                        label = { Text(stringResource(R.string.settings)) },
-                        selected = false,
-                        onClick = onSettingsClick,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                    )
-                    MobileUnifiedLibraryDrawerAppearance.FONTS -> NavigationDrawerItem(
-                        icon = { Icon(painterResource(R.drawable.fonts), null) },
-                        label = { Text(stringResource(R.string.drawer_custom_fonts)) },
-                        selected = false,
-                        onClick = onFontsClick,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                    )
-                    MobileUnifiedLibraryDrawerAppearance.AI -> NavigationDrawerItem(
-                        icon = { Icon(painterResource(R.drawable.ai), null) },
-                        label = { Text(stringResource(R.string.ai_settings_title)) },
-                        selected = false,
-                        onClick = onAiSettingsClick,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                    )
-                }
+            item { com.aryan.reader.shared.ui.SharedDrawerGroupDivider() }
+            item {
+                com.aryan.reader.shared.ui.SharedDrawerSectionLabel(
+                    stringResource(R.string.unified_library_appearance),
+                )
             }
-
-            Spacer(modifier = Modifier.weight(1f))
+            items(drawerModel.appearance, key = { it.name }) { appearance ->
+                com.aryan.reader.shared.ui.SharedDrawerItem(
+                    icon = {
+                        val res = appearance.drawerIconRes()
+                        if (res != null) {
+                            Icon(painterResource(res), contentDescription = null)
+                        } else {
+                            Icon(appearance.drawerVector(), contentDescription = null)
+                        }
+                    },
+                    label = stringResource(appearance.drawerLabelRes()),
+                    onClick = when (appearance) {
+                        MobileUnifiedLibraryDrawerAppearance.THEME -> onThemeClick
+                        MobileUnifiedLibraryDrawerAppearance.SETTINGS -> onSettingsClick
+                        MobileUnifiedLibraryDrawerAppearance.FONTS -> onFontsClick
+                        MobileUnifiedLibraryDrawerAppearance.AI -> onAiSettingsClick
+                    },
+                )
+            }
         }
     }
 }
 
-@Composable
-private fun UnifiedLibraryDestination(
-    label: String,
-    selected: Boolean,
-    icon: @Composable () -> Unit,
-    onClick: () -> Unit,
-) {
-    NavigationDrawerItem(
-        icon = icon,
-        label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
-        selected = selected,
-        onClick = onClick,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-    )
+private fun MobileUnifiedLibraryDrawerDestination.drawerLabelRes(): Int = when (this) {
+    MobileUnifiedLibraryDrawerDestination.HOME -> R.string.unified_library_home
+    MobileUnifiedLibraryDrawerDestination.COLLECTION -> R.string.unified_library_collection
+    MobileUnifiedLibraryDrawerDestination.AUDIOBOOKS -> R.string.listen_title
+    MobileUnifiedLibraryDrawerDestination.SHELVES -> R.string.tab_shelves
+    MobileUnifiedLibraryDrawerDestination.TAGS -> R.string.section_tags
+    MobileUnifiedLibraryDrawerDestination.FOLDERS -> R.string.tab_folders
+    MobileUnifiedLibraryDrawerDestination.CATALOGS -> R.string.tab_catalogs
 }
 
-@Composable
-private fun UnifiedLibraryTopBar(
-    section: UnifiedLibrarySection,
-    selectedShelf: Shelf?,
-    onMenuClick: () -> Unit,
-    onBackFromShelf: () -> Unit,
-    uiState: ReaderScreenState,
-    onAccountClick: () -> Unit,
-    searchQuery: String?,
-    onSearchQueryChange: (String) -> Unit,
-) {
-    val title = selectedShelf?.name ?: when (section) {
-        UnifiedLibrarySection.HOME -> null
-        UnifiedLibrarySection.AUDIOBOOKS -> stringResource(R.string.listen_title)
-        UnifiedLibrarySection.SHELVES -> stringResource(R.string.tab_shelves)
-        UnifiedLibrarySection.FOLDERS -> stringResource(R.string.tab_folders)
-        UnifiedLibrarySection.CATALOGS -> stringResource(R.string.tab_catalogs)
-        UnifiedLibrarySection.COLLECTION -> null // Same as HOME
-    }
-    com.aryan.reader.shared.ui.SharedAndroidUnifiedTopBar(
-        title = title,
-        showingShelf = selectedShelf != null,
-        drawerDescription = stringResource(R.string.unified_library_drawer_title),
-        backToShelvesDescription = if (selectedShelf?.parentShelfId != null) {
-            stringResource(R.string.action_back)
-        } else {
-            stringResource(R.string.unified_library_back_to_shelves)
-        },
-        onMenu = onMenuClick,
-        onBackFromShelf = onBackFromShelf,
-        onAccount = onAccountClick,
-        accountAvatar = { UnifiedProfileAvatar(uiState) },
-        searchQuery = searchQuery,
-        searchPlaceholder = stringResource(R.string.unified_library_search_books),
-        clearSearchDescription = stringResource(R.string.content_desc_clear_query),
-        onSearchQueryChange = onSearchQueryChange,
-    )
+private fun MobileUnifiedLibraryDrawerDestination.drawerIcon(): ImageVector = when (this) {
+    MobileUnifiedLibraryDrawerDestination.HOME -> Icons.Default.Home
+    MobileUnifiedLibraryDrawerDestination.COLLECTION -> Icons.Default.CollectionsBookmark
+    MobileUnifiedLibraryDrawerDestination.AUDIOBOOKS -> Icons.AutoMirrored.Filled.VolumeUp
+    MobileUnifiedLibraryDrawerDestination.SHELVES -> Icons.AutoMirrored.Filled.LibraryBooks
+    MobileUnifiedLibraryDrawerDestination.TAGS -> Icons.Default.Tag
+    MobileUnifiedLibraryDrawerDestination.FOLDERS -> Icons.Default.Folder
+    MobileUnifiedLibraryDrawerDestination.CATALOGS -> Icons.Default.Cloud
 }
 
-@Composable
-private fun UnifiedProfileAvatar(uiState: ReaderScreenState) {
-    val user = uiState.currentUser
-    when {
-        BuildConfig.FLAVOR != "pro" -> AsyncImage(model = R.mipmap.ic_launcher, contentDescription = stringResource(R.string.content_desc_app_icon), modifier = Modifier.size(32.dp).clip(CircleShape))
-        user != null -> AndroidAccountAvatar(
-            user = user,
-            modifier = Modifier.size(32.dp),
-            contentDescription = stringResource(R.string.content_desc_profile_picture),
-        )
-        else -> Icon(
-            Icons.Outlined.AccountCircle,
-            contentDescription = stringResource(R.string.content_desc_profile),
-            modifier = Modifier.size(32.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+private fun MobileUnifiedLibraryDrawerAppearance.drawerLabelRes(): Int = when (this) {
+    MobileUnifiedLibraryDrawerAppearance.THEME -> R.string.app_theme_title
+    MobileUnifiedLibraryDrawerAppearance.SETTINGS -> R.string.settings
+    MobileUnifiedLibraryDrawerAppearance.FONTS -> R.string.drawer_custom_fonts
+    MobileUnifiedLibraryDrawerAppearance.AI -> R.string.ai_settings_title
 }
 
-@Composable
-private fun UnifiedLibraryHome(
-    modifier: Modifier,
-    books: List<RecentFileItem>,
-    continueReading: RecentFileItem?,
-    filter: UnifiedLibraryFilter,
-    query: String,
-    sortOrder: SortOrder,
-    advancedFilterCount: Int,
-    useListView: Boolean,
-    selectedBookIds: Set<String>,
-    pinnedBookIds: Set<String>,
-    downloadingBookIds: Set<String>,
-    usePdfFileNameAsDisplayName: Boolean,
-    onFilterChange: (UnifiedLibraryFilter) -> Unit,
-    onControlsClick: () -> Unit,
-    onAdvancedFiltersClick: () -> Unit,
-    onListViewChange: (Boolean) -> Unit,
-    onBookClick: (RecentFileItem) -> Unit,
-    onBookLongClick: (RecentFileItem) -> Unit,
-    widthSizeClass: WindowWidthSizeClass,
-) {
-    com.aryan.reader.shared.ui.SharedAndroidUnifiedLibraryHome(
-        books = books,
-        continueReading = continueReading.takeIf { filter == UnifiedLibraryFilter.ALL && query.isBlank() },
-        filter = filter,
-        sortLabel = stringResource(sortOrder.labelRes),
-        advancedFilterCount = advancedFilterCount,
-        useListView = useListView,
-        strings = com.aryan.reader.shared.ui.SharedAndroidUnifiedHomeStrings(
-            noBooks = stringResource(R.string.unified_library_no_books),
-            filterBooks = stringResource(R.string.content_desc_filter),
-            gridView = stringResource(R.string.unified_library_grid_view),
-            listView = stringResource(R.string.unified_library_list_view),
-            filterLabels = UnifiedLibraryFilter.entries.associateWith { stringResource(it.labelRes) },
-        ),
-        itemKey = { it.bookId },
-        onFilterChange = onFilterChange,
-        onControls = onControlsClick,
-        onAdvancedFilters = onAdvancedFiltersClick,
-        onListViewChange = onListViewChange,
-        continueCard = { item, cardModifier -> UnifiedContinueReadingCard(item, { onBookClick(item) }, cardModifier) },
-        bookCard = { item ->
-            RecentFileCard(
-                item = item,
-                isSelected = item.bookId in selectedBookIds,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onBookClick(item) },
-                onLongClick = { onBookLongClick(item) },
-                isDownloading = item.bookId in downloadingBookIds,
-                usePdfFileNameAsDisplayName = usePdfFileNameAsDisplayName,
-            )
-        },
-        bookListItem = { item ->
-            LibraryListItem(
-                item = item,
-                isSelected = item.bookId in selectedBookIds,
-                isPinned = item.bookId in pinnedBookIds,
-                onItemClick = { onBookClick(item) },
-                onItemLongClick = { onBookLongClick(item) },
-                isDownloading = item.bookId in downloadingBookIds,
-                usePdfFileNameAsDisplayName = usePdfFileNameAsDisplayName,
-            )
-        },
-        widthClass = when (widthSizeClass) {
-            WindowWidthSizeClass.Compact -> com.aryan.reader.shared.ui.SharedAndroidHomeWidthClass.COMPACT
-            WindowWidthSizeClass.Medium -> com.aryan.reader.shared.ui.SharedAndroidHomeWidthClass.MEDIUM
-            else -> com.aryan.reader.shared.ui.SharedAndroidHomeWidthClass.EXPANDED
-        },
-        modifier = modifier,
-    )
+/** Drawable-backed icons keep the brand marks the app already ships; the rest use Material glyphs. */
+private fun MobileUnifiedLibraryDrawerAppearance.drawerIconRes(): Int? = when (this) {
+    MobileUnifiedLibraryDrawerAppearance.FONTS -> R.drawable.fonts
+    MobileUnifiedLibraryDrawerAppearance.AI -> R.drawable.ai
+    else -> null
 }
 
-@Composable
-private fun UnifiedLibrarySearchResults(
-    modifier: Modifier,
-    books: List<RecentFileItem>,
-    query: String,
-    selectedBookIds: Set<String>,
-    downloadingBookIds: Set<String>,
-    usePdfFileNameAsDisplayName: Boolean,
-    widthSizeClass: WindowWidthSizeClass,
-    onQueryChange: (String) -> Unit,
-    onClose: () -> Unit,
-    onBookClick: (RecentFileItem) -> Unit,
-    onBookLongClick: (RecentFileItem) -> Unit,
-) {
-    com.aryan.reader.shared.ui.SharedAndroidUnifiedLibrarySearch(
-        books = books,
-        query = query,
-        searchPlaceholder = stringResource(R.string.unified_library_search_books),
-        clearDescription = stringResource(R.string.action_clear),
-        closeDescription = stringResource(R.string.action_close),
-        resultLabel = if (query.isBlank()) stringResource(R.string.unified_library_your_books) else "${books.size} ${if (books.size == 1) "result" else "results"}",
-        noResultsLabel = stringResource(R.string.no_results_found, query),
-        itemKey = { it.bookId },
-        onQueryChange = onQueryChange,
-        onClose = onClose,
-        modifier = modifier,
-        widthClass = when (widthSizeClass) {
-            WindowWidthSizeClass.Compact -> com.aryan.reader.shared.ui.SharedAndroidHomeWidthClass.COMPACT
-            WindowWidthSizeClass.Medium -> com.aryan.reader.shared.ui.SharedAndroidHomeWidthClass.MEDIUM
-            else -> com.aryan.reader.shared.ui.SharedAndroidHomeWidthClass.EXPANDED
-        },
-        bookCard = { item ->
-            RecentFileCard(
-                item = item,
-                isSelected = item.bookId in selectedBookIds,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onBookClick(item) },
-                onLongClick = { onBookLongClick(item) },
-                isDownloading = item.bookId in downloadingBookIds,
-                usePdfFileNameAsDisplayName = usePdfFileNameAsDisplayName,
-            )
-        },
-    )
+private fun MobileUnifiedLibraryDrawerAppearance.drawerVector(): ImageVector = when (this) {
+    MobileUnifiedLibraryDrawerAppearance.THEME -> Icons.Default.Palette
+    else -> Icons.Default.Settings
 }
 
-@Composable
-private fun UnifiedShelvesSection(
-    modifier: Modifier,
-    shelves: List<Shelf>,
-    selectedShelfId: String?,
-    selectedBookIds: Set<String>,
-    downloadingBookIds: Set<String>,
-    usePdfFileNameAsDisplayName: Boolean,
-    widthSizeClass: WindowWidthSizeClass,
-    onShelfSelected: (Shelf) -> Unit,
-    onBreadcrumbNavigate: (String?) -> Unit,
-    onBookClick: (RecentFileItem) -> Unit,
-    onBookLongClick: (RecentFileItem) -> Unit,
-    discovery: com.aryan.reader.discovery.DiscoveryViewModel,
-) {
-    val selectedShelf = shelves.find { it.id == selectedShelfId }
-    val selectedSeries = remember(selectedShelf) { selectedShelf?.let { com.aryan.reader.discovery.shelfSeries(it) }.orEmpty() }
-    val visibleShelves = remember(shelves) { shelves.filter { it.type != ShelfType.TAG && it.parentShelfId == null } }
-    val childShelves = remember(shelves, selectedShelf) {
-        selectedShelf?.childShelfIds?.mapNotNull { childId -> shelves.find { it.id == childId } } ?: emptyList()
-    }
-    val breadcrumbEntries = remember(shelves, selectedShelfId) {
-        com.aryan.reader.shared.ui.genericShelfBreadcrumbPath(
-            currentShelfId = selectedShelfId,
-            lookup = { id -> shelves.find { it.id == id } },
-            idOf = { it.id },
-            nameOf = { it.name },
-            parentIdOf = { it.parentShelfId },
-        )
-    }
-    com.aryan.reader.shared.ui.SharedAndroidUnifiedShelves(
-        visibleShelves = visibleShelves,
-        selectedShelf = selectedShelf,
-        selectedBooks = selectedShelf?.directBooks.orEmpty(),
-        noShelvesLabel = stringResource(R.string.unified_library_no_shelves),
-        shelfKey = { it.id },
-        shelfName = { it.name },
-        shelfBookCountLabel = { unifiedShelfCountLabel(it) },
-        bookKey = { it.bookId },
-        onShelfSelected = onShelfSelected,
-        widthClass = when (widthSizeClass) {
-            WindowWidthSizeClass.Compact -> com.aryan.reader.shared.ui.SharedAndroidHomeWidthClass.COMPACT
-            WindowWidthSizeClass.Medium -> com.aryan.reader.shared.ui.SharedAndroidHomeWidthClass.MEDIUM
-            else -> com.aryan.reader.shared.ui.SharedAndroidHomeWidthClass.EXPANDED
-        },
-        modifier = modifier,
-        childShelves = childShelves,
-        onChildShelfSelected = onShelfSelected,
-        foldersSectionLabel = stringResource(R.string.section_folders),
-        filesSectionLabel = stringResource(R.string.section_files),
-        emptyShelfLabel = stringResource(R.string.shelf_empty),
-        breadcrumbContent = {
-            if (selectedShelf != null) {
-                com.aryan.reader.shared.ui.SharedMobileShelfBreadcrumb(
-                    entries = breadcrumbEntries,
-                    onNavigate = { entry -> onBreadcrumbNavigate(entry.id) },
-                    homeContentDescription = stringResource(R.string.tab_shelves),
-                    modifier = Modifier.padding(horizontal = 20.dp).padding(top = 12.dp),
-                )
-            }
-        },
-        selectedHeader = selectedSeries.takeIf { it.isNotEmpty() }
-            ?.let { series -> { com.aryan.reader.discovery.ShelfSeriesSection(series, discovery) } },
-        bookCard = { item ->
-            RecentFileCard(
-                item = item,
-                isSelected = item.bookId in selectedBookIds,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onBookClick(item) },
-                onLongClick = { onBookLongClick(item) },
-                isDownloading = item.bookId in downloadingBookIds,
-                usePdfFileNameAsDisplayName = usePdfFileNameAsDisplayName,
-            )
-        },
-    )
+/** Fork: the collection shows the same book view as the library's home. */
+internal val UnifiedLibrarySection.isBookView: Boolean
+    get() = this == UnifiedLibrarySection.HOME || this == UnifiedLibrarySection.COLLECTION
+
+/** The drawer's own name for a section, matching the destinations it lists. */
+private fun UnifiedLibrarySection.drawerLabel(): String? = when (this) {
+    UnifiedLibrarySection.HOME, UnifiedLibrarySection.COLLECTION -> null
+    UnifiedLibrarySection.AUDIOBOOKS -> "Listen"
+    UnifiedLibrarySection.SHELVES -> "Shelves"
+    UnifiedLibrarySection.TAGS -> "Tags"
+    UnifiedLibrarySection.FOLDERS -> "Folders"
+    UnifiedLibrarySection.CATALOGS -> "Catalogs"
 }
 
-@Composable
-private fun unifiedShelfCountLabel(shelf: Shelf): String {
-    val isFolder = shelf.type == ShelfType.FOLDER
-    val folderCount = pluralStringResource(R.plurals.folder_count, shelf.childShelfCount, shelf.childShelfCount)
-    val directCount = pluralStringResource(R.plurals.book_count, shelf.directBookCount, shelf.directBookCount)
-    return when {
-        isFolder && shelf.childShelfCount > 0 && shelf.directBookCount > 0 -> "$folderCount · $directCount"
-        isFolder && shelf.childShelfCount > 0 -> folderCount
-        isFolder -> directCount
-        else -> pluralStringResource(R.plurals.book_count, shelf.bookCount, shelf.bookCount)
-    }
-}
-
-@Composable
-private fun UnifiedFoldersSection(
-    modifier: Modifier,
-    folders: List<SyncedFolder>,
-    allRecentFiles: List<RecentFileItem>,
-    isLoading: Boolean,
-    onAddFolder: () -> Unit,
-    onScan: () -> Unit,
-    onSyncMetadata: () -> Unit,
-    onScanFolder: (SyncedFolder) -> Unit,
-    onToggleLocalSync: (SyncedFolder, Boolean, Boolean) -> Unit,
-    onEditFolderFilters: (SyncedFolder, Set<FileType>) -> Unit,
-    onRemove: (SyncedFolder) -> Unit,
-    cloudFolderSelection: CloudFolderSyncSelection? = null,
-    cloudSyncEnabled: Boolean = false,
-    isProUser: Boolean = false,
-    onCloudFolderSettings: (() -> Unit)? = null,
-    onIncomingCloudFolder: ((String) -> Unit)? = null,
-) {
-    Box(modifier = modifier.fillMaxSize()) {
-        FolderSyncScreen(
-            syncedFolders = folders,
-            allRecentFiles = allRecentFiles,
-            onAddFolderClick = onAddFolder,
-            onRemoveFolderClick = onRemove,
-            onFolderLocalSyncChange = onToggleLocalSync,
-            onEditFolderFiltersClick = onEditFolderFilters,
-            onScanNowClick = onScan,
-            onSyncMetadataClick = onSyncMetadata,
-            onScanFolderClick = onScanFolder,
-            isLoading = isLoading,
-            cloudFolderSelection = cloudFolderSelection,
-            cloudSyncEnabled = cloudSyncEnabled,
-            isProUser = isProUser,
-            onCloudFolderSettingsClick = onCloudFolderSettings,
-            onIncomingCloudFolderClick = onIncomingCloudFolder,
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun UnifiedLibraryControlsSheet(
-    currentFilter: UnifiedLibraryFilter,
-    currentSortOrder: SortOrder,
-    availableDecades: List<Int>,
-    availablePublishers: List<String>,
-    availableWriters: List<String>,
-    availablePencillers: List<String>,
-    decadeFilter: Int?,
-    publisherFilter: String?,
-    writerFilter: String?,
-    pencillerFilter: String?,
-    onFilterChanged: (UnifiedLibraryFilter) -> Unit,
-    onSortChanged: (SortOrder) -> Unit,
-    onDecadeFilterChanged: (Int?) -> Unit,
-    onPublisherFilterChanged: (String?) -> Unit,
-    onWriterFilterChanged: (String?) -> Unit,
-    onPencillerFilterChanged: (String?) -> Unit,
-    onAdvancedFiltersClick: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    com.aryan.reader.shared.ui.SharedAndroidUnifiedLibraryControlsSheet(
-        currentFilter = currentFilter,
-        currentSortOrder = currentSortOrder,
-        strings = com.aryan.reader.shared.ui.SharedAndroidUnifiedControlsStrings(
-            title = stringResource(R.string.unified_library_sort_filter),
-            readStatus = stringResource(R.string.filter_read_status),
-            sort = stringResource(R.string.content_desc_sort),
-            advancedFilters = stringResource(R.string.filter_library),
-            filterLabels = UnifiedLibraryFilter.entries.associateWith { stringResource(it.labelRes) },
-            sortLabels = SortOrder.entries.associateWith { stringResource(it.labelRes) },
-        ),
-        onFilterChanged = onFilterChanged,
-        onSortChanged = onSortChanged,
-        onAdvancedFilters = onAdvancedFiltersClick,
-        onDismiss = onDismiss,
-        collectionFilters = {
-            // shiroikuma-custom: collection filters — decade, publisher, writer, penciller.
-            if (availableDecades.isNotEmpty()) {
-                Text(stringResource(R.string.filter_decade), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = decadeFilter == null, onClick = { onDecadeFilterChanged(null) }, label = { Text(stringResource(R.string.filter_decade_all)) })
-                    availableDecades.forEach { decade ->
-                        FilterChip(selected = decadeFilter == decade, onClick = { onDecadeFilterChanged(decade) }, label = { Text(stringResource(R.string.filter_decade_value, decade)) })
-                    }
-                }
-            }
-            if (availablePublishers.isNotEmpty()) {
-                Text(stringResource(R.string.filter_publisher), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = publisherFilter == null, onClick = { onPublisherFilterChanged(null) }, label = { Text(stringResource(R.string.filter_publisher_all)) })
-                    availablePublishers.forEach { publisher ->
-                        FilterChip(selected = publisherFilter == publisher, onClick = { onPublisherFilterChanged(publisher) }, label = { Text(publisher, maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                    }
-                }
-            }
-            if (availableWriters.isNotEmpty()) {
-                Text(stringResource(R.string.filter_writer), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = writerFilter == null, onClick = { onWriterFilterChanged(null) }, label = { Text(stringResource(R.string.filter_writer_all)) })
-                    availableWriters.forEach { writer ->
-                        FilterChip(selected = writerFilter == writer, onClick = { onWriterFilterChanged(writer) }, label = { Text(writer, maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                    }
-                }
-            }
-            if (availablePencillers.isNotEmpty()) {
-                Text(stringResource(R.string.filter_penciller), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = pencillerFilter == null, onClick = { onPencillerFilterChanged(null) }, label = { Text(stringResource(R.string.filter_penciller_all)) })
-                    availablePencillers.forEach { penciller ->
-                        FilterChip(selected = pencillerFilter == penciller, onClick = { onPencillerFilterChanged(penciller) }, label = { Text(penciller, maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                    }
-                }
-            }
-        },
-    )
-}
-
-@Composable
-private fun UnifiedCreateShelfDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
-    com.aryan.reader.shared.ui.SharedAndroidUnifiedCreateShelfDialog(
-        title = stringResource(R.string.create_new_shelf),
-        nameLabel = stringResource(R.string.shelf_name_hint),
-        createLabel = stringResource(R.string.action_create),
-        cancelLabel = stringResource(R.string.action_cancel),
-        onConfirm = onConfirm,
-        onDismiss = onDismiss,
-    )
-}
-
-// Hoisted: shape allocation + clip without the offscreen shadow pass the
-// scrolling continue card used to pay per recomposition.
-private val ContinueReadingCoverShape = RoundedCornerShape(18.dp)
-
-@Composable
-private fun UnifiedContinueReadingCard(item: RecentFileItem, onClick: () -> Unit, modifier: Modifier = Modifier) {    val progress = (item.progressPercentage ?: 0f).coerceIn(0f, 100f)
-    val appLayoutDirection = if (LocalConfiguration.current.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
-        LayoutDirection.Rtl
-    } else {
-        LayoutDirection.Ltr
-    }
-    com.aryan.reader.shared.ui.SharedAndroidUnifiedContinueCard(
-        sectionLabel = stringResource(R.string.unified_library_continue_reading),
-        title = item.cardTitle(),
-        author = item.cardAuthor(),
-        progressPercent = progress,
-        progressLabel = stringResource(R.string.progress_complete, progress.toInt()),
-        sourceLabel = if (item.sourceFolderUri != null) "· Local folder" else null,
-        coverTone = generatedBookCoverColor(item),
-        cardLayoutDirection = appLayoutDirection,
-        onClick = onClick,
-        modifier = modifier,
-        cover = { coverModifier ->
-                    ThemedBookCover(
-                        item = item,
-                modifier = coverModifier
-                            .size(94.dp, 146.dp)
-                            .clip(ContinueReadingCoverShape),
-                        contentDescription = item.displayName,
-                contentScale = ContentScale.Crop,
-                    )
-        },
-        fileTypeBadge = {
-                        FileTypeBadge(type = item.type, overlay = true, compact = true)
-        },
-    )
-}
-
-private val UnifiedLibraryFilter.labelRes: Int
+internal val UnifiedLibraryFilter.labelRes: Int
     get() = when (this) {
         UnifiedLibraryFilter.ALL -> R.string.unified_library_all
         UnifiedLibraryFilter.READING -> R.string.unified_library_reading
         UnifiedLibraryFilter.FINISHED -> R.string.unified_library_finished
         UnifiedLibraryFilter.UNREAD -> R.string.unified_library_unread
     }
-
-private fun LibraryFilters.selectedFilterCount(): Int =
-    fileTypes.size + sourceFolders.size + tagIds.size + if (readStatus == ReadStatusFilter.ALL) 0 else 1
 
 internal fun ReadStatusFilter.toUnifiedLibraryFilter(): UnifiedLibraryFilter = when (this) {
     ReadStatusFilter.ALL -> UnifiedLibraryFilter.ALL
@@ -1537,11 +1502,79 @@ internal fun findContinueReadingBook(books: List<RecentFileItem>): RecentFileIte
     // Nothing in progress: the latest book, but not a comic closed on its first pages.
     ?: books.filterNot { (it.progressPercentage ?: 0f) > 0f && it.statusProgress() == 0f }.maxByOrNull { it.timestamp }
 
-internal fun filterUnifiedLibraryBooks(books: List<RecentFileItem>, filter: UnifiedLibraryFilter, query: String): List<RecentFileItem> {
+/** Home import routes audio to Listen even when a provider hides the file extension. */
+private fun isAudiobookImportUri(context: android.content.Context, uri: Uri): Boolean {
+    if (context.contentResolver.getType(uri)?.startsWith("audio/") == true) return true
+    val name = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment.orEmpty()
+    return AudiobookImporter.isSupportedAudiobookFileName(name)
+}
+
+/** Innermost-first system-back priority for the unified library. */
+internal enum class LibraryBackAction {
+    CLEAR_SELECTION,
+    HIDE_KEYBOARD,
+    CLEAR_SEARCH,
+    SHELF_UP,
+    NONE,
+}
+
+internal fun nextLibraryBackAction(
+    hasSelection: Boolean,
+    isSearchActive: Boolean,
+    inShelf: Boolean,
+    isKeyboardOpen: Boolean = false,
+): LibraryBackAction = when {
+    hasSelection -> LibraryBackAction.CLEAR_SELECTION
+    isKeyboardOpen -> LibraryBackAction.HIDE_KEYBOARD
+    isSearchActive -> LibraryBackAction.CLEAR_SEARCH
+    inShelf -> LibraryBackAction.SHELF_UP
+    else -> LibraryBackAction.NONE
+}
+
+internal fun filterUnifiedLibraryBooks(
+    books: List<RecentFileItem>,
+    filter: UnifiedLibraryFilter,
+    query: String,
+    searchInsideFiles: Boolean = false,
+    contentSearchResults: List<SharedGlobalSearchBookResult> = emptyList(),
+    sortOrder: SortOrder = SortOrder.RECENT,
+    pinnedBookIds: Set<String> = emptySet(),
+    mapper: SharedProjectionBookItemCache = projectionCacheFor(books),
+): List<RecentFileItem> {
+    if (books.isEmpty()) return emptyList()
     val normalizedQuery = query.trim()
-    return books.filter { book ->
-        val progress = book.statusProgress()
-        val matchesFilter = when (filter) { UnifiedLibraryFilter.ALL -> true; UnifiedLibraryFilter.READING -> progress in 0.01f..<100f; UnifiedLibraryFilter.FINISHED -> progress >= 100f; UnifiedLibraryFilter.UNREAD -> progress <= 0f }
-        matchesFilter && (normalizedQuery.isBlank() || listOf(book.displayName, book.title, book.author).any { it?.contains(normalizedQuery, ignoreCase = true) == true })
+    val byId = books.associateBy { it.bookId }
+    val sharedBooks = mapper.map(books)
+    val metadataBooks = sharedBooks
+        .filter { it.matchesMobileUnifiedLibraryFilter(filter, normalizedQuery) }
+        .mapNotNull { byId[it.id] }
+    val ordered = if (!searchInsideFiles || normalizedQuery.isBlank() || contentSearchResults.isEmpty()) {
+        sortFiles(metadataBooks, sortOrder, mapper, byId)
+    } else {
+        // Content-only books follow metadata hits but still respect the active
+        // status filter (blank query = filter check without text matching).
+        // Relevance wins inside this group: best content match first, otherwise a
+        // strong hit sits below a book the user merely opened last.
+        val metadataIds = metadataBooks.mapTo(HashSet()) { it.bookId }
+        val contentScores = contentSearchResults.associate { it.bookId to it.score }
+        val contentOnly = sharedBooks
+            .filter { it.id !in metadataIds && it.matchesMobileUnifiedLibraryFilter(filter, "") }
+            .sortedByDescending { contentScores[it.id] ?: Double.NEGATIVE_INFINITY }
+            .mapNotNull { byId[it.id] }
+        sortFiles(metadataBooks, sortOrder, mapper, byId) + contentOnly
     }
+    // Android benchmark: pinned books lead the home/library list. Applied here
+    // because Library Beta re-derives the list from raw books instead of using
+    // the projector's already ordered `libraryBooks`.
+    return ordered.withPinnedFirst(pinnedBookIds) { it.bookId }
 }

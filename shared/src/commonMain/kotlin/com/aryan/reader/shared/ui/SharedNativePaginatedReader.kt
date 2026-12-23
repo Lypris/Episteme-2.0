@@ -64,10 +64,13 @@ import androidx.compose.ui.unit.sp
 import com.aryan.reader.paginatedreader.SemanticBlock
 import com.aryan.reader.paginatedreader.SemanticImage
 import com.aryan.reader.shared.ReaderExternalLookupAction
+import com.aryan.reader.shared.sharedNativeFontSizeSp
+import com.aryan.reader.shared.sharedPaginationBaseLineHeightSp
 import com.aryan.reader.shared.ReaderLocator
 import com.aryan.reader.shared.readerLookupUsesAiDictionary
 
 import com.aryan.reader.shared.UserHighlight
+import com.aryan.reader.shared.epubHighlightColorTag
 import com.aryan.reader.shared.reader.ReaderPage
 import com.aryan.reader.shared.reader.ReaderSettings
 import com.aryan.reader.shared.reader.isTwoPageSpreadEnabled
@@ -75,7 +78,6 @@ import com.aryan.reader.shared.reader.logSharedReaderDiagnostic
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal enum class SharedPaginatedTapAction {
@@ -83,6 +85,23 @@ internal enum class SharedPaginatedTapAction {
     TOGGLE_CHROME,
     NEXT_PAGE
 }
+
+internal enum class SharedNativeReaderTapAction {
+    READER_TAP,
+    CLEAR_SELECTION
+}
+
+/**
+ * A tap on the reader surface while a text selection is active must only clear that selection: it
+ * must not also toggle the chrome or turn a page. Android benchmark parity: the tap that dismisses
+ * the selection is consumed as a selection dismiss.
+ */
+internal fun sharedNativeReaderTapAction(hasActiveSelection: Boolean): SharedNativeReaderTapAction =
+    if (hasActiveSelection) {
+        SharedNativeReaderTapAction.CLEAR_SELECTION
+    } else {
+        SharedNativeReaderTapAction.READER_TAP
+    }
 
 internal fun sharedPaginatedTapAction(
     horizontalFraction: Float,
@@ -439,8 +458,10 @@ fun SharedNativePaginatedReader(
     Box(
         modifier = modifier
             .readerHorizontalTapPointerInput { horizontalFraction, touchY ->
-                if (activeSelection == null) {
-                    onReaderHorizontalTap?.invoke(horizontalFraction, touchY) ?: onReaderTap()
+                when (sharedNativeReaderTapAction(activeSelection != null)) {
+                    SharedNativeReaderTapAction.CLEAR_SELECTION -> updateActiveSelection(null)
+                    SharedNativeReaderTapAction.READER_TAP ->
+                        onReaderHorizontalTap?.invoke(horizontalFraction, touchY) ?: onReaderTap()
                 }
             }
             .then(
@@ -505,7 +526,7 @@ fun SharedNativePaginatedReader(
                 )
             }
             if (!selectionGestureActive && !selectionHandleDragging) {
-                val highlightPalette = renderPlan.highlightPalette.sanitized().colors
+                val highlightPalette = renderPlan.highlightPalette
                 SharedNativeSelectionMenu(
                     selection = selection,
                     highlightPalette = highlightPalette,
@@ -520,11 +541,11 @@ fun SharedNativePaginatedReader(
                         onSelectionAction(action, selection.text, selection.toReaderLocator())
                         updateActiveSelection(null)
                     },
-                    onHighlight = { color, style ->
-                        val highlight = sharedNativeReaderHighlightForSelection(selection, color, style)
+                    onHighlight = { colorArgb, style ->
+                        val highlight = sharedNativeReaderHighlightForSelection(selection, colorArgb, style)
                         logSharedReaderDiagnostic(DesktopHighlightMapLogTag) {
                             "native_highlight_create_click id=\"${highlight.id.sharedNativeLogPreview(64)}\" " +
-                                "color=${color.id} style=${style.id} chapter=${highlight.chapterIndex} page=${highlight.locator.pageIndex} " +
+                                "color=${epubHighlightColorTag(highlight.effectiveArgb)} style=${style.id} chapter=${highlight.chapterIndex} page=${highlight.locator.pageIndex} " +
                                 "offsets=${highlight.locator.startOffset}..${highlight.locator.endOffset} " +
                                 "block=${highlight.locator.blockIndex} char=${highlight.locator.charOffset} " +
                                 "cfi=\"${highlight.cfi.sharedNativeLogPreview(160)}\" text=\"${highlight.text.sharedNativeLogPreview(120)}\""
@@ -541,7 +562,7 @@ fun SharedNativePaginatedReader(
                                 selection = selection,
                                 readerCoordinates = readerCoordinates,
                                 density = readerDensity,
-                                highlightPaletteSize = highlightPalette.size,
+                                highlightPaletteSize = highlightPalette.colors.size,
                                 actionCount = enabledSelectionActions.size + 2
                             )
                         }
@@ -662,7 +683,6 @@ internal fun SharedNativePaginatedPagesContent(
                 spreadMode = renderPlan.settings.pageSpreadMode.name
             )
         }
-        val paperIsDark = sharedReaderPaperIsDark(renderPlan.background)
         val isSpreadMode = renderPlan.settings.isTwoPageSpreadEnabled()
         val gutterWidthPx = with(readerDensity) { pageGap.toPx() }
         // Spread mode curls the whole Row (both pages + gutter) as one leaf hinged
@@ -742,7 +762,6 @@ internal fun SharedNativePaginatedPagesContent(
                                     pageOffsetProvider = { turnSpec.offsetForSlot(turnSlot) },
                                     touchYProvider = { turnSpec.touchY },
                                     paperColor = renderPlan.background,
-                                    isDarkPaper = paperIsDark,
                                     rightToLeftPagination = turnSpec.rightToLeft
                                 )
                             }
@@ -822,15 +841,22 @@ internal fun SharedNativePaginatedPageTurnOverlay(
 class SharedNativeVerticalScrollController {
     private var listState: LazyListState? = null
     private var visibleLocatorProvider: (() -> ReaderLocator?)? = null
+    private var chapterStartItemIndexProvider: ((Int) -> Int?)? = null
 
-    internal fun attach(state: LazyListState, visibleLocatorProvider: () -> ReaderLocator?) {
+    internal fun attach(
+        state: LazyListState,
+        visibleLocatorProvider: () -> ReaderLocator?,
+        chapterStartItemIndexProvider: (Int) -> Int? = { null },
+    ) {
         listState = state
         this.visibleLocatorProvider = visibleLocatorProvider
+        this.chapterStartItemIndexProvider = chapterStartItemIndexProvider
     }
 
     internal fun detach() {
         listState = null
         visibleLocatorProvider = null
+        chapterStartItemIndexProvider = null
     }
 
     /** Reads the currently rendered item synchronously for jump-history capture. */
@@ -849,6 +875,13 @@ class SharedNativeVerticalScrollController {
 
     suspend fun scrollToStart() {
         listState?.scrollToItem(0)
+    }
+
+    /** Jumps to the first rendered item of [chapterIndex], matching Android's chapter-top jump. */
+    suspend fun scrollToChapterStart(chapterIndex: Int) {
+        val state = listState ?: return
+        val itemIndex = chapterStartItemIndexProvider?.invoke(chapterIndex) ?: return
+        state.scrollToItem(itemIndex)
     }
 
     suspend fun scrollToEnd() {
@@ -890,14 +923,29 @@ fun SharedNativeVerticalReader(
     }
     val listState = rememberLazyListState()
     DisposableEffect(verticalScrollController, listState, flowItems) {
-        verticalScrollController?.attach(listState) {
-            val info = listState.layoutInfo
-            val center = (info.viewportStartOffset + info.viewportEndOffset) / 2
-            val itemIndex = info.visibleItemsInfo.minByOrNull { visible ->
-                abs((visible.offset + visible.size / 2) - center)
-            }?.index ?: listState.firstVisibleItemIndex
-            flowItems.getOrNull(itemIndex)?.toNativeVerticalLocator()
-        }
+        verticalScrollController?.attach(
+            state = listState,
+            visibleLocatorProvider = {
+                // Android parity (EpubReaderScreen.currentNativeVerticalLocator →
+                // locatorForPersistence): the anchor is the FIRST visible text
+                // item — the line at the top of the viewport — never the item at
+                // viewport center. Chapter gaps are skipped so a boundary scroll
+                // anchors to the upcoming chapter's first block instead of the
+                // previous chapter's tail.
+                val info = listState.layoutInfo
+                val itemIndex = info.visibleItemsInfo
+                    .sortedBy { it.offset }
+                    .firstOrNull { visible ->
+                        flowItems.getOrNull(visible.index)?.kind != SharedNativeVerticalFlowItemKind.CHAPTER_GAP
+                    }
+                    ?.index
+                    ?: listState.firstVisibleItemIndex
+                flowItems.getOrNull(itemIndex)?.toNativeVerticalLocator()
+            },
+            chapterStartItemIndexProvider = { chapterIndex ->
+                flowItems.sharedNativeVerticalItemIndexForChapterStart(chapterIndex)
+            },
+        )
         onDispose { verticalScrollController?.detach() }
     }
     var activeSelection by remember(renderPlan.navigationTarget.requestId) {
@@ -1025,8 +1073,9 @@ fun SharedNativeVerticalReader(
     Box(
         modifier = modifier
             .readerChromeTapTogglePointerInput {
-                if (activeSelection == null) {
-                    onReaderTap()
+                when (sharedNativeReaderTapAction(activeSelection != null)) {
+                    SharedNativeReaderTapAction.CLEAR_SELECTION -> updateActiveSelection(null)
+                    SharedNativeReaderTapAction.READER_TAP -> onReaderTap()
                 }
             }
             .onGloballyPositioned { readerCoordinates = it }
@@ -1097,7 +1146,10 @@ fun SharedNativeVerticalReader(
 
                         SharedNativeVerticalFlowItemKind.TEXT_PAGE -> {
                             val page = item.page
-                            val visibleHighlights = renderPlan.highlights.visibleInPage(page)
+                            val visibleHighlights = renderPlan.highlights.visibleInPage(
+                                page = page,
+                                chapterTextIndex = renderPlan.chapterTextIndexes[page.chapterIndex]
+                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1128,8 +1180,12 @@ fun SharedNativeVerticalReader(
                                     color = renderPlan.foreground,
                                     textAlign = fallbackTextAlign,
                                     style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = renderPlan.settings.fontSize.sp,
-                                        lineHeight = (renderPlan.settings.fontSize * renderPlan.settings.lineSpacing).sp,
+                                        fontSize = renderPlan.settings.sharedNativeFontSizeSp().sp,
+                                        // Native pagination leading, Android benchmark parity: the
+                                        // stored CSS line spacing converts to the Compose multiplier
+                                        // the measured pagination used, or measured line breaks and
+                                        // drawn line breaks disagree.
+                                        lineHeight = renderPlan.settings.sharedPaginationBaseLineHeightSp().sp,
                                         fontFamily = readerFontFamily,
                                         fontWeight = renderPlan.settings.fontWeight.takeIf { it > 0 }?.let(::FontWeight),
                                         letterSpacing = renderPlan.settings.letterSpacing.em
@@ -1150,7 +1206,10 @@ fun SharedNativeVerticalReader(
                             val page = item.page
                             val block = item.block
                             if (block != null) {
-                                val visibleHighlights = renderPlan.highlights.visibleInPage(page)
+                                val visibleHighlights = renderPlan.highlights.visibleInPage(
+                                    page = page,
+                                    chapterTextIndex = renderPlan.chapterTextIndexes[page.chapterIndex]
+                                )
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1236,7 +1295,7 @@ fun SharedNativeVerticalReader(
                 )
             }
             if (!selectionGestureActive && !selectionHandleDragging) {
-                val highlightPalette = renderPlan.highlightPalette.sanitized().colors
+                val highlightPalette = renderPlan.highlightPalette
                 SharedNativeSelectionMenu(
                     selection = selection,
                     highlightPalette = highlightPalette,
@@ -1251,8 +1310,8 @@ fun SharedNativeVerticalReader(
                         onSelectionAction(action, selection.text, selection.toReaderLocator())
                         updateActiveSelection(null)
                     },
-                    onHighlight = { color, style ->
-                        onHighlightCreated(sharedNativeReaderHighlightForSelection(selection, color, style))
+                    onHighlight = { colorArgb, style ->
+                        onHighlightCreated(sharedNativeReaderHighlightForSelection(selection, colorArgb, style))
                         updateActiveSelection(null)
                     },
                     onOpenHighlightPaletteManager = onOpenHighlightPaletteManager,
@@ -1264,7 +1323,7 @@ fun SharedNativeVerticalReader(
                                 selection = selection,
                                 readerCoordinates = readerCoordinates,
                                 density = density,
-                                highlightPaletteSize = highlightPalette.size,
+                                highlightPaletteSize = highlightPalette.colors.size,
                                 actionCount = enabledSelectionActions.size + 2
                             )
                         }

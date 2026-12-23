@@ -23,6 +23,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
 import androidx.room.withTransaction
+import com.aryan.reader.PlaybackForegroundStartGuard
 import com.aryan.reader.data.AppDatabase
 import com.aryan.reader.logMediaTransport
 import com.aryan.reader.pinPostedPlaybackNotification
@@ -111,6 +112,15 @@ class AudiobookPlaybackService : MediaSessionService(), Player.Listener {
     private var saveJob: Job? = null
     private var sleepTimerJob: Job? = null
     private val diagnosticsCallback = MediaTransportDiagnosticsCallback()
+    private val foregroundStartGuard by lazy {
+        PlaybackForegroundStartGuard(
+            service = this,
+            notificationId = AUDIOBOOK_NOTIFICATION_ID,
+            channelId = AUDIOBOOK_NOTIFICATION_CHANNEL_ID,
+            channelName = getString(com.aryan.reader.R.string.audiobook_notification_channel_name),
+            diagnosticsTag = "AUDIOBOOK_DIAG"
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -208,7 +218,26 @@ class AudiobookPlaybackService : MediaSessionService(), Player.Listener {
                 sleepTimerJob = null
             }
         }
-        return super.onStartCommand(intent, flags, startId)
+        val result = super.onStartCommand(intent, flags, startId)
+        // A media button is routed here whenever this service was the last to make a sound, which
+        // is exactly the state a dead process or a cleared playlist leaves behind. Media3 only
+        // moves a session to the foreground once it has a playlist, so without this the start ends
+        // in RemoteServiceException(ForegroundServiceDidNotStartInTimeException). The stop/sleep
+        // actions above are sent with startService() and carry no foreground obligation.
+        if (intent?.action !in AUDIOBOOK_CONTROL_ACTIONS) {
+            foregroundStartGuard.onStartCommand(startId, ::canReachForeground)
+        }
+        return result
+    }
+
+    /**
+     * Whether this start can reach the foreground by itself: Media3 is already running the service
+     * there, or the player has a playlist for Media3 to post its notification for. A media button
+     * that finds an empty player — the process died, or the playlist was cleared — cannot.
+     */
+    private fun canReachForeground(): Boolean {
+        if (isPlaybackOngoing()) return true
+        return ::player.isInitialized && player.mediaItemCount > 0
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -246,14 +275,18 @@ class AudiobookPlaybackService : MediaSessionService(), Player.Listener {
 
     private suspend fun persistPosition(completed: Boolean = false) {
         if (!::player.isInitialized || player.mediaItemCount == 0) return
-        val bookId = player.currentMediaItem?.mediaId?.takeIf(String::isNotBlank) ?: return
-        val duration = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: return
-        val position = if (completed) duration else player.currentPosition.coerceIn(0L, duration)
+        val item = player.currentMediaItem ?: return
+        val bookId = item.mediaId.takeIf(String::isNotBlank) ?: return
+        val extras = item.mediaMetadata.extras
+        val partStart = extras?.getLong(EXTRA_AUDIOBOOK_PART_START_MS, 0L) ?: 0L
+        val bookDuration = extras?.getLong(EXTRA_AUDIOBOOK_DURATION_MS, 0L) ?: 0L
+        val partDuration = player.duration.takeIf { it > 0 && it != C.TIME_UNSET }
+            ?: (bookDuration - partStart).coerceAtLeast(0L)
+        val partPosition = if (completed) partDuration else player.currentPosition.coerceIn(0L, partDuration)
+        val position = (partStart + partPosition).coerceAtLeast(0L)
         val speed = player.playbackParameters.speed
-        val progress = position.toFloat() / duration.toFloat() * 100f
         database.withTransaction {
-            database.audiobookDao().updatePlayback(bookId, position, speed)
-            database.recentFileDao().updateAudiobookPosition(bookId, progress, System.currentTimeMillis())
+            database.audiobookDao().updatePlayback(bookId, position, speed, System.currentTimeMillis())
         }
     }
 
@@ -263,6 +296,7 @@ class AudiobookPlaybackService : MediaSessionService(), Player.Listener {
 
     override fun onDestroy() {
         logMediaTransport("audiobook-service-destroyed", "sessionAlive=${session != null}")
+        foregroundStartGuard.release()
         saveJob?.cancel()
         sleepTimerJob?.cancel()
         if (::player.isInitialized) {
@@ -275,11 +309,29 @@ class AudiobookPlaybackService : MediaSessionService(), Player.Listener {
     }
 }
 
+/** Actions this app sends with `startService()`; they carry no foreground start obligation. */
+private val AUDIOBOOK_CONTROL_ACTIONS =
+    setOf(ACTION_AUDIOBOOK_STOP, ACTION_AUDIOBOOK_SLEEP_TIMER, ACTION_AUDIOBOOK_CANCEL_SLEEP_TIMER)
+
 internal const val AUDIOBOOK_MEDIA_SESSION_ID = "reader-audiobook-playback"
 internal const val ACTION_AUDIOBOOK_STOP = "com.aryan.reader.audiobook.STOP"
 internal const val ACTION_AUDIOBOOK_SLEEP_TIMER = "com.aryan.reader.audiobook.SLEEP_TIMER"
 internal const val ACTION_AUDIOBOOK_CANCEL_SLEEP_TIMER = "com.aryan.reader.audiobook.CANCEL_SLEEP_TIMER"
 internal const val EXTRA_AUDIOBOOK_SLEEP_MINUTES = "sleep_minutes"
+internal const val EXTRA_AUDIOBOOK_PART_START_MS = "audiobook_part_start_ms"
+internal const val EXTRA_AUDIOBOOK_DURATION_MS = "audiobook_duration_ms"
+
+internal fun audiobookPartIndexAt(
+    parts: List<com.aryan.reader.shared.SharedAudiobookPart>,
+    positionMs: Long,
+): Int {
+    if (parts.isEmpty()) return 0
+    var index = 0
+    parts.forEachIndexed { candidate, part ->
+        if (positionMs >= part.startOffsetMs) index = candidate
+    }
+    return index.coerceIn(0, parts.lastIndex)
+}
 private const val AUDIOBOOK_NOTIFICATION_ID = 1002
 private const val AUDIOBOOK_NOTIFICATION_CHANNEL_ID = "audiobook_playback"
 
@@ -290,6 +342,7 @@ class AudiobookController(context: Context) : Player.Listener {
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingBook: AudiobookPlaybackRequest? = null
+    private var currentBook: AudiobookPlaybackRequest? = null
     private var pollJob: Job? = null
     private val _state = MutableStateFlow(AudiobookPlaybackState())
     val state = _state.asStateFlow()
@@ -324,6 +377,7 @@ class AudiobookController(context: Context) : Player.Listener {
     }
 
     private fun loadIfNeeded(controller: MediaController, book: AudiobookPlaybackRequest) {
+        currentBook = book
         if (controller.currentMediaItem?.mediaId == book.bookId) { updateState(); return }
         _state.value = _state.value.copy(isLoading = true, error = null)
         val artworkUri = book.coverPath?.let { Uri.fromFile(File(it)) }
@@ -331,25 +385,55 @@ class AudiobookController(context: Context) : Player.Listener {
         // synchronously on Main, so a prewarmed cache entry avoids a
         // content-resolver read + double decode on the touch path.
         com.aryan.reader.MediaNotificationBitmapLoader.prewarm(context, artworkUri)
-        val metadata = MediaMetadata.Builder()
-            .setTitle(book.title)
-            .setArtist(book.author ?: book.narrator)
-            .setAlbumTitle(book.album)
-            .setArtworkUri(artworkUri)
-            .build()
-        controller.setMediaItem(
-            MediaItem.Builder().setMediaId(book.bookId).setUri(Uri.fromFile(File(book.filePath))).setMediaMetadata(metadata).build(),
-            audiobookResumePosition(book.positionMs)
-        )
+        val parts = book.parts.ifEmpty { listOf(book.fallbackPart()) }
+        val startIndex = audiobookPartIndexAt(parts, book.positionMs)
+        val startPosition = (book.positionMs - parts[startIndex].startOffsetMs).coerceAtLeast(0L)
+        val items = parts.map { part ->
+            val metadata = MediaMetadata.Builder()
+                .setTitle(if (parts.size > 1) "${book.title} · ${part.title}" else book.title)
+                .setArtist(book.author ?: book.narrator)
+                .setAlbumTitle(book.album)
+                .setArtworkUri(artworkUri)
+                .setExtras(android.os.Bundle().apply {
+                    putLong(EXTRA_AUDIOBOOK_PART_START_MS, part.startOffsetMs.coerceAtLeast(0L))
+                    putLong(EXTRA_AUDIOBOOK_DURATION_MS, book.durationMs.coerceAtLeast(0L))
+                })
+                .build()
+            MediaItem.Builder()
+                .setMediaId(book.bookId)
+                .setUri(Uri.fromFile(File(part.filePath)))
+                .setMediaMetadata(metadata)
+                .build()
+        }
+        controller.setMediaItems(items, startIndex, startPosition)
         controller.setPlaybackSpeed(book.speed)
         controller.prepare()
         updateState()
     }
 
+    private fun AudiobookPlaybackRequest.fallbackPart(): com.aryan.reader.shared.SharedAudiobookPart =
+        com.aryan.reader.shared.SharedAudiobookPart(
+            partId = "$bookId-part-1",
+            filePath = filePath,
+            fileName = File(filePath).name,
+            title = title,
+            durationMs = durationMs,
+            startOffsetMs = 0L,
+            format = "AUDIOBOOK",
+            fileSize = File(filePath).length().coerceAtLeast(0L),
+        )
+
     fun togglePlay(onBeforePlay: () -> Unit = {}) {
         controller?.let { if (it.isPlaying) it.pause() else { onBeforePlay(); it.play() } }
     }
-    fun seekTo(positionMs: Long) { controller?.seekTo(positionMs.coerceAtLeast(0L)) }
+    fun seekTo(positionMs: Long) {
+        val controller = controller ?: return
+        val book = currentBook ?: return
+        val parts = book.parts.ifEmpty { listOf(book.fallbackPart()) }
+        val index = audiobookPartIndexAt(parts, positionMs)
+        val local = (positionMs - parts[index].startOffsetMs).coerceAtLeast(0L)
+        controller.seekTo(index, local)
+    }
     fun seekBy(deltaMs: Long) { controller?.let { seekTo(it.currentPosition + deltaMs) } }
     fun setSpeed(speed: Float) { controller?.setPlaybackSpeed(speed) }
     fun stop() {
@@ -405,13 +489,23 @@ class AudiobookController(context: Context) : Player.Listener {
 
     private fun updateState() {
         val player = controller ?: return
+        val metadata = player.currentMediaItem?.mediaMetadata
+        val extras = metadata?.extras
+        val partStart = extras?.getLong(EXTRA_AUDIOBOOK_PART_START_MS, 0L) ?: 0L
+        val bookDuration = extras?.getLong(EXTRA_AUDIOBOOK_DURATION_MS, 0L) ?: 0L
+        val duration = bookDuration.takeIf { it > 0L }
+            ?: player.duration.takeIf { it > 0 && it != C.TIME_UNSET }
+            ?: 0L
         _state.value = AudiobookPlaybackState(
             connected = true,
             bookId = player.currentMediaItem?.mediaId,
+            // The reader's "Now listening" bar names the book and has no library entry to look it
+            // up from, so the title travels on the state instead of being resolved by id.
+            title = currentBook?.title ?: metadata?.title?.toString(),
             isPlaying = player.isPlaying,
             isLoading = player.playbackState == Player.STATE_BUFFERING,
-            positionMs = player.currentPosition.coerceAtLeast(0L),
-            durationMs = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L,
+            positionMs = (partStart + player.currentPosition.coerceAtLeast(0L)).coerceAtMost(duration.takeIf { it > 0L } ?: Long.MAX_VALUE),
+            durationMs = duration,
             speed = player.playbackParameters.speed,
             sleepTimerRemainingMs = sleepTimerRemainingMs,
             error = player.playerError?.message,

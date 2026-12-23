@@ -59,26 +59,156 @@ internal object SharedMarkdownConverter {
 
     /** Returns (level, text) when [block] is a rendered heading element. */
     private fun headingOf(block: String): Pair<Int, String>? {
-        val match = Regex("""^<h([1-6])(?:\s[^>]*)?>(.*)</h[1-6]>${'$'}""", RegexOption.MULTILINE).find(block.trimEnd())
-            ?: return null
-        val groups = match.groups
-        val innerText = HtmlTagRegex.replace(groups[2]?.value ?: "", "")
+        // `(?s)` rather than RegexOption.DOT_MATCHES_ALL: the option is absent from the common
+        // stdlib, so naming it here breaks the shared metadata compilation even though every
+        // platform target accepts it. The inline flag is equivalent and portable.
+        val match = HeadingElementRegex.find(block.trimEnd()) ?: return null
+        val innerText = HtmlTagRegex.replace(match.groupValues[2], "")
             .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
-        return (groups[1]?.value?.toIntOrNull() ?: 1) to innerText.trim()
+        return match.groupValues[1].toInt() to innerText.trim()
     }
+
+    /** Matches a rendered `<hN ...>` element, capturing level and inner HTML. `(?s)` spans newlines. */
+    private val HeadingElementRegex = Regex("""(?s)^<h([1-6])(?:\s[^>]*)?>(.*)</h[1-6]>${'$'}""")
 
     private val HtmlTagRegex = Regex("<[^>]+>")
 
-    private class BlockRenderer(private val lines: List<String>) {
+    /**
+     * Footnote state for one rendering scope.
+     *
+     * Definitions are collected before any block renders, because a footnote may be
+     * referenced above its definition, and the numbering md4c's HTML renderer emits
+     * (ids and backrefs) follows first-reference order across the whole document,
+     * not definition order. A block container (quote, list item) re-renders its
+     * content with a fresh renderer, so numbering restarts there exactly as md4c
+     * restarts it per document: only the top-level renderer's order is emitted.
+     */
+    private class FootnoteState {
+        val definitions = mutableMapOf<String, String>()
+        /** Reference ids (definition order of first reference) per label, one per reference. */
+        val references = mutableMapOf<String, MutableList<Int>>()
+        val definitionIds = mutableMapOf<String, Int>()
+        val definitionOrder = mutableListOf<String>()
+        var nextId = 1
+    }
+
+    private class BlockRenderer(source: List<String>) {
+        private val footnotes = FootnoteState()
+
+        /** The source without its footnote definitions, which render at the end instead. */
+        private val lines: List<String> = liftFootnoteDefinitions(source)
+
+        private companion object {
+            /** `[^label]: body`, the md4c footnote extension's definition opener. */
+            val FootnoteDefinitionRegex = Regex("""^\[\^([^\]\s]+)]:\s?(.*)${'$'}""")
+        }
+
         var index = 0
         val headingIdCounts = mutableMapOf<String, Int>()
 
         fun renderAll(): List<String> {
             val blocks = mutableListOf<String>()
+            // Every reference in this scope is numbered before definitions render so the
+            // emitted ids match md4c's document-order numbering, wherever a section split
+            // later cuts the document.
             while (index < lines.size) {
                 renderNextBlock()?.let(blocks::add)
             }
+            blocks += footnoteDefinitionBlocks()
             return blocks
+        }
+
+        /**
+         * Lifts footnote definitions out of the line stream.
+         *
+         * A definition is `[^label]: body`, optionally continued by the indented lines
+         * that follow it; continuation lines belong to the definition, never to the
+         * paragraph before it. Definitions render at the end of the scope in
+         * first-reference order, so they are removed from the stream here and kept.
+         */
+        private fun liftFootnoteDefinitions(lines: List<String>): List<String> {
+            val remaining = mutableListOf<String>()
+            var cursor = 0
+            while (cursor < lines.size) {
+                val match = FootnoteDefinitionRegex.find(lines[cursor])
+                if (match == null) {
+                    remaining += lines[cursor]
+                    cursor++
+                    continue
+                }
+                val label = match.groupValues[1]
+                val body = mutableListOf<String>()
+                val firstLine = match.groupValues[2]
+                if (firstLine.isNotBlank()) body += firstLine
+                cursor++
+                while (cursor < lines.size) {
+                    val continuation = lines[cursor]
+                    when {
+                        continuation.isBlank() -> {
+                            // A blank line only stays inside the body while indented content follows.
+                            val next = lines.getOrNull(cursor + 1)
+                            if (next != null && next.length - next.trimStart().length >= 4 && next.isNotBlank()) {
+                                body += ""
+                                cursor++
+                            } else {
+                                break
+                            }
+                        }
+                        continuation.length - continuation.trimStart().length >= 4 -> {
+                            body += continuation.trimStart().removePrefix("    ").removePrefix("\t")
+                            cursor++
+                        }
+                        else -> break
+                    }
+                }
+                footnotes.definitions[label] = body.joinToString("\n")
+            }
+            return remaining
+        }
+
+        /**
+         * The `<section class="footnotes"><ol>` md4c's HTML renderer emits for every
+         * referenced definition, in first-reference order, with one backref per reference.
+         */
+        private fun footnoteDefinitionBlocks(): List<String> {
+            if (footnotes.references.isEmpty()) return emptyList()
+            val items = footnotes.definitionOrder.map { label ->
+                val refs = footnotes.references.getValue(label)
+                val id = refs.first()
+                val backrefs = refs.mapIndexed { index, _ ->
+                    """<a href="#fnref-$id-${index + 1}" class="footnote-backref">&#8617;</a>"""
+                }.joinToString(" ")
+                val body = footnotes.definitions[label].orEmpty()
+                val rendered = BlockRenderer(body.split('\n')).renderAll().joinToString("\n")
+                // role="doc-noteref" marks the definition a note target for the reader, matching
+                // what md4c's renderer is told to write.
+                "<li id=\"fn-$id\" role=\"doc-noteref\">\n$rendered\n$backrefs\n</li>"
+            }
+            return listOf("<section class=\"footnotes\">\n<ol>\n" + items.joinToString("\n") + "\n</ol>\n</section>")
+        }
+
+        /**
+         * Renders one `[^label]` reference: md4c's `<sup><a href="#fn-1" id="fnref-1-1">1</a></sup>`.
+         * Only labels with a definition become references; an undefined `[^label]` stays
+         * literal text, exactly as md4c's footnote extension leaves it.
+         */
+        private fun footnoteReference(label: String): String? {
+            if (!footnotes.definitions.containsKey(label)) return null
+            val refs = footnotes.references.getOrPut(label) { mutableListOf() }
+            val id = if (refs.isEmpty()) {
+                footnotes.definitionIds.getOrPut(label) {
+                    // Ids count first references, so the definition list below is emitted in
+                    // the order the document actually cites them.
+                    footnotes.definitionOrder += label
+                    footnotes.nextId++
+                }
+            } else {
+                footnotes.definitionIds.getValue(label)
+            }
+            refs += id
+            // role="doc-noteref" marks the reference a note link for the reader; md4c's
+            // renderer is told to add the same attribute while it writes these tags.
+            return """<sup><a href="#fn-$id" id="fnref-$id-${refs.size}" role="doc-noteref">$id</a></sup>"""
         }
 
         private fun peek(): String? = lines.getOrNull(index)
@@ -98,11 +228,9 @@ internal object SharedMarkdownConverter {
             // Fenced code block
             val fenceMatch = Regex("""^(`{3,}|~{3,})(.*)${'$'}""").find(trimmedStart)
             if (fenceMatch != null && indent < 4) {
-                val groups = fenceMatch.groups
-                val fenceStr = groups[1]?.value ?: ""
-                val fenceChar = fenceStr[0]
-                val fenceLength = fenceStr.length
-                val info = (groups[2]?.value ?: "").trim()
+                val fenceChar = fenceMatch.groupValues[1][0]
+                val fenceLength = fenceMatch.groupValues[1].length
+                val info = fenceMatch.groupValues[2].trim()
                 index++
                 val codeLines = mutableListOf<String>()
                 while (index < lines.size) {
@@ -128,9 +256,8 @@ internal object SharedMarkdownConverter {
             val atxMatch = Regex("""^(#{1,6})\s+(.*?)\s*#*\s*${'$'}""").find(trimmedStart)
             if (atxMatch != null && indent < 4) {
                 index++
-                val groups = atxMatch.groups
-                val level = (groups[1]?.value ?: "#").length
-                return renderHeading(level, renderInlines(groups[2]?.value ?: ""))
+                val level = atxMatch.groupValues[1].length
+                return renderHeading(level, renderInlines(atxMatch.groupValues[2]))
             }
 
             // Thematic break (checked before setext/list so "---" alone becomes an <hr>)
@@ -237,6 +364,10 @@ internal object SharedMarkdownConverter {
             }.joinToString("\n")
             return "<p>$content</p>"
         }
+
+        /** [renderInlines] with this scope's footnote references resolved. */
+        private fun renderInlines(source: String): String =
+            renderInlines(source) { label -> footnoteReference(label) }
 
         private fun renderHeading(level: Int, innerHtml: String): String {
             val slugSource = HtmlTagRegex.replace(innerHtml, "")
@@ -380,13 +511,11 @@ internal object SharedMarkdownConverter {
                 // Task list item
                 val taskMatch = Regex("""^\[( |x|X)\]\s+(.*)${'$'}""").find(contentFirst)
                 val taskCheckbox = taskMatch?.let {
-                    val groups = it.groups
-                    val checkChar = groups[1]?.value ?: " "
-                    val checked = checkChar == "x" || checkChar == "X"
+                    val checked = it.groupValues[1] == "x" || it.groupValues[1] == "X"
                     """<input type="checkbox" disabled=""${if (checked) " checked=\"\"" else ""} /> """
                 }
                 if (taskMatch != null) {
-                    contentFirst = taskMatch.groups[2]?.value ?: ""
+                    contentFirst = taskMatch.groupValues[2]
                 }
 
                 val nestedRenderer = BlockRenderer(rest.map { it })
@@ -404,8 +533,15 @@ internal object SharedMarkdownConverter {
         }
     }
 
-    /** Renders inline markdown (code spans, emphasis, links, images, autolinks, escapes). */
-    internal fun renderInlines(source: String): String {
+    /**
+     * Renders inline markdown (code spans, emphasis, links, images, autolinks, escapes).
+     * @param footnoteReference maps a `[^label]` label to its rendered reference, or null
+     *   when the label has no definition (the reference then stays literal text).
+     */
+    internal fun renderInlines(
+        source: String,
+        footnoteReference: (String) -> String? = { null },
+    ): String {
         var result = ""
         var cursor = 0
         val length = source.length
@@ -450,6 +586,20 @@ internal object SharedMarkdownConverter {
                         cursor++
                     }
                 }
+                char == '[' && cursor + 1 < length && source[cursor + 1] == '^' -> {
+                    // A footnote reference body carries no nested inline markdown, so the
+                    // first ']' closes it (`[^a.b]`, `[^1]`).
+                    val closingBracket = source.indexOf(']', cursor + 2)
+                    val label = if (closingBracket > cursor + 2) source.substring(cursor + 2, closingBracket) else ""
+                    val reference = label.takeIf { it.none(Char::isWhitespace) }?.let(footnoteReference)
+                    if (reference != null) {
+                        result += reference
+                        cursor = closingBracket + 1
+                    } else {
+                        result += escapeHtmlChar(char)
+                        cursor++
+                    }
+                }
                 char == '[' -> {
                     val link = parseLinkLike(source, cursor, isImage = false)
                     if (link != null) {
@@ -461,7 +611,7 @@ internal object SharedMarkdownConverter {
                         } else {
                             val titleAttribute = title?.let { """ title="${escapeAttribute(it)}"""" } ?: ""
                             result += """<a href="${escapeAttribute(safeDestination)}"$titleAttribute>""".trimEnd(' ', '"')
-                            result += renderInlines(text)
+                            result += renderInlines(text, footnoteReference)
                             result += "</a>"
                             cursor = endIndex
                         }
@@ -473,7 +623,7 @@ internal object SharedMarkdownConverter {
                 char == '<' -> {
                     val autolink = Regex("""^<(https?://[^ >]+)>""").find(source.substring(cursor))
                     if (autolink != null) {
-                        val url = autolink.groups[1]?.value ?: ""
+                        val url = autolink.groupValues[1]
                         result += """<a href="${escapeAttribute(url)}">${escapeHtml(url)}</a>"""
                         cursor += autolink.value.length
                     } else {
@@ -496,7 +646,7 @@ internal object SharedMarkdownConverter {
                     val matched = matchEmphasis(source, cursor, runLength, char)
                     if (matched != null) {
                         val (closeIndex, useStrong, closingRun) = matched
-                        val inner = renderInlines(source.substring(cursor + runLength, closeIndex))
+                        val inner = renderInlines(source.substring(cursor + runLength, closeIndex), footnoteReference)
                         val tag = if (useStrong) "strong" else "em"
                         result += "<$tag>$inner</$tag>"
                         cursor = closeIndex + closingRun
@@ -508,7 +658,7 @@ internal object SharedMarkdownConverter {
                 char == '~' && source.takeWhileFrom(cursor) { it == '~' }.length >= 2 -> {
                     val closing = source.indexOf("~~", cursor + 2)
                     if (closing >= 0) {
-                        result += "<del>${renderInlines(source.substring(cursor + 2, closing))}</del>"
+                        result += "<del>${renderInlines(source.substring(cursor + 2, closing), footnoteReference)}</del>"
                         cursor = closing + 2
                     } else {
                         result += escapeHtmlChar(char)
@@ -637,12 +787,8 @@ internal object SharedMarkdownConverter {
 
     private fun splitDestinationAndTitle(inside: String): Pair<String, String?> {
         val titleMatch = Regex("""^(.*?)[ \t]+["']([^"']*)["']\s*${'$'}""").find(inside)
-        if (titleMatch != null) {
-            val groups = titleMatch.groups
-            val dest = groups[1]?.value ?: ""
-            if (dest.isNotBlank()) {
-                return dest.trim().trim('<', '>') to (groups[2]?.value)
-            }
+        if (titleMatch != null && titleMatch.groupValues[1].isNotBlank()) {
+            return titleMatch.groupValues[1].trim().trim('<', '>') to titleMatch.groupValues[2]
         }
         return inside.trim().trim('<', '>') to null
     }

@@ -49,4 +49,25 @@
     <string name="delete_all_data">എല്ലാ വിവരങ്ങളും മായ്ച്ചു കളയുക</string>
     <string name="nav_home">പ്രധാന പേജ്</string>
     <string name="nav_library">ലൈബ്രറി</string>
+
+    <!-- 1.0.62 -->
+    <string name="wb_up_close">അടയ്ക്കുക</string>
+    <string name="wb_lbl_search">തിരയുക</string>
+    <string name="home_tabs_close_all">എല്ലാ ടാബുകളും അടയ്ക്കുക</string>
+    <string name="wb_ui_008">തിരികെ</string>
+    <string name="wb_ui_044">റദ്ദാക്കുക</string>
+    <string name="wb_up_rename">പേര് മാറ്റുക</string>
+    <string name="wb_up_delete">ഡിലീറ്റ് ചെയ്യുക</string>
+    <string name="wb_lib_author">രചയിതാവ്</string>
+    <string name="wb_picker_apply">നടപ്പിലാക്കുക</string>
+    <string name="wb_bk_back">തിരികെ</string>
+    <string name="wb_bk_select_all">എല്ലാം തിരഞ്ഞെടുക്കുക</string>
+    <string name="wb_ann_save">സംരക്ഷിക്കുക</string>
+    <string name="wb_ann_add">ചേർക്കുക</string>
+    <string name="wb_lbl_file_information">ഫയൽ വിവരങ്ങൾ</string>
+    <string name="wb_flt_clear">മായ്ക്കുക</string>
+    <string name="wb_about_author">രചയിതാവ്</string>
+    <string name="wb_up_source_opds">ഉറവിടം: OPDS സ്ട്രീം</string>
+    <string name="wb_up_select_all">എല്ലാം തിരഞ്ഞെടുക്കുക</string>
+    <string name="wb_up_author">രചയിതാവ്</string>
 </resources>

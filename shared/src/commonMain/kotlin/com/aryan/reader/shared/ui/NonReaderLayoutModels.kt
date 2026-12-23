@@ -13,11 +13,14 @@ import com.aryan.reader.shared.ShelfType
 import com.aryan.reader.shared.SortOrder
 import com.aryan.reader.shared.SyncedFolder
 import com.aryan.reader.shared.isOpdsStream
+import com.aryan.reader.shared.isDerivedReflowBookId
 import com.aryan.reader.shared.applyLibraryFilters
 import com.aryan.reader.shared.filterBySearch
 import com.aryan.reader.shared.progressPercentValue
+import com.aryan.reader.shared.search.SharedGlobalSearchBookResult
 import com.aryan.reader.shared.sortBooks
 import com.aryan.reader.shared.toHomeScreenModel
+import com.aryan.reader.shared.withPinnedFirst
 
 enum class SharedAppToolAction {
     SETTINGS,
@@ -85,36 +88,52 @@ internal fun mobileLibraryBooksState(
 }
 
 /**
- * Native iOS folder scans identify books by bookmark name, while the folder
- * configuration retains a stable URI-like identifier. Accept legacy URI
- * selections and normalize them to the identity stored on iOS books.
+ * Canonical folder-filter identity for a synced folder.
+ *
+ * Android is the benchmark: its `SharedMobileLibraryFilterDialog` stores
+ * `folder.uriString`, and Android books carry that same string in
+ * `BookItem.sourceFolder`. So `uriString` is what gets written.
+ *
+ * The alias exists because iOS native folder scans record a book's
+ * `sourceFolder` as the folder *name*, so a selection written by one platform
+ * must still match books produced by the other. Rather than keep two dialogs
+ * with two storage models, matching accepts either spelling (see
+ * `LibraryFilters.matchesFolderSelection`) and legacy name-based selections
+ * are normalized on the way in.
  */
-internal fun LibraryFilters.withIosFolderFilterIdentities(
+internal fun SyncedFolder.filterAliases(): Set<String> =
+    setOf(uriString, name)
+
+/**
+ * Folder-filter selections, with legacy name-based entries rewritten to the
+ * canonical `uriString` so a stored selection survives a platform change.
+ */
+internal fun LibraryFilters.withCanonicalFolderFilterIdentities(
     folders: List<SyncedFolder>,
 ): LibraryFilters {
     if (sourceFolders.isEmpty()) return this
-    val namesByUri = folders.associate { it.uriString to it.name }
-    return copy(sourceFolders = sourceFolders.mapTo(linkedSetOf()) { namesByUri[it] ?: it })
+    val uriByName = folders.associate { it.name to it.uriString }
+    return copy(sourceFolders = sourceFolders.mapTo(linkedSetOf()) { uriByName[it] ?: it })
 }
 
-internal fun LibraryFilters.toggleIosFolderFilter(
+/** Selects [folder] if absent, deselects it if already selected under either spelling. */
+internal fun LibraryFilters.toggleFolderFilter(
     folder: SyncedFolder,
 ): LibraryFilters {
-    val aliases = setOf(folder.uriString, folder.name)
+    val aliases = folder.filterAliases()
     val selected = sourceFolders.any { it in aliases }
     return copy(
         sourceFolders = if (selected) {
             sourceFolders - aliases
         } else {
-            (sourceFolders - aliases) + folder.name
+            (sourceFolders - aliases) + folder.uriString
         }
     )
 }
 
-/** Clears either persisted representation of an iOS folder filter when that folder is removed. */
-internal fun LibraryFilters.withoutIosFolderFilter(folder: SyncedFolder): LibraryFilters {
-    val aliases = setOf(folder.uriString, folder.name)
-    return copy(sourceFolders = sourceFolders - aliases)
+/** Clears either persisted representation of a filter when that folder is removed. */
+internal fun LibraryFilters.withoutFolderFilter(folder: SyncedFolder): LibraryFilters {
+    return copy(sourceFolders = sourceFolders - folder.filterAliases())
 }
 
 /** Android-style source presentation without exposing an iOS app-container path. */
@@ -130,21 +149,23 @@ internal fun mobileBookInfoDisplayLocation(
 
 /** Rebuilds iOS Library results from raw books using Android's projection order. */
 internal fun SharedReaderScreenState.visibleIosLibraryBooks(): List<BookItem> {
-    val effectiveFilters = libraryFilters.withIosFolderFilterIdentities(syncedFolders)
+    // Selections are stored as Android's uriString; iOS books carry the folder
+    // name, so the alias map lets one selection match both. Normalizing on the
+    // way in rewrites any legacy name-based selection to the canonical uriString.
+    val effectiveFilters = libraryFilters.withCanonicalFolderFilterIdentities(syncedFolders)
     val sorted = sortBooks(
         applyLibraryFilters(
-            filterBySearch(rawLibraryBooks, searchQuery),
-            effectiveFilters,
+            books = filterBySearch(
+                rawLibraryBooks.filterNot { it.id.isDerivedReflowBookId() },
+                searchQuery,
+            ),
+            filters = effectiveFilters,
+            folderAliases = syncedFolders.associate { it.name to it.uriString },
         ),
         sortOrder,
     )
     if (pinnedLibraryBookIds.isEmpty()) return sorted
-    return sorted.withIndex()
-        .sortedWith(
-            compareByDescending<IndexedValue<BookItem>> { it.value.id in pinnedLibraryBookIds }
-                .thenBy { it.index }
-        )
-        .map { it.value }
+    return sorted.withPinnedFirst(pinnedLibraryBookIds) { it.id }
 }
 
 /** Android's shelves landing page contains manual shelves and root folders only. */
@@ -376,11 +397,13 @@ data class NonReaderHomeLayoutModel(
 )
 
 internal fun SharedReaderScreenState.mobileRecentBooks(): List<BookItem> {
-    val sorted = sortBooks(rawLibraryBooks.filter { it.isRecent }, SortOrder.RECENT)
+    val sorted = sortBooks(
+        rawLibraryBooks.filter { it.isRecent && !it.id.isDerivedReflowBookId() },
+        SortOrder.RECENT,
+    )
     val pinned = sorted.filter { it.id in pinnedHomeBookIds }
     val unpinned = sorted.filterNot { it.id in pinnedHomeBookIds }
-    return (pinned + unpinned)
-        .take(if (recentFilesLimit > 0) recentFilesLimit else Int.MAX_VALUE)
+    return pinned + unpinned
 }
 
 fun SharedReaderScreenState.toNonReaderHomeLayoutModel(): NonReaderHomeLayoutModel {
@@ -436,7 +459,7 @@ private val LibraryFileTypeGroupTemplates = listOf(
     NonReaderLibraryFileTypeGroup(
         titleKey = "desktop_file_type_group_documents",
         titleFallback = "Documents",
-        fileTypes = listOf(FileType.PDF, FileType.PPTX, FileType.DOCX, FileType.ODT, FileType.FODT)
+        fileTypes = listOf(FileType.PDF, FileType.PPTX, FileType.DOCX, FileType.DOC, FileType.ODT, FileType.FODT)
     ),
     NonReaderLibraryFileTypeGroup(
         titleKey = "desktop_file_type_group_text_web",
@@ -601,11 +624,45 @@ private fun SharedReaderScreenState.organizationBooks(): List<BookItem> {
         .distinctBy { it.id }
 }
 
-private fun LibraryFilters.activeFilterCount(): Int {
+/**
+ * Number of advanced-filter facets the user has actively set, for the
+ * "filters (N)" badge. Android parity (`UnifiedLibraryScreen.kt`).
+ */
+fun LibraryFilters.activeFilterCount(): Int {
     return fileTypes.size +
         sourceFolders.size +
         tagIds.size +
         if (readStatus == ReadStatusFilter.ALL) 0 else 1
+}
+
+/**
+ * Matches a single [BookItem] against the unified-library progress filter and a
+ * free-text query, ignoring the advanced-filter facets and sort order.
+ *
+ * Split out of [mobileUnifiedLibraryBooks] so hosts that apply
+ * `applyLibraryFilters` / `sortBooks` themselves reuse one predicate instead of
+ * re-implementing it (Android `UnifiedLibraryScreen.kt`).
+ */
+fun BookItem.matchesMobileUnifiedLibraryFilter(
+    filter: MobileUnifiedLibraryFilter,
+    normalizedQuery: String
+): Boolean {
+    // Deliberately the raw float, not progressPercentValue(): rounding would
+    // move the 0.01f..<100f reading band and the >=100f finished edge.
+    // Fork: a comic closed on its first pages still counts as unread.
+    val progress = com.aryan.reader.shared.readingStatusProgress(type, progressPercentage)
+    val matchesFilter = when (filter) {
+        MobileUnifiedLibraryFilter.ALL -> true
+        MobileUnifiedLibraryFilter.READING -> progress in 0.01f..<100f
+        MobileUnifiedLibraryFilter.FINISHED -> progress >= 100f
+        MobileUnifiedLibraryFilter.UNREAD -> progress <= 0f
+    }
+    return matchesFilter && (
+        normalizedQuery.isBlank() ||
+            listOf(displayName, title, author).any {
+                it?.contains(normalizedQuery, ignoreCase = true) == true
+            }
+        )
 }
 enum class MobileUnifiedLibraryFilter {
     ALL,
@@ -620,9 +677,14 @@ enum class MobileUnifiedLibrarySection(val persistedValue: Int) {
     FOLDERS(2),
     CATALOGS(3),
     AUDIOBOOKS(4),
-    COLLECTION(5);
+    // Fork: stored as 5 on existing installs, so upstream's later TAGS takes the next value.
+    COLLECTION(5),
+    TAGS(6);
 
     companion object {
+        /** Highest value ever persisted; saved-section restore clamps to this. */
+        val MAX_PERSISTED_VALUE: Int = entries.maxOf { it.persistedValue }
+
         fun fromPersisted(value: Int): MobileUnifiedLibrarySection =
             entries.firstOrNull { it.persistedValue == value } ?: HOME
     }
@@ -634,28 +696,58 @@ internal fun mobileUnifiedLibraryBooks(
     query: String,
     libraryFilters: LibraryFilters = LibraryFilters(),
     sortOrder: SortOrder = SortOrder.RECENT,
+    folderAliases: Map<String, String> = emptyMap(),
+    /** Pinned books lead the list; see [withPinnedFirst]. */
+    pinnedBookIds: Set<String> = emptySet(),
+    /**
+     * Inside-file content matches for the current query, best-first. Unioned
+     * after metadata hits only when [searchInsideFiles] is true; otherwise
+     * ignored so metadata-only behavior is byte-identical.
+     */
+    searchInsideFiles: Boolean = false,
+    contentSearchResults: List<SharedGlobalSearchBookResult> = emptyList(),
 ): List<BookItem> {
     val normalizedQuery = query.trim()
-    val filteredBooks = applyLibraryFilters(books, libraryFilters)
-        .filter { book ->
-            val progress = book.progressPercentage ?: 0f
-            val matchesFilter = when (filter) {
-                MobileUnifiedLibraryFilter.ALL -> true
-                MobileUnifiedLibraryFilter.READING -> progress in 0.01f..<100f
-                MobileUnifiedLibraryFilter.FINISHED -> progress >= 100f
-                MobileUnifiedLibraryFilter.UNREAD -> progress <= 0f
-            }
-            matchesFilter && (
-                normalizedQuery.isBlank() ||
-                    listOf(book.displayName, book.title, book.author).any {
-                        it?.contains(normalizedQuery, ignoreCase = true) == true
-                    }
-                )
+    val preFiltered = applyLibraryFilters(
+        books.filterNot { it.id.isDerivedReflowBookId() },
+        libraryFilters,
+        folderAliases,
+    )
+    val metadataBooks = preFiltered
+        .filter { it.matchesMobileUnifiedLibraryFilter(filter, normalizedQuery) }
+    val ordered = if (!searchInsideFiles || normalizedQuery.isBlank() || contentSearchResults.isEmpty()) {
+        sortBooks(metadataBooks, sortOrder)
+    } else {
+        // Content-only books join metadata hits but still respect the active
+        // status filter (blank query = filter check without text matching).
+        // Relevance wins inside this group: best content match first, otherwise a
+        // strong hit sits below a book the user merely opened last.
+        val metadataIds = metadataBooks.mapTo(mutableSetOf()) { it.id }
+        val contentOnly = contentSearchResults
+            .filter { it.bookId !in metadataIds }
+        sortBooks(metadataBooks, sortOrder) +
+            contentOnly.mapNotNull { result ->
+                preFiltered.firstOrNull {
+                    it.id == result.bookId && it.matchesMobileUnifiedLibraryFilter(filter, "")
                 }
-    return sortBooks(filteredBooks, sortOrder)
+            }
+    }
+    return ordered.withPinnedFirst(pinnedBookIds) { it.id }
 }
 
-internal fun mobileUnifiedContinueReadingBook(books: List<BookItem>): BookItem? =
-    books.filter { (it.progressPercentage ?: 0f) in 0.01f..<100f }
+/**
+ * Picks the "Continue reading" card: the book the reader touched last.
+ *
+ * Progress is deliberately not part of the choice. The card used to rank only books that were
+ * "partway through", so opening a new book left the card pointing at an older one, and a book
+ * opened at 0% could never become the card at all - the reader pressed a book, came home, and the
+ * strip still advertised something else. "Continue" means *pick up what you were just in*: the
+ * newest activity timestamp wins, whatever its progress. A finished book is still the last thing
+ * that was read, and the card's own progress badge says so.
+ *
+ * `timestamp` is the reader's last-activity stamp: opening a book bumps it (`addFileToRecent`),
+ * and so does saving a reading position, so it already orders books the way a reader expects.
+ */
+fun mobileUnifiedContinueReadingBook(books: List<BookItem>): BookItem? =
+    books.filterNot { it.id.isDerivedReflowBookId() }
         .maxByOrNull { maxOf(it.readingPositionModifiedTimestamp, it.timestamp) }
-        ?: books.maxByOrNull { it.timestamp }

@@ -34,12 +34,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,7 +60,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -72,6 +71,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +109,13 @@ import com.aryan.reader.shared.pdf.SharedPdfAnnotationComment
 import com.aryan.reader.shared.pdf.pdfCommentChildren
 import com.aryan.reader.shared.pdf.visiblePdfAnnotationComments
 import com.aryan.reader.shared.pdf.withoutPdfCommentThread
+import com.aryan.reader.shared.readerPaletteSwatchColor
+import com.aryan.reader.shared.ui.readerColorWheelBackground
+import com.aryan.reader.shared.ui.sharedMobileAnnotationSheetInsets
+import com.aryan.reader.shared.ui.SharedReaderNoteAutosave
+import com.aryan.reader.shared.ui.debugMarketingHighlightColorOrNull
+import com.aryan.reader.shared.ui.sharedMobileAnnotationSheetImeVisible
+import com.aryan.reader.shared.ui.sharedMobileAnnotationSheetLayout
 import timber.log.Timber
 import java.text.DateFormat
 import java.util.Date
@@ -154,6 +162,14 @@ data class PdfUserHighlight(
         colorArgb?.let { return Color(it) }
         return color.color
     }
+
+    /**
+     * The colour the reader paints. Unlike [resolvedColor], this honours the
+     * debug marketing override, so screenshots can be recoloured while an
+     * export still writes the user's real annotation colours.
+     */
+    fun displayColor(customHighlightColors: Map<PdfHighlightColor, Color> = emptyMap()): Color =
+        debugMarketingHighlightColorOrNull() ?: resolvedColor(customHighlightColors)
 }
 
 internal data class CustomPdfMenuState(
@@ -192,6 +208,20 @@ internal suspend fun findWordBoundaries(
     initialCharIndex: Int,
     pageCharCount: Int
 ): Pair<Int, Int>? {
+    // One windowed text fetch replaces the per-character PDFium calls that made
+    // long-press selection wait on the global lock once per letter.
+    val windowed = PdfTextSelectionEngine.wordBoundariesFromTextWindows(
+        pageCharCount = pageCharCount,
+        initialCharIndex = initialCharIndex,
+        fetchText = { startIndex, count ->
+            val text = textPage.textPageGetText(startIndex, count)
+            if (text != null && text.length == count) text else null
+        }
+    )
+    if (windowed != null) return windowed.start to windowed.end
+
+    // Fallback covers platforms/pages whose text slices do not line up with
+    // character indices (for example surrogate pairs) and non-selectable taps.
     return PdfTextSelectionEngine.wordBoundariesSuspending(
         pageCharCount = pageCharCount,
         initialCharIndex = initialCharIndex,
@@ -404,15 +434,12 @@ internal fun PdfSelectionMenuPopup(
                                     })
                         }
                         if (onPaletteClick != null) {
-                            val rainbowColors = listOf(
-                                Color.Red, Color.Magenta, Color.Blue, Color.Cyan, Color.Green, Color.Yellow, Color.Red
-                            )
                             Box(
                                 modifier = Modifier
                                     .padding(horizontal = 4.dp)
                                     .size(28.dp)
                                     .clip(CircleShape)
-                                    .background(Brush.sweepGradient(rainbowColors))
+                                    .then(readerColorWheelBackground())
                                     .clickable { onPaletteClick() },
                                 contentAlignment = Alignment.Center
                             ) {}
@@ -545,6 +572,12 @@ internal sealed class TtsHighlightData {
     data class Ocr(val text: String) : TtsHighlightData()
 }
 
+/** The PDF page after [lastPlayedPage], or null when the document has ended. */
+internal fun resolveNextPdfTtsPage(lastPlayedPage: Int, totalPages: Int): Int? {
+    if (totalPages <= 0) return null
+    return (lastPlayedPage + 1).takeIf { it in 0 until totalPages }
+}
+
 internal fun preprocessTextForTts(rawText: String): ProcessedText {
     return PdfTextProcessing.preprocessForTts(rawText)
 }
@@ -575,7 +608,7 @@ fun PdfHighlightColorRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         PdfHighlightColor.entries.forEach { colorEnum ->
-            val displayColor = customHighlightColors[colorEnum] ?: colorEnum.color
+            val displayColor = readerPaletteSwatchColor(customHighlightColors[colorEnum] ?: colorEnum.color)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -602,15 +635,12 @@ fun PdfHighlightColorRow(
         }
 
         if (onPaletteClick != null) {
-            val rainbowColors = listOf(
-                Color.Red, Color.Magenta, Color.Blue, Color.Cyan, Color.Green, Color.Yellow, Color.Red
-            )
             Box(
                 modifier = Modifier
                     .padding(horizontal = 6.dp)
                     .size(32.dp)
                     .clip(CircleShape)
-                    .background(Brush.sweepGradient(rainbowColors))
+                    .then(readerColorWheelBackground())
                     .clickable { onPaletteClick() },
                 contentAlignment = Alignment.Center
             ) {}
@@ -684,7 +714,9 @@ fun PdfAnnotationBottomSheet(
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var noteText by remember { mutableStateOf(highlight.note ?: "") }
+    // Keyed on the highlight: without the key, opening the sheet for a second highlight reused the
+    // first one's draft, because this composable's call site is the same for every highlight.
+    var noteText by remember(highlight.id) { mutableStateOf(highlight.note ?: "") }
     var comments by remember(highlight.id) { mutableStateOf(highlight.comments) }
     var selectedSection by remember(highlight.id) { mutableStateOf(PdfAnnotationSheetSection.NOTE) }
     var commentText by remember(highlight.id) { mutableStateOf("") }
@@ -704,189 +736,250 @@ fun PdfAnnotationBottomSheet(
         onUpdate(noteText, nextComments)
     }
 
+    // Draft autosave (#609): the sheet commits the note while the user types and on every dismissal
+    // path, so a swipe-down or a back press can no longer take the note with it. `onSave` is treated
+    // as "persist" for that purpose, which is why the host no longer closes on it.
+    val scope = rememberCoroutineScope()
+    val commitNote by rememberUpdatedState<(String) -> Unit> { text -> onSave(text, comments) }
+    val autosave = remember(highlight.id) {
+        SharedReaderNoteAutosave(
+            scope = scope,
+            initialText = highlight.note.orEmpty(),
+            commit = { commitNote(it) }
+        )
+    }
+    val dismissWithFlush: () -> Unit = {
+        autosave.flush(noteText)
+        onDismiss()
+    }
+    // Delete/Done are the only part of the editor that steps aside while the keyboard is up; the
+    // styling rows, the snippet, the tools and the note field keep the resting layout (see
+    // `sharedMobileAnnotationSheetLayout`). Nothing depends on the row: the note is committed as it
+    // is typed and on dismissal, and it returns when the keyboard closes.
+    val isImeVisible = sharedMobileAnnotationSheetImeVisible()
+    val annotationLayout = sharedMobileAnnotationSheetLayout(isImeVisible)
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismissWithFlush,
         sheetState = sheetState,
         containerColor = effectiveBg,
         contentColor = effectiveText,
-        contentWindowInsets = { WindowInsets.navigationBars }
+        // The IME inset must be exposed to the sheet's own dialog window, which Material3 creates
+        // with `decorFitsSystemWindows = false` and which therefore never resizes for the keyboard.
+        // With `navigationBars` alone the note field stayed behind the IME (issue #626).
+        contentWindowInsets = { sharedMobileAnnotationSheetInsets() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp)
+                // Pads with the IME inset exposed above, so the field clears the keyboard even if
+                // Material3 stops padding its own sheet window.
+                .imePadding()
         ) {
-            val displayColor = highlight.resolvedColor(customHighlightColors)
-
-            PdfHighlightStyleRow(
-                selectedStyle = highlight.style,
-                onStyleSelect = {
-                    savePreferredPdfHighlightStyle(context, it)
-                    onStyleChange(it)
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            PdfHighlightColorRow(
-                selectedColor = highlight.color,
-                customHighlightColors = customHighlightColors,
-                onColorSelect = onColorChange,
-                onPaletteClick = onPaletteClick,
-                modifier = Modifier.padding(bottom = 16.dp)
-            )
-
-            Surface(
-                color = displayColor.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, displayColor.copy(alpha = 0.3f)),
-                modifier = Modifier.fillMaxWidth()
+            // Scrollable body, pinned actions. Everything in one non-scrollable Column is what let
+            // the keyboard squeeze the note field and the Done button out of the sheet: Compose
+            // measures a Column's children with the height that is left, so the rows at the bottom
+            // were the ones measured to nothing.
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 16.dp)
             ) {
-                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                    Box(modifier = Modifier.width(6.dp).fillMaxHeight().background(displayColor))
-                    Text(
-                        text = "\"${highlight.text}\"",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                        color = effectiveText.copy(alpha = 0.9f),
-                        modifier = Modifier.padding(16.dp)
+                val displayColor = highlight.displayColor(customHighlightColors)
+
+                PdfHighlightStyleRow(
+                    selectedStyle = highlight.style,
+                    onStyleSelect = {
+                        savePreferredPdfHighlightStyle(context, it)
+                        onStyleChange(it)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                PdfHighlightColorRow(
+                    selectedColor = highlight.color,
+                    customHighlightColors = customHighlightColors,
+                    onColorSelect = onColorChange,
+                    onPaletteClick = onPaletteClick,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+
+                Surface(
+                    color = displayColor.copy(alpha = 0.1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, displayColor.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                        Box(modifier = Modifier.width(6.dp).fillMaxHeight().background(displayColor))
+                        Text(
+                            text = "\"${highlight.text}\"",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            color = effectiveText.copy(alpha = 0.9f),
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    PdfBottomSheetToolButton(icon = R.drawable.copy, label = stringResource(R.string.action_copy), effectiveText = effectiveText, onClick = onCopy)
+                    PdfBottomSheetToolButton(icon = R.drawable.dictionary, label = stringResource(R.string.label_dict), effectiveText = effectiveText, onClick = onDictionary)
+                    PdfBottomSheetToolButton(icon = R.drawable.translate, label = stringResource(R.string.action_translate), effectiveText = effectiveText, onClick = onTranslate)
+                    PdfBottomSheetToolButton(icon = R.drawable.search, label = stringResource(R.string.action_search), effectiveText = effectiveText, onClick = onSearch)
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                PdfAnnotationSheetTabs(
+                    selectedSection = selectedSection,
+                    commentCount = comments.count { it.contents.isNotBlank() },
+                    effectiveText = effectiveText,
+                    onSectionChange = { selectedSection = it }
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                if (selectedSection == PdfAnnotationSheetSection.COMMENTS) {
+                    PdfHighlightCommentsEditor(
+                        comments = comments,
+                        commentText = commentText,
+                        commentAuthor = commentAuthor,
+                        replyTargetId = replyTargetId,
+                        editingCommentId = editingCommentId,
+                        effectiveText = effectiveText,
+                        onCommentTextChange = { commentText = it },
+                        onCommentAuthorChange = { commentAuthor = it },
+                        onReply = {
+                            editingCommentId = null
+                            replyTargetId = it.id
+                            commentText = ""
+                        },
+                        onCancelReply = { replyTargetId = null },
+                        onEdit = { comment ->
+                            editingCommentId = comment.id
+                            replyTargetId = null
+                            commentText = comment.contents
+                            commentAuthor = comment.author.ifBlank { DEFAULT_SHARED_PDF_COMMENT_AUTHOR }
+                        },
+                        onCancelEdit = {
+                            editingCommentId = null
+                            commentText = ""
+                        },
+                        onDelete = { comment ->
+                            val nextComments = comments.withoutPdfCommentThread(comment.id)
+                            persistComments(nextComments)
+                            if (replyTargetId != null && (replyTargetId == comment.id || nextComments.none { it.id == replyTargetId })) {
+                                replyTargetId = null
+                            }
+                            if (editingCommentId != null && (editingCommentId == comment.id || nextComments.none { it.id == editingCommentId })) {
+                                editingCommentId = null
+                                commentText = ""
+                            }
+                        },
+                        onAddComment = {
+                            val contents = commentText.trim()
+                            if (contents.isNotBlank()) {
+                                val now = System.currentTimeMillis()
+                                val author = commentAuthor.trim().ifBlank { DEFAULT_SHARED_PDF_COMMENT_AUTHOR }
+                                val nextComments = if (editingCommentId != null) {
+                                    comments.map { comment ->
+                                        if (comment.id == editingCommentId) {
+                                            comment.copy(
+                                                author = author,
+                                                contents = contents,
+                                                modifiedAt = now
+                                            )
+                                        } else {
+                                            comment
+                                        }
+                                    }
+                                } else {
+                                    comments + SharedPdfAnnotationComment(
+                                        id = UUID.randomUUID().toString(),
+                                        parentId = replyTargetId,
+                                        author = author,
+                                        contents = contents,
+                                        createdAt = now,
+                                        modifiedAt = now
+                                    )
+                                }
+                                persistComments(nextComments)
+                                commentText = ""
+                                replyTargetId = null
+                                editingCommentId = null
+                            }
+                        }
                     )
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                PdfBottomSheetToolButton(icon = R.drawable.copy, label = stringResource(R.string.action_copy), effectiveText = effectiveText, onClick = onCopy)
-                PdfBottomSheetToolButton(icon = R.drawable.dictionary, label = stringResource(R.string.label_dict), effectiveText = effectiveText, onClick = onDictionary)
-                PdfBottomSheetToolButton(icon = R.drawable.translate, label = stringResource(R.string.action_translate), effectiveText = effectiveText, onClick = onTranslate)
-                PdfBottomSheetToolButton(icon = R.drawable.search, label = stringResource(R.string.action_search), effectiveText = effectiveText, onClick = onSearch)
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            PdfAnnotationSheetTabs(
-                selectedSection = selectedSection,
-                commentCount = comments.count { it.contents.isNotBlank() },
-                effectiveText = effectiveText,
-                onSectionChange = { selectedSection = it }
-            )
-
-            Spacer(Modifier.height(12.dp))
-
+            // Pinned below the scrolling body like the EPUB sheet: the keyboard may shrink the sheet,
+            // but it can neither scroll the note field out of the editor nor grow it over the styling
+            // rows above it.
             if (selectedSection == PdfAnnotationSheetSection.NOTE) {
                 OutlinedTextField(
                     value = noteText,
-                    onValueChange = { noteText = it },
+                    onValueChange = {
+                        noteText = it
+                        autosave.onTextChanged(it)
+                    },
                     placeholder = { Text(stringResource(R.string.placeholder_add_note), color = effectiveText.copy(alpha = 0.5f)) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
-                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = 16.dp)
+                        .heightIn(min = 100.dp),
+                    maxLines = annotationLayout.noteFieldMaxLines,
                     colors = pdfAnnotationTextFieldColors(effectiveText),
                     shape = RoundedCornerShape(12.dp)
                 )
-            } else {
-                PdfHighlightCommentsEditor(
-                    comments = comments,
-                    commentText = commentText,
-                    commentAuthor = commentAuthor,
-                    replyTargetId = replyTargetId,
-                    editingCommentId = editingCommentId,
-                    effectiveText = effectiveText,
-                    onCommentTextChange = { commentText = it },
-                    onCommentAuthorChange = { commentAuthor = it },
-                    onReply = {
-                        editingCommentId = null
-                        replyTargetId = it.id
-                        commentText = ""
-                    },
-                    onCancelReply = { replyTargetId = null },
-                    onEdit = { comment ->
-                        editingCommentId = comment.id
-                        replyTargetId = null
-                        commentText = comment.contents
-                        commentAuthor = comment.author.ifBlank { DEFAULT_SHARED_PDF_COMMENT_AUTHOR }
-                    },
-                    onCancelEdit = {
-                        editingCommentId = null
-                        commentText = ""
-                    },
-                    onDelete = { comment ->
-                        val nextComments = comments.withoutPdfCommentThread(comment.id)
-                        persistComments(nextComments)
-                        if (replyTargetId != null && (replyTargetId == comment.id || nextComments.none { it.id == replyTargetId })) {
-                            replyTargetId = null
-                        }
-                        if (editingCommentId != null && (editingCommentId == comment.id || nextComments.none { it.id == editingCommentId })) {
-                            editingCommentId = null
-                            commentText = ""
-                        }
-                    },
-                    onAddComment = {
-                        val contents = commentText.trim()
-                        if (contents.isNotBlank()) {
-                            val now = System.currentTimeMillis()
-                            val author = commentAuthor.trim().ifBlank { DEFAULT_SHARED_PDF_COMMENT_AUTHOR }
-                            val nextComments = if (editingCommentId != null) {
-                                comments.map { comment ->
-                                    if (comment.id == editingCommentId) {
-                                        comment.copy(
-                                            author = author,
-                                            contents = contents,
-                                            modifiedAt = now
-                                        )
-                                    } else {
-                                        comment
-                                    }
-                                }
-                            } else {
-                                comments + SharedPdfAnnotationComment(
-                                    id = UUID.randomUUID().toString(),
-                                    parentId = replyTargetId,
-                                    author = author,
-                                    contents = contents,
-                                    createdAt = now,
-                                    modifiedAt = now
-                                )
-                            }
-                            persistComments(nextComments)
-                            commentText = ""
-                            replyTargetId = null
-                            editingCommentId = null
-                        }
-                    }
-                )
             }
 
-            Spacer(Modifier.height(24.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = onDelete,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer
-                    )
+            // Pinned outside the scrolling body, so Done is never the row the keyboard hides... and
+            // hidden outright while the keyboard is open, the one thing it takes away.
+            if (annotationLayout.bottomActionsVisible) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .padding(top = 8.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_delete))
-                }
-                Button(
-                    onClick = { onSave(noteText, comments) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Text(stringResource(R.string.action_done))
+                    Button(
+                        onClick = {
+                            // Drop the draft first: a pending commit would write the note back onto
+                            // the highlight this button just deleted.
+                            autosave.discard()
+                            onDelete()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_delete))
+                    }
+                    Button(
+                        onClick = dismissWithFlush,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Text(stringResource(R.string.action_done))
+                    }
                 }
             }
         }

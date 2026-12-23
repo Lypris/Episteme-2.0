@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
@@ -79,8 +80,8 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.aryan.reader.shared.ui.whitebear.DropdownMenu
+import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import com.aryan.reader.shared.ui.whitebear.FilledIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -169,7 +170,10 @@ import com.aryan.reader.shared.pdf.SharedPdfAnnotationDefaults
 import com.aryan.reader.shared.pdf.SharedPdfInkRenderer
 import com.aryan.reader.pdf.resolveEraserStrokeWidth
 import com.aryan.reader.pdf.calculateTextBoxChromeLayout
-import com.aryan.reader.shared.pdf.sharedPdfInkStrokeConsumesMove
+import com.aryan.reader.shared.pdf.sharedPdfInkEventTimeOrigin
+import com.aryan.reader.shared.pdf.sharedPdfInkSamplesForChange
+import com.aryan.reader.shared.pdf.SHARED_PDF_INK_MIN_SAMPLE_DISTANCE_PX
+import com.aryan.reader.shared.pdf.SharedPdfInkSample
 import com.aryan.reader.shared.pdf.sharedPdfIsInkDownAllowed
 import com.aryan.reader.shared.pdf.sharedPdfIsEraserOverride
 import com.aryan.reader.shared.sharedPdfStylusBarrelPressed
@@ -181,6 +185,7 @@ import com.aryan.reader.shared.pdf.PdfPageBounds
 import com.aryan.reader.shared.pdf.PdfPagePoint
 import com.aryan.reader.shared.pdf.RealisticPdfPageTurnAnimationSpec
 import com.aryan.reader.shared.pdf.pdfPaginatedPagePaperColor
+import com.aryan.reader.shared.pdf.pdfPaginatedViewerBackgroundColor
 import com.aryan.reader.shared.pdf.shouldPlayRealisticPdfPageTurn
 import com.aryan.reader.shared.pdf.pdfPagerTurnStackOrder
 import com.aryan.reader.shared.pdf.sharedPdfSnapHighlighterPoint
@@ -240,6 +245,8 @@ import com.aryan.reader.shared.generated.resources.grey_wash_wall
 import com.aryan.reader.shared.generated.resources.light_veneer
 import com.aryan.reader.shared.generated.resources.retina_wood
 import com.aryan.reader.shared.generated.resources.retro_intro
+import com.aryan.reader.shared.LocalEInkDisplay
+import com.aryan.reader.shared.LocalEInkImageColorFilter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -250,6 +257,7 @@ import org.jetbrains.compose.resources.imageResource
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
 
+@Composable
 internal fun sharedMobilePdfThumbnailColorFilter(
     theme: ReaderTheme,
     reverseColorMode: PdfReverseColorMode = PdfReverseColorMode.RGB,
@@ -267,9 +275,10 @@ internal fun sharedMobilePdfThumbnailBlendMode(theme: ReaderTheme): BlendMode {
 
 @Composable
 internal fun sharedMobilePdfViewerBackground(theme: ReaderTheme, displayMode: PdfDisplayMode): Color {
+    if (displayMode == PdfDisplayMode.PAGINATION) return pdfPaginatedViewerBackgroundColor(theme)
     return when (theme.id) {
-        "no_theme", "system" -> if (displayMode == PdfDisplayMode.VERTICAL_SCROLL) MaterialTheme.colorScheme.surfaceContainer else Color.Black
-        "reverse" -> if (displayMode == PdfDisplayMode.VERTICAL_SCROLL) Color.Black else Color.White
+        "no_theme", "system" -> MaterialTheme.colorScheme.surfaceContainer
+        "reverse" -> Color.Black
         else -> theme.backgroundColor.takeIf { it.isSpecified } ?: Color.White
     }
 }
@@ -290,9 +299,22 @@ internal fun sharedMobilePdfPageTextColor(theme: ReaderTheme): Color {
     }
 }
 
+@Composable
 internal fun sharedMobilePdfColorFilter(
     theme: ReaderTheme,
     reverseColorMode: PdfReverseColorMode = PdfReverseColorMode.RGB,
+): ColorFilter? {
+    // A monochrome e-ink panel must never receive a colour page: desaturating first keeps
+    // the theme mapping below operating on greys, so it stays a pure tone curve. A colour
+    // e-ink panel skips straight to that mapping, because it can show what it produces.
+    if (LocalEInkDisplay.current.monochromeContent) return LocalEInkImageColorFilter.current
+    return sharedMobilePdfThemeColorFilter(theme, reverseColorMode)
+}
+
+@Composable
+private fun sharedMobilePdfThemeColorFilter(
+    theme: ReaderTheme,
+    reverseColorMode: PdfReverseColorMode,
 ): ColorFilter? {
     if (theme.id == "no_theme" || theme.id == "system") return null
     // Nonlinear Okular modes are applied once by the platform bitmap renderer.
@@ -407,7 +429,8 @@ internal fun SharedMobilePdfZoomViewport(
         val directionX = velocityX / speed
         val directionY = velocityY / speed
         val viewportSize = PdfZoomSize(viewport.width.toFloat(), viewport.height.toFloat())
-        cameraAnimationJob = scope.launch {
+        // Scroll physics outlives "Remove animations"; see ScrollPhysicsMotionDurationScale.
+        cameraAnimationJob = scope.launchScrollPhysics {
             try {
                 Animatable(0f).animateDecay(
                     initialVelocity = speed * 0.72f,
@@ -734,6 +757,13 @@ internal fun SharedMobilePdfVerticalPages(
     navigationRequestPage: Int,
     navigationRequestToken: Int,
     navigationCenterFraction: Float,
+    /**
+     * True for animated follow transitions (TTS). Vertical navigation is
+     * otherwise instant; animating every jump would visibly scroll long
+     * distances. TTS follow moves one page/highlight at a time, where an
+     * instant snap reads as jarring stutter.
+     */
+    animateNavigation: Boolean = false,
     showPageGap: Boolean,
     showPageNumberOverlay: Boolean,
     searchResults: List<SharedPdfSearchResult>,
@@ -780,6 +810,11 @@ internal fun SharedMobilePdfVerticalPages(
     showAllTextHighlights: Boolean = false,
     onAllTextHighlightsLoadingChange: (Boolean) -> Unit = {},
     onToggleChrome: () -> Unit,
+    // Dismisses any active text selection/menu from the screen (a tap outside the page canvas or
+    // on another page): the dismissing tap must only clear the selection.
+    textSelectionClearTrigger: Long = 0L,
+    onTextSelectionActiveChange: (pageIndex: Int, active: Boolean) -> Unit = { _, _ -> },
+    isTextSelectionActiveElsewhere: (pageIndex: Int) -> Boolean = { false },
     modifier: Modifier = Modifier,
     eraserStrokeWidth: Float = SharedPdfAnnotationDefaults.configFor(PdfInkTool.ERASER).strokeWidth,
     onInkStrokeStart: (Int) -> Boolean = { false },
@@ -844,7 +879,7 @@ internal fun SharedMobilePdfVerticalPages(
     // the page the reader was on. Android never re-navigates on a layout change.
     // Rotation position is owned by the orientation re-anchor below.
     val hasMeasuredViewport = viewportSize.height > 0
-    LaunchedEffect(navigationRequestToken, pageCount, hasMeasuredViewport, navigationRender.aspectRatio) {
+    LaunchedEffect(navigationRequestToken, pageCount, hasMeasuredViewport, navigationRender.aspectRatio, animateNavigation) {
         if (viewportSize.height <= 0) return@LaunchedEffect
         val target = navigationRequestPage.coerceIn(0, pageCount - 1)
         val pageHeight = (viewportSize.width / navigationRender.aspectRatio.coerceIn(0.1f, 10f)).roundToInt()
@@ -853,15 +888,22 @@ internal fun SharedMobilePdfVerticalPages(
             pageHeightPx = pageHeight,
             pageFraction = navigationCenterFraction
         )
-        // Android parity (PdfViewerScreen verticalReaderState.scrollToPage):
-        // vertical-scroll navigation is ALWAYS instant, for every navigation
-        // reason — page turns, TOC, search, slider, TTS and links all snap.
-        // Only pagination animates (see animatesPagination()). The previous
-        // animateScrollToItem made long jumps visibly scroll the whole way.
-        listState.scrollToItem(
-            index = target,
-            scrollOffset = centeredOffset
-        )
+        // Vertical-scroll navigation is instant except for TTS follow:
+        // paginated TTS already animates (animatesPagination), and an
+        // instant snap on every chunk change reads as jarring stutter.
+        // Long non-TTS jumps stay instant so they don't visibly scroll the
+        // whole way.
+        if (animateNavigation) {
+            listState.animateScrollToItem(
+                index = target,
+                scrollOffset = centeredOffset
+            )
+        } else {
+            listState.scrollToItem(
+                index = target,
+                scrollOffset = centeredOffset
+            )
+        }
     }
     LaunchedEffect(listState, pageCount) {
         snapshotFlow {
@@ -981,7 +1023,10 @@ internal fun SharedMobilePdfVerticalPages(
                         focusedSearchResult = searchResults.getOrNull(state.activeSearchResultIndex)
                             ?.takeIf { it.pageIndex == pdfPage },
                         searchHighlightMode = state.searchHighlightMode,
-                        ttsHighlights = if (ttsPageIndex == pdfPage && !zoomCamera.isZoomed()) ttsHighlightBounds else emptyList(),
+                        // TTS highlight stays visible while zoomed (Android
+                        // parity): suppressing it made speech appear
+                        // un-highlighted the moment the user pinched in.
+                        ttsHighlights = if (ttsPageIndex == pdfPage) ttsHighlightBounds else emptyList(),
                         annotations = state.annotations.filter { it.pageIndex == pdfPage },
                         activeStroke = activeStroke,
                         customFontFamilies = customFontFamilies,
@@ -1012,6 +1057,9 @@ internal fun SharedMobilePdfVerticalPages(
                             showAllTextHighlights = showAllTextHighlights,
                             onAllTextHighlightsLoadingChange = onAllTextHighlightsLoadingChange,
                             onSelectionDragActiveChange = { selectionDragActive = it },
+                            textSelectionClearTrigger = textSelectionClearTrigger,
+                            onTextSelectionActiveChange = onTextSelectionActiveChange,
+                            isTextSelectionActiveElsewhere = isTextSelectionActiveElsewhere,
                             eraserStrokeWidth = eraserStrokeWidth,
                             onInkStrokeStart = onInkStrokeStart,
                             onEraseAnnotations = onEraseAnnotations,
@@ -1200,6 +1248,9 @@ internal fun SharedMobilePdfPaginatedPages(
     eraserStrokeWidth: Float = SharedPdfAnnotationDefaults.configFor(PdfInkTool.ERASER).strokeWidth,
     onInkStrokeStart: (Int) -> Boolean = { false },
     onEraseAnnotations: (Int, Set<String>) -> Unit = { _, _ -> },
+    textSelectionClearTrigger: Long = 0L,
+    onTextSelectionActiveChange: (pageIndex: Int, active: Boolean) -> Unit = { _, _ -> },
+    isTextSelectionActiveElsewhere: (pageIndex: Int) -> Boolean = { false },
     /**
      * SELECT-tool host forwarded to every page surface (null when inactive).
      */
@@ -1242,9 +1293,11 @@ internal fun SharedMobilePdfPaginatedPages(
         if (isPagerDragged) onManualPageTurnStarted()
     }
     // Android-benchmark realistic page turn: pager pages read their continuous
-    // offset and render the curl while the turn animates. Disabled while zoomed
-    // because the zoom camera would rescale the curl's counter-translation.
-    val realisticTurnActive = pageTurnAnimationEnabled && !zoomCamera.isZoomed()
+    // offset and render the curl while the turn animates. Purely a rendering policy:
+    // it must not depend on the zoom scale. Gating it on `isZoomed()` swapped the
+    // slot's geometry on the first zoom frame, re-measuring the page mid-pinch, and
+    // page turns already require an unzoomed camera (pager userScrollEnabled).
+    val realisticTurnActive = pageTurnAnimationEnabled
     val latestRealisticTurnActive by rememberUpdatedState(realisticTurnActive)
     val pagePaperColor = pdfPaginatedPagePaperColor(activeTheme)
     var pageTurnTouchY by remember(book.id) { mutableStateOf<Float?>(null) }
@@ -1437,13 +1490,27 @@ internal fun SharedMobilePdfPaginatedPages(
         } else {
             Modifier
         }
-        val spreadPages = remember(pagerPage, spreadStarts, pageCount, useTwoPageSpread, firstPageStandaloneInSpread) {
-            val start = spreadStarts.getOrElse(pagerPage) { 0 }
-            when {
-                !useTwoPageSpread -> listOf(start)
-                firstPageStandaloneInSpread && start == 0 -> listOf(0)
-                else -> listOf(start, start + 1).filter { it in 0 until pageCount }
-            }
+        val spreadPages = remember(
+            pagerPage,
+            spreadStarts,
+            pageCount,
+            useTwoPageSpread,
+            firstPageStandaloneInSpread,
+            rightToLeftPagination
+        ) {
+            PdfSpreadLayout.visiblePageIndicesForDisplay(
+                pageIndex = spreadStarts.getOrElse(pagerPage) { 0 },
+                pageCount = pageCount,
+                settings = ReaderSettings(
+                    pageSpreadMode = if (useTwoPageSpread) {
+                        ReaderPageSpreadMode.TWO_PAGE
+                    } else {
+                        ReaderPageSpreadMode.SINGLE
+                    },
+                    pdfFirstPageStandaloneInSpread = firstPageStandaloneInSpread
+                ),
+                isRightToLeft = rightToLeftPagination
+            )
         }
         SharedMobilePdfZoomViewport(
             camera = zoomCamera,
@@ -1556,7 +1623,8 @@ internal fun SharedMobilePdfPaginatedPages(
                                     focusedSearchResult = searchResults.getOrNull(state.activeSearchResultIndex)
                                         ?.takeIf { it.pageIndex == pdfPage },
                                     searchHighlightMode = state.searchHighlightMode,
-                                    ttsHighlights = if (ttsPageIndex == pdfPage && !activeZoomCamera.isZoomed()) ttsHighlightBounds else emptyList(),
+                                    // Same zoom parity as the vertical list above.
+                                    ttsHighlights = if (ttsPageIndex == pdfPage) ttsHighlightBounds else emptyList(),
                                     annotations = state.annotations.filter { it.pageIndex == pdfPage },
                                     activeStroke = activeStroke,
                                     customFontFamilies = customFontFamilies,
@@ -1593,6 +1661,9 @@ internal fun SharedMobilePdfPaginatedPages(
                                     showAllTextHighlights = showAllTextHighlights,
                                     onAllTextHighlightsLoadingChange = onAllTextHighlightsLoadingChange,
                                     onSelectionDragActiveChange = { paginatedSelectionDragActive = it },
+                                    textSelectionClearTrigger = textSelectionClearTrigger,
+                                    onTextSelectionActiveChange = onTextSelectionActiveChange,
+                                    isTextSelectionActiveElsewhere = isTextSelectionActiveElsewhere,
                                     eraserStrokeWidth = eraserStrokeWidth,
                                     onInkStrokeStart = onInkStrokeStart,
                                     onEraseAnnotations = onEraseAnnotations,
@@ -1824,12 +1895,23 @@ internal fun SharedMobilePdfTtsHighlightOverlay(
     }
 }
 
+/**
+ * Jump-history bar: back / clear / forward, each weighted equally. Android
+ * benchmark (`pdf/PdfToolbars.kt`).
+ *
+ * Visibility animation is the caller's responsibility so each host can keep its
+ * own enter/exit spec.
+ *
+ * @param labels localized captions and content descriptions.
+ */
 @Composable
-internal fun SharedMobilePdfJumpHistoryBar(
-    history: SharedPdfJumpHistory,
+fun SharedMobilePdfJumpHistoryBar(
+    backPage: Int?,
+    forwardPage: Int?,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onClear: () -> Unit,
+    labels: SharedPdfJumpHistoryBarLabels,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -1842,24 +1924,53 @@ internal fun SharedMobilePdfJumpHistoryBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            TextButton(onClick = onBack, enabled = history.backPage != null, modifier = Modifier.weight(1f)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous jump", modifier = Modifier.size(16.dp))
+            TextButton(onClick = onBack, enabled = backPage != null, modifier = Modifier.weight(1f)) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = labels.jumpBack,
+                    modifier = Modifier.size(16.dp)
+                )
                 Spacer(Modifier.width(4.dp))
-                Text(history.backPage?.let { "Page ${it + 1}" }.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = backPage?.let { labels.page(it + 1) }.orEmpty(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             TextButton(onClick = onClear, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Default.Close, contentDescription = "Clear page history", modifier = Modifier.size(16.dp))
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = labels.clear,
+                    modifier = Modifier.size(16.dp)
+                )
                 Spacer(Modifier.width(4.dp))
-                Text("Clear", maxLines = 1)
+                Text(labels.clear, maxLines = 1)
             }
-            TextButton(onClick = onForward, enabled = history.forwardPage != null, modifier = Modifier.weight(1f)) {
-                Text(history.forwardPage?.let { "Page ${it + 1}" }.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TextButton(onClick = onForward, enabled = forwardPage != null, modifier = Modifier.weight(1f)) {
+                Text(
+                    text = forwardPage?.let { labels.page(it + 1) }.orEmpty(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Spacer(Modifier.width(4.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next jump", modifier = Modifier.size(16.dp))
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = labels.jumpForward,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
 }
+
+/** Localized strings for [SharedMobilePdfJumpHistoryBar]. */
+data class SharedPdfJumpHistoryBarLabels(
+    val jumpBack: String,
+    val jumpForward: String,
+    val clear: String,
+    /** 1-based page caption, e.g. `"Page 7"`. */
+    val page: (Int) -> String
+)
 
 enum class SharedPdfTtsOverlaySize { LARGE, MEDIUM, SMALL }
 
@@ -1885,7 +1996,7 @@ internal fun SharedMobilePdfTtsControls(
     val isPreparing = chunkIndex < 0 || chunkCount <= 0
     val canPrevious = !isPreparing && (chunkIndex > 0 || pageIndex > 0)
     val canNext = !isPreparing && (chunkIndex < chunkCount - 1 || pageIndex < pageCount - 1)
-    val status = if (isPreparing) "Preparing" else "Part ${chunkIndex + 1} of $chunkCount"
+    val status = if (isPreparing) com.aryan.reader.shared.ui.whitebear.wbText("wb_up_preparing", "Preparing") else com.aryan.reader.shared.ui.whitebear.wbText("wb_up_part_of2", "Part %1\$d of %2\$d", chunkIndex + 1, chunkCount)
 
     Surface(
         modifier = modifier
@@ -1925,15 +2036,15 @@ internal fun SharedMobilePdfTtsControls(
                         modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(onClick = onLocate)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Text("Page ${pageIndex + 1}", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text(readerString("wb_up_page_n", "Page %1\$d", pageIndex + 1), style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         Text(status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                     IconButton(onClick = onPreviousPage, enabled = canPrevious, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Default.SkipPrevious, "Previous reading part")
+                        Icon(Icons.Default.SkipPrevious, com.aryan.reader.shared.ui.whitebear.wbText("wb_up_prev_part", "Previous reading part"))
                     }
                     PdfTtsPlayButton(isSpeaking, isPreparing, onPauseResume, 48.dp, 22.dp)
                     IconButton(onClick = onNextPage, enabled = canNext, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Default.SkipNext, "Next reading part")
+                        Icon(Icons.Default.SkipNext, com.aryan.reader.shared.ui.whitebear.wbText("wb_up_next_part", "Next reading part"))
                     }
                     IconButton(onClick = { onOverlaySizeChange(SharedPdfTtsOverlaySize.LARGE) }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.KeyboardArrowUp, "Expand TTS player", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1946,7 +2057,7 @@ internal fun SharedMobilePdfTtsControls(
                 SharedPdfTtsOverlaySize.LARGE -> Column(Modifier.padding(16.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(8.dp)) {
-                            Text("Device native", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            Text(readerString("wb_up_device_native", "Device native"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                         }
                         Spacer(Modifier.weight(1f))
@@ -1966,18 +2077,18 @@ internal fun SharedMobilePdfTtsControls(
                     Spacer(Modifier.height(16.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Page ${pageIndex + 1}", style = MaterialTheme.typography.labelLarge)
+                            Text(readerString("wb_up_page_n", "Page %1\$d", pageIndex + 1), style = MaterialTheme.typography.labelLarge)
                             Text(status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Spacer(Modifier.height(16.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onPreviousPage, enabled = canPrevious, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Default.SkipPrevious, "Previous reading part")
+                            Icon(Icons.Default.SkipPrevious, com.aryan.reader.shared.ui.whitebear.wbText("wb_up_prev_part", "Previous reading part"))
                         }
                         PdfTtsPlayButton(isSpeaking, isPreparing, onPauseResume, 56.dp, 28.dp)
                         IconButton(onClick = onNextPage, enabled = canNext, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Default.SkipNext, "Next reading part")
+                            Icon(Icons.Default.SkipNext, com.aryan.reader.shared.ui.whitebear.wbText("wb_up_next_part", "Next reading part"))
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2098,7 +2209,7 @@ internal fun SharedMobilePdfPageSlider(
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.NavigateBefore,
-                    contentDescription = "Previous page",
+                    contentDescription = readerString("wb_up_prev_page", "Previous page"),
                     tint = contentColor.copy(alpha = if (pageIndex > 0) 0.9f else 0.32f)
                 )
             }
@@ -2141,7 +2252,7 @@ internal fun SharedMobilePdfPageSlider(
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.NavigateNext,
-                    contentDescription = "Next page",
+                    contentDescription = readerString("wb_up_next_page", "Next page"),
                     tint = contentColor.copy(alpha = if (pageIndex < maxPage) 0.9f else 0.32f)
                 )
             }
@@ -2149,13 +2260,22 @@ internal fun SharedMobilePdfPageSlider(
     }
 }
 
+/**
+ * Full-bleed tap-swallowing overlay shown while page-scrubbing, with a centred
+ * page-range card. Android benchmark (`pdf/PdfNavigationUI.kt:156`).
+ */
 @Composable
-internal fun SharedMobilePdfPageScrubbingOverlay(
+fun SharedMobilePdfPageScrubbingOverlay(
     label: String,
     modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() }
+            ) {},
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -2239,6 +2359,9 @@ internal fun SharedMobilePdfPageSurface(
     showAllTextHighlights: Boolean = false,
     onAllTextHighlightsLoadingChange: (Boolean) -> Unit = {},
     onSelectionDragActiveChange: (Boolean) -> Unit = {},
+    textSelectionClearTrigger: Long = 0L,
+    onTextSelectionActiveChange: (pageIndex: Int, active: Boolean) -> Unit = { _, _ -> },
+    isTextSelectionActiveElsewhere: (pageIndex: Int) -> Boolean = { false },
     modifier: Modifier = Modifier,
     eraserStrokeWidth: Float = SharedPdfAnnotationDefaults.configFor(PdfInkTool.ERASER).strokeWidth,
     onInkStrokeStart: (Int) -> Boolean = { false },
@@ -2393,7 +2516,8 @@ internal fun SharedMobilePdfPageSurface(
     }
     val focusedSearchHighlights = remember(textSession, focusedSearchResult) { focusedSearchResult?.let(::searchResultBounds).orEmpty() }
     val embeddedAnnotations = rememberSharedMobilePdfEmbeddedAnnotations(book, pageIndex, pdfPassword)
-    val textureBitmap = sharedMobilePdfTextureBitmap(activeTheme)
+    // A texture is dithering on an e-ink panel, not paper feel: the page is left solid.
+    val textureBitmap = if (LocalEInkDisplay.current.enabled) null else sharedMobilePdfTextureBitmap(activeTheme)
     val highResolutionTiles = rememberSharedMobilePdfTileRenders(
         book = book,
         pageIndex = pageIndex,
@@ -2473,6 +2597,14 @@ internal fun SharedMobilePdfPageSurface(
                         val isTextTool = selectedTool == PdfInkTool.TEXT
                         var committed = false
                         var lastEraserPoint: PdfPagePoint? = null
+                        // Coalesced samples arrive in batches; track where the
+                        // stroke last had geometry so the batch expansion can
+                        // drop the duplicate the next batch repeats.
+                        var lastEmittedScreenPosition: Offset? = null
+                        val eventTimeOrigin = sharedPdfInkEventTimeOrigin(
+                            epochMillis = currentTimestamp(),
+                            uptimeMillis = down.uptimeMillis
+                        )
                         fun hasCanvas(): Boolean =
                             latestCanvasSize.width > 0 && latestCanvasSize.height > 0
                         // Android parity (PdfViewerScreen onDrawStartStable /
@@ -2540,11 +2672,15 @@ internal fun SharedMobilePdfPageSurface(
                             clearOwnedStroke()
                             if (hasCanvas()) {
                                 (activeStroke as? MutableList<PdfPagePoint>)?.add(
-                                    down.position.toSharedMobilePdfPoint(latestCanvasSize)
+                                    down.position.toSharedMobilePdfPoint(
+                                        size = latestCanvasSize,
+                                        timestamp = eventTimeOrigin + down.uptimeMillis
+                                    )
                                 )
                                 if (eraserOverride) eraserOverridePosition = down.position
                             }
                         }
+                        lastEmittedScreenPosition = down.position
                         // Android parity: the down is consumed so no parent
                         // scroll/pager gesture can steal a stroke that has
                         // already started drawing.
@@ -2584,7 +2720,7 @@ internal fun SharedMobilePdfPageSurface(
                                     committed = true
                                     return@awaitEachGesture
                                 }
-                                if (!sharedPdfInkStrokeConsumesMove(change.pressed, change.positionChanged())) continue
+                                if (!change.pressed) continue
                                 // Android parity (onDrawStable): every movement
                                 // feeds the in-flight stroke. Android never skips
                                 // a change because something upstream consumed it,
@@ -2599,30 +2735,52 @@ internal fun SharedMobilePdfPageSurface(
                                 if (!latestIsActiveStrokeOwner) {
                                     return@awaitEachGesture
                                 }
-                                if (strokeEraser) {
-                                    if (hasCanvas()) {
-                                        eraseAtFinger(change.position, lastEraserPoint)
-                                        eraserOverridePosition = change.position
+                                // A single change can carry a whole batch of
+                                // coalesced samples; only the last one is in
+                                // `position`. Feed all of them, or the curve
+                                // between two of them is drawn as a chord.
+                                val samples = sharedPdfInkSamplesForChange(
+                                    historical = change.historical.map {
+                                        SharedPdfInkSample(it.position, it.uptimeMillis)
+                                    },
+                                    current = SharedPdfInkSample(change.position, change.uptimeMillis),
+                                    lastEmittedPosition = lastEmittedScreenPosition,
+                                    minDistancePx = SHARED_PDF_INK_MIN_SAMPLE_DISTANCE_PX
+                                )
+                                if (samples.isEmpty()) continue
+                                for (sample in samples) {
+                                    if (!latestIsActiveStrokeOwner) {
+                                        return@awaitEachGesture
                                     }
-                                } else if (hasCanvas()) {
-                                    val mutableStroke = activeStroke as? MutableList<PdfPagePoint>
-                                    if (mutableStroke != null) {
-                                        val point = change.position.toSharedMobilePdfPoint(latestCanvasSize)
-                                        val snapped = if (
-                                            highlighterSnapEnabled && selectedTool.isDesktopHighlighter &&
-                                            !eraserOverride
-                                        ) {
-                                            sharedPdfSnapHighlighterPoint(
-                                                pageAspectRatio = pageRender.aspectRatio,
-                                                currentPoint = point,
-                                                startPoint = mutableStroke.firstOrNull(),
-                                            )
-                                        } else {
-                                            point
+                                    if (strokeEraser) {
+                                        if (hasCanvas()) {
+                                            eraseAtFinger(sample.position, lastEraserPoint)
+                                            eraserOverridePosition = sample.position
                                         }
-                                        mutableStroke.add(snapped)
+                                    } else if (hasCanvas()) {
+                                        val mutableStroke = activeStroke as? MutableList<PdfPagePoint>
+                                        if (mutableStroke != null) {
+                                            val point = sample.position.toSharedMobilePdfPoint(
+                                                size = latestCanvasSize,
+                                                timestamp = eventTimeOrigin + sample.eventTimeMillis
+                                            )
+                                            val snapped = if (
+                                                highlighterSnapEnabled && selectedTool.isDesktopHighlighter &&
+                                                !eraserOverride
+                                            ) {
+                                                sharedPdfSnapHighlighterPoint(
+                                                    pageAspectRatio = pageRender.aspectRatio,
+                                                    currentPoint = point,
+                                                    startPoint = mutableStroke.firstOrNull(),
+                                                )
+                                            } else {
+                                                point
+                                            }
+                                            mutableStroke.add(snapped)
+                                        }
+                                        if (eraserOverride) eraserOverridePosition = sample.position
                                     }
-                                    if (eraserOverride) eraserOverridePosition = change.position
+                                    lastEmittedScreenPosition = sample.position
                                 }
                                 change.consume()
                             }
@@ -2946,6 +3104,8 @@ internal fun SharedMobilePdfPageSurface(
     ) {
         Box(Modifier.fillMaxSize()) {
             if (pageRender.bitmap != null) {
+                // Read once here: the tile Canvas below is not a composable scope.
+                val tileColorFilter = sharedMobilePdfColorFilter(activeTheme, reverseColorMode)
                 Image(
                     bitmap = pageRender.bitmap,
                     contentDescription = book.displayName,
@@ -2966,7 +3126,7 @@ internal fun SharedMobilePdfPageSurface(
                                 dstOffset = IntOffset(left, top),
                                 dstSize = IntSize((right - left).coerceAtLeast(1), (bottom - top).coerceAtLeast(1)),
                                 colorFilter = if (tile.rasterizedReverseColorMode == null) {
-                                    sharedMobilePdfColorFilter(activeTheme, reverseColorMode)
+                                    tileColorFilter
                                 } else {
                                     null
                                 }
@@ -3112,6 +3272,11 @@ internal fun SharedMobilePdfPageSurface(
                 onAiDefine = onAiDefine,
                 onClipboardError = onClipboardError,
                 onSelectionDragActiveChange = onSelectionDragActiveChange,
+                clearSelectionTrigger = textSelectionClearTrigger,
+                onSelectionActiveChange = { active ->
+                    onTextSelectionActiveChange(pageIndex, active)
+                },
+                isSelectionActiveElsewhere = { isTextSelectionActiveElsewhere(pageIndex) },
                 modifier = Modifier.fillMaxSize()
             )
             if (showPageNumberOverlay) {
@@ -3277,10 +3442,10 @@ internal fun SharedMobilePdfPagePlaceholder(
     }
 }
 
-internal fun Offset.toSharedMobilePdfPoint(size: IntSize): PdfPagePoint {
+internal fun Offset.toSharedMobilePdfPoint(size: IntSize, timestamp: Long = currentTimestamp()): PdfPagePoint {
     return PdfPagePoint(
         x = (x / size.width.toFloat()).coerceIn(0f, 1f),
         y = (y / size.height.toFloat()).coerceIn(0f, 1f),
-        timestamp = currentTimestamp()
+        timestamp = timestamp
     )
 }

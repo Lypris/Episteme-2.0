@@ -16,13 +16,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ModalBottomSheet
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -70,6 +68,7 @@ fun SharedDictionarySettingsSheet(
     useOnlineDictionary: Boolean,
     onToggleOnlineDictionary: (Boolean) -> Unit,
     dictionaryApps: List<SharedExternalAppOption>,
+    translateApps: List<SharedExternalAppOption>,
     searchApps: List<SharedExternalAppOption>,
     selectedDictionaryPackageName: String?,
     onSelectDictionaryPackage: (String) -> Unit,
@@ -132,7 +131,7 @@ fun SharedDictionarySettingsSheet(
             SharedDictionarySectionDivider()
             Text(labels.translate, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp))
             Text(labels.translateDescription, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
-            SharedAppSelectionDropdown(dictionaryApps, selectedTranslatePackageName, onSelectTranslatePackage, labels, appIcon)
+            SharedAppSelectionDropdown(translateApps, selectedTranslatePackageName, onSelectTranslatePackage, labels, appIcon)
             SharedDictionarySectionDivider()
             Text(labels.search, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp))
             Text(labels.searchDescription, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
@@ -158,40 +157,46 @@ private fun SharedAppSelectionDropdown(
     var expanded by remember { mutableStateOf(false) }
     val selectedApp = apps.find { it.packageName == selectedPackageName }
     val hasSelection = !selectedPackageName.isNullOrEmpty() && selectedApp != null
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-        OutlinedTextField(
-            value = if (hasSelection) selectedApp.label else "",
-            onValueChange = {},
-            readOnly = true,
-            singleLine = true,
-            placeholder = { Text(labels.selectApp) },
-            leadingIcon = if (hasSelection && selectedApp.hasIcon) ({ appIcon(selectedApp.packageName) }) else null,
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+    SharedExposedDropdownMenuField(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = Modifier.fillMaxWidth(),
+        field = {
+            OutlinedTextField(
+                value = if (hasSelection) selectedApp.label else "",
+                onValueChange = {},
+                readOnly = true,
+                singleLine = true,
+                placeholder = { Text(labels.selectApp) },
+                leadingIcon = if (hasSelection && selectedApp.hasIcon) ({ appIcon(selectedApp.packageName) }) else null,
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+    ) {
+        DropdownMenuItem(
+            text = { Text(labels.none, color = if (!hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
+            trailingIcon = if (!hasSelection) ({ Icon(Icons.Default.Check, contentDescription = labels.selected, tint = MaterialTheme.colorScheme.primary) }) else null,
+            onClick = { onSelect(""); expanded = false }
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        if (apps.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        apps.forEach { app ->
+            val selected = app.packageName == selectedPackageName
             DropdownMenuItem(
-                text = { Text(labels.none, color = if (!hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
-                trailingIcon = if (!hasSelection) ({ Icon(Icons.Default.Check, contentDescription = labels.selected, tint = MaterialTheme.colorScheme.primary) }) else null,
-                onClick = { onSelect(""); expanded = false }, iconColumn = true)
-            if (apps.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            apps.forEach { app ->
-                val selected = app.packageName == selectedPackageName
-                DropdownMenuItem(
-                    text = { Text(app.label) },
-                    leadingIcon = {
-                        if (app.hasIcon) {
-                            appIcon(app.packageName)
-                        } else {
-                            Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp)), Alignment.Center) {
-                            }
+                text = { Text(app.label) },
+                leadingIcon = {
+                    if (app.hasIcon) {
+                        appIcon(app.packageName)
+                    } else {
+                        Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp)), Alignment.Center) {
                         }
-                    },
-                    trailingIcon = if (selected) ({ Icon(Icons.Default.Check, contentDescription = labels.selected, tint = MaterialTheme.colorScheme.primary) }) else null,
-                    onClick = { onSelect(app.packageName); expanded = false }, iconColumn = true)
-            }
+                    }
+                },
+                trailingIcon = if (selected) ({ Icon(Icons.Default.Check, contentDescription = labels.selected, tint = MaterialTheme.colorScheme.primary) }) else null,
+                onClick = { onSelect(app.packageName); expanded = false }
+            )
         }
     }
 }

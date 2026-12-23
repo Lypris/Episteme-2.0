@@ -20,6 +20,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +53,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import com.aryan.reader.shared.eInkImageColorMatrix
+import com.aryan.reader.paginatedreader.EpubChapterTextIndex
 import com.aryan.reader.paginatedreader.CssStyle
 import com.aryan.reader.paginatedreader.BlockStyle
 import com.aryan.reader.paginatedreader.SemanticBlock
@@ -66,10 +71,33 @@ import com.aryan.reader.paginatedreader.SemanticSpacer
 import com.aryan.reader.paginatedreader.SemanticTable
 import com.aryan.reader.paginatedreader.SemanticTextBlock
 import com.aryan.reader.paginatedreader.SemanticWrappingBlock
+import com.aryan.reader.paginatedreader.hasSelfAlignment
+import com.aryan.reader.paginatedreader.imagePageHeightBudgetPx
+import com.aryan.reader.paginatedreader.nativeFlexColumnChildAlignment
+import com.aryan.reader.paginatedreader.nativeFlexRowChildVerticalAlignment
+import com.aryan.reader.paginatedreader.isFlexRow
+import com.aryan.reader.paginatedreader.NATIVE_LIST_MARKER_AREA_WIDTH_DP
+import com.aryan.reader.paginatedreader.NATIVE_LIST_MARKER_END_PADDING_DP
+import com.aryan.reader.paginatedreader.nativeImageContentAlignment
+import com.aryan.reader.paginatedreader.nativeImageContentScale
+import com.aryan.reader.paginatedreader.nativeInvertColorMatrix
+import com.aryan.reader.paginatedreader.nativeMathSvgDimensionDp
+import com.aryan.reader.paginatedreader.nativeTableCellWeight
+import com.aryan.reader.paginatedreader.nativeListMarkerImageSizeSp
+import com.aryan.reader.paginatedreader.nativeVerticalBlockKey
+import com.aryan.reader.paginatedreader.nativeVerticalEmptyKey
+import com.aryan.reader.paginatedreader.nativeVerticalGapKey
+import com.aryan.reader.paginatedreader.nativeVerticalPageKey
+import com.aryan.reader.paginatedreader.nativeVerticalSyntheticTextKey
+import com.aryan.reader.paginatedreader.nativeVerticalTextRangeFromOffsets
+import com.aryan.reader.paginatedreader.pickNativeVerticalFirstTextUnit
+import com.aryan.reader.paginatedreader.resolveNativeVerticalFlowIndexInOrder
+import com.aryan.reader.paginatedreader.shouldInsertNativeVerticalGap
 import com.aryan.reader.shared.ReaderLocator
 import com.aryan.reader.shared.UserHighlight
 import com.aryan.reader.shared.reader.ReaderPage
 import com.aryan.reader.shared.reader.ReaderSettings
+import com.aryan.reader.shared.sharedNativeFontSizeSp
 import com.aryan.reader.shared.reader.SharedEpubBook
 import com.aryan.reader.shared.reader.SharedEpubChapter
 import kotlin.io.encoding.Base64
@@ -86,10 +114,10 @@ internal fun buildSharedNativeVerticalFlowItems(
         val chapterPages = pagesByChapter[chapterIndex].orEmpty()
         val fallbackPage = chapterPages.firstOrNull()
             ?: chapter.toSharedNativeVerticalSyntheticPage(chapterIndex, pages.size + chapterIndex)
-        val boundary = if (chapterIndex > 0) {
+        val boundary = if (shouldInsertNativeVerticalGap(chapterIndex)) {
             listOf(
                 SharedNativeVerticalFlowItem(
-                    key = "chapter-$chapterIndex-gap",
+                    key = nativeVerticalGapKey(chapterIndex),
                     kind = SharedNativeVerticalFlowItemKind.CHAPTER_GAP,
                     page = fallbackPage
                 )
@@ -105,7 +133,7 @@ internal fun buildSharedNativeVerticalFlowItems(
                     val range = block.sharedNativeVerticalTextRange()
                         ?: (0 to chapter.plainText.length)
                     SharedNativeVerticalFlowItem(
-                        key = "chapter-$chapterIndex-block-$ordinal-${block.blockIndex}",
+                        key = nativeVerticalBlockKey(chapterIndex, ordinal, block.blockIndex),
                         kind = SharedNativeVerticalFlowItemKind.BLOCK,
                         page = ReaderPage(
                             pageIndex = pageIndex,
@@ -124,7 +152,7 @@ internal fun buildSharedNativeVerticalFlowItems(
             chapterPages.isNotEmpty() -> {
                 boundary + chapterPages.map { page ->
                     SharedNativeVerticalFlowItem(
-                        key = "chapter-$chapterIndex-page-${page.pageIndex}",
+                        key = nativeVerticalPageKey(chapterIndex, page.pageIndex),
                         kind = SharedNativeVerticalFlowItemKind.TEXT_PAGE,
                         page = page
                     )
@@ -133,7 +161,7 @@ internal fun buildSharedNativeVerticalFlowItems(
 
             chapter.plainText.isNotBlank() -> {
                 boundary + SharedNativeVerticalFlowItem(
-                    key = "chapter-$chapterIndex-text",
+                    key = nativeVerticalSyntheticTextKey(chapterIndex),
                     kind = SharedNativeVerticalFlowItemKind.TEXT_PAGE,
                     page = chapter.toSharedNativeVerticalSyntheticPage(chapterIndex, fallbackPage.pageIndex)
                 )
@@ -141,7 +169,7 @@ internal fun buildSharedNativeVerticalFlowItems(
 
             else -> {
                 boundary + SharedNativeVerticalFlowItem(
-                    key = "chapter-$chapterIndex-empty",
+                    key = nativeVerticalEmptyKey(chapterIndex),
                     kind = SharedNativeVerticalFlowItemKind.EMPTY_CHAPTER,
                     page = fallbackPage
                 )
@@ -188,32 +216,29 @@ internal fun List<SharedNativeVerticalFlowItem>.sharedNativeVerticalItemIndexFor
     locator: ReaderLocator
 ): Int? {
     val chapterIndex = locator.chapterIndex
-    if (chapterIndex != null) {
+    val sameBlock = if (chapterIndex != null) {
         locator.blockIndex?.let { blockIndex ->
-            val sameBlock = indexOfFirst { item ->
+            indexOfFirst { item ->
                 item.page.chapterIndex == chapterIndex &&
                     item.page.semanticBlocks.flattenNativeSemanticBlocks().any { block -> block.blockIndex == blockIndex }
-            }
-            if (sameBlock >= 0) return sameBlock
+            }.takeIf { it >= 0 }
         }
-        val targetOffset = locator.charOffset ?: locator.startOffset
-        if (targetOffset != null) {
-            val sameOffset = indexOfFirst { item ->
-                item.page.chapterIndex == chapterIndex &&
-                    item.page.containsNativeCollapsedOffset(targetOffset)
-            }
-            if (sameOffset >= 0) return sameOffset
-        }
+    } else null
+    val targetOffset = locator.charOffset ?: locator.startOffset
+    val sameOffset = if (chapterIndex != null && targetOffset != null) {
+        indexOfFirst { item ->
+            item.page.chapterIndex == chapterIndex &&
+                item.page.containsNativeCollapsedOffset(targetOffset)
+        }.takeIf { it >= 0 }
+    } else null
+    val samePage = locator.pageIndex?.let { pageIndex ->
+        indexOfFirst { item -> item.page.pageIndex == pageIndex }.takeIf { it >= 0 }
     }
-    locator.pageIndex?.let { pageIndex ->
-        val samePage = indexOfFirst { item -> item.page.pageIndex == pageIndex }
-        if (samePage >= 0) return samePage
-    }
-    if (chapterIndex != null) {
-        val sameChapter = indexOfFirst { item -> item.page.chapterIndex == chapterIndex }
-        if (sameChapter >= 0) return sameChapter
-    }
-    return null
+    val sameChapter = if (chapterIndex != null) {
+        indexOfFirst { item -> item.page.chapterIndex == chapterIndex }.takeIf { it >= 0 }
+    } else null
+    // Same four-level cascade as the ContentBlock stack, via the shared core.
+    return resolveNativeVerticalFlowIndexInOrder(sameBlock, sameOffset, samePage, sameChapter)
 }
 
 internal fun List<SharedNativeVerticalFlowItem>.sharedNativeVerticalItemIndexForPage(pageIndex: Int): Int? {
@@ -222,6 +247,24 @@ internal fun List<SharedNativeVerticalFlowItem>.sharedNativeVerticalItemIndexFor
     val nearestPage = filter { item -> item.kind != SharedNativeVerticalFlowItemKind.CHAPTER_GAP }
         .minByOrNull { item -> kotlin.math.abs(item.page.pageIndex - pageIndex) }
     return nearestPage?.let { indexOf(it) }
+}
+
+/**
+ * The first content item of [chapterIndex], used by the chapter-top jump.
+ *
+ * A chapter is always prefixed by a `CHAPTER_GAP`; scrolling to that gap would leave a blank band
+ * above the first line, so prefer the first real block. Fall back to any item of the chapter when
+ * the chapter has no content (empty/unloaded placeholder).
+ */
+internal fun List<SharedNativeVerticalFlowItem>.sharedNativeVerticalItemIndexForChapterStart(
+    chapterIndex: Int
+): Int? {
+    val firstContent = indexOfFirst { item ->
+        item.page.chapterIndex == chapterIndex &&
+            item.kind != SharedNativeVerticalFlowItemKind.CHAPTER_GAP
+    }
+    if (firstContent >= 0) return firstContent
+    return indexOfFirst { item -> item.page.chapterIndex == chapterIndex }.takeIf { it >= 0 }
 }
 
 internal fun SharedNativeVerticalFlowItem.toNativeVerticalLocator(): ReaderLocator {
@@ -233,10 +276,9 @@ internal fun SharedNativeVerticalFlowItem.toNativeVerticalLocator(): ReaderLocat
 
 internal fun SemanticBlock.sharedNativeVerticalTextRange(): Pair<Int, Int>? {
     val textBlocks = flattenNativeSemanticBlock().filterIsInstance<SemanticTextBlock>()
-    if (textBlocks.isEmpty()) return null
-    val start = textBlocks.minOf { it.startCharOffsetInSource }
-    val end = textBlocks.maxOf { it.startCharOffsetInSource + it.text.length }
-    return start to end.coerceAtLeast(start)
+    return nativeVerticalTextRangeFromOffsets(
+        textBlocks.map { it.startCharOffsetInSource to it.text.length }
+    )
 }
 
 internal fun SemanticBlock.sharedNativeVerticalText(): String {
@@ -248,7 +290,10 @@ internal fun SemanticBlock.sharedNativeVerticalText(): String {
 
 internal fun ReaderPage.toNativeReaderLocator(): ReaderLocator {
     val blockPosition = firstNativeLocatorBlockPosition()
-    return ReaderLocator(
+    // Field mapping lives in the shared conversion pair so pagination → canonical
+    // cannot drift between the ContentBlock and SemanticBlock stacks. Null block
+    // position is preserved so flow-item `withFallbacks` can still fill it.
+    return com.aryan.reader.paginatedreader.buildNativeReaderLocator(
         chapterIndex = chapterIndex,
         pageIndex = pageIndex,
         startOffset = startOffset,
@@ -256,7 +301,7 @@ internal fun ReaderPage.toNativeReaderLocator(): ReaderLocator {
         blockIndex = blockPosition?.blockIndex,
         charOffset = blockPosition?.charOffset,
         textQuote = text.replace(Regex("\\s+"), " ").trim().take(160),
-        cfi = blockPosition?.androidStyleCfi() ?: "desktop:$chapterIndex:$startOffset:$endOffset"
+        cfi = blockPosition?.androidStyleCfi() ?: "desktop:$chapterIndex:$startOffset:$endOffset",
     )
 }
 
@@ -277,10 +322,9 @@ internal data class SharedNativeLocatorBlockPosition(
 
 internal fun ReaderPage.firstNativeLocatorBlockPosition(): SharedNativeLocatorBlockPosition? {
     val blocks = semanticBlocks.flattenNativeSemanticBlocks()
-    val textBlock = blocks
-        .filterIsInstance<SemanticTextBlock>()
-        .firstOrNull { it.text.isNotBlank() }
-        ?: blocks.filterIsInstance<SemanticTextBlock>().firstOrNull()
+    val textBlock = pickNativeVerticalFirstTextUnit(
+        blocks.filterIsInstance<SemanticTextBlock>()
+    ) { it.text }
     if (textBlock != null) {
         return SharedNativeLocatorBlockPosition(
             blockIndex = textBlock.blockIndex,
@@ -318,20 +362,21 @@ internal fun String.toReaderAnnotatedString(
     absoluteStartOffset: Int,
     highlights: List<UserHighlight>,
     activeSelection: SharedNativeReaderTextSelection?,
-    selectionHighlight: Color
+    selectionHighlight: Color,
+    /** See [SemanticTextBlock.toAnnotatedString]. Null keeps the legacy per-block chain. */
+    chapterTextIndex: EpubChapterTextIndex? = null
 ): AnnotatedString {
     val normalized = searchQuery.trim()
     return buildAnnotatedString {
         append(this@toReaderAnnotatedString)
-        highlights.forEach { highlight ->
-            applyHighlightToTextRange(
-                highlight = highlight,
-                chapterIndex = chapterIndex,
-                pageIndex = pageIndex,
-                textStartOffset = absoluteStartOffset,
-                textLength = this@toReaderAnnotatedString.length
-            )
-        }
+        applyHighlightsToTextRanges(
+            highlights = highlights,
+            chapterIndex = chapterIndex,
+            pageIndex = pageIndex,
+            textStartOffset = absoluteStartOffset,
+            textLength = this@toReaderAnnotatedString.length,
+            chapterTextIndex = chapterTextIndex
+        )
         applySelectionToTextRange(
             selection = activeSelection,
             textStartOffset = absoluteStartOffset,
@@ -369,6 +414,13 @@ internal fun SharedSemanticBlockStack(
     fallbackFontFamily: FontFamily,
     settings: ReaderSettings,
     includeTrailingBottomMargin: Boolean,
+    /**
+     * Cross-axis placement for each block. Only a flex container passes one; the
+     * modifier is built in the container's scope so `Modifier.align` resolves.
+     */
+    itemModifier: (SemanticBlock) -> Modifier = { Modifier },
+    /** False for a flex item sized to content rather than stretched to the line. */
+    itemFillsWidth: (SemanticBlock) -> Boolean = { true },
     onReaderTap: () -> Unit,
     onReaderHorizontalTap: ((horizontalFraction: Float, touchY: Float) -> Unit)? = null,
     immediateDragSelectEnabled: Boolean = true,
@@ -379,7 +431,9 @@ internal fun SharedSemanticBlockStack(
     selectionLayouts: MutableMap<String, SharedNativeTextLayoutInfo>,
     imageContent: (@Composable (SemanticImage, Modifier) -> Unit)?,
     onTextLaidOut: ((SharedNativeTextFit) -> Unit)? = null,
-    onBlockLaidOut: ((SharedNativeBlockFit) -> Unit)? = null
+    onBlockLaidOut: ((SharedNativeBlockFit) -> Unit)? = null,
+    /** See [toReaderAnnotatedString]. Null keeps the legacy per-block chain. */
+    chapterTextIndex: EpubChapterTextIndex? = null
 ) {
     var previous: SemanticBlock? = null
     blocks.forEachIndexed { index, block ->
@@ -396,12 +450,15 @@ internal fun SharedSemanticBlockStack(
             fallbackTextAlign = fallbackTextAlign,
             fallbackFontFamily = fallbackFontFamily,
             settings = settings,
+            chapterTextIndex = chapterTextIndex,
             marginTop = block.collapsedTopMarginDp(previous, settings),
             marginBottom = if (includeTrailingBottomMargin && index == blocks.lastIndex) {
                 block.effectiveBottomMarginDp(settings)
             } else {
                 0.dp
             },
+            flexItemModifier = itemModifier(block),
+            fillWidth = itemFillsWidth(block),
             onReaderTap = onReaderTap,
             onReaderHorizontalTap = onReaderHorizontalTap,
             immediateDragSelectEnabled = immediateDragSelectEnabled,
@@ -446,15 +503,27 @@ internal fun SharedSemanticBlockView(
     imageContent: (@Composable (SemanticImage, Modifier) -> Unit)?,
     layoutIndex: Int? = null,
     onTextLaidOut: ((SharedNativeTextFit) -> Unit)? = null,
-    onBlockLaidOut: ((SharedNativeBlockFit) -> Unit)? = null
+    onBlockLaidOut: ((SharedNativeBlockFit) -> Unit)? = null,
+    /** See [toReaderAnnotatedString]. Null keeps the legacy per-block chain. */
+    chapterTextIndex: EpubChapterTextIndex? = null,
+    /**
+     * Alignment wrapper prepared by the caller. Only a flex parent can supply one,
+     * because `Modifier.align` is scoped to the row/column that lays the item out.
+     */
+    flexItemModifier: Modifier = Modifier,
+    /**
+     * False when this block is a flex item that opts out of `stretch` through
+     * `align-self`; such an item sizes to its content instead of the line.
+     */
+    fillWidth: Boolean = true
 ) {
     val blockStyle = block.style.blockStyle.sharedNativeThemeBlockStyle(
         isDarkTheme = settings.darkMode,
         background = background,
         foreground = foreground
     )
-    val modifier = Modifier
-        .fillMaxWidth()
+    val modifier = flexItemModifier
+        .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
         .padding(
             start = blockStyle.margin.left.safeDp(),
             top = marginTop,
@@ -515,9 +584,9 @@ internal fun SharedSemanticBlockView(
                 )
             }
 
-            is SemanticParagraph -> SharedSemanticTextView(block, page, contentModifier, imageContent, background, foreground, searchQuery, searchHighlight, highlights, activeSelection, selectionHighlight, fallbackTextAlign, fallbackFontFamily, settings, onReaderTap = onReaderTap, onReaderHorizontalTap = onReaderHorizontalTap, immediateDragSelectEnabled = immediateDragSelectEnabled, onSelectionChange = onSelectionChange, onSelectionGestureActiveChange = onSelectionGestureActiveChange, onHighlightSelected = onHighlightSelected, onLinkClicked = onLinkClicked, selectionLayouts = selectionLayouts, onTextLaidOut = onTextLaidOut)
-            is SemanticListItem -> SharedSemanticTextView(block, page, contentModifier, imageContent, background, foreground, searchQuery, searchHighlight, highlights, activeSelection, selectionHighlight, fallbackTextAlign, fallbackFontFamily, settings, onReaderTap = onReaderTap, onReaderHorizontalTap = onReaderHorizontalTap, immediateDragSelectEnabled = immediateDragSelectEnabled, onSelectionChange = onSelectionChange, onSelectionGestureActiveChange = onSelectionGestureActiveChange, onHighlightSelected = onHighlightSelected, onLinkClicked = onLinkClicked, selectionLayouts = selectionLayouts, onTextLaidOut = onTextLaidOut)
-            is SemanticTextBlock -> SharedSemanticTextView(block, page, contentModifier, imageContent, background, foreground, searchQuery, searchHighlight, highlights, activeSelection, selectionHighlight, fallbackTextAlign, fallbackFontFamily, settings, onReaderTap = onReaderTap, onReaderHorizontalTap = onReaderHorizontalTap, immediateDragSelectEnabled = immediateDragSelectEnabled, onSelectionChange = onSelectionChange, onSelectionGestureActiveChange = onSelectionGestureActiveChange, onHighlightSelected = onHighlightSelected, onLinkClicked = onLinkClicked, selectionLayouts = selectionLayouts, onTextLaidOut = onTextLaidOut)
+            is SemanticParagraph -> SharedSemanticTextView(block, page, contentModifier, imageContent, background, foreground, searchQuery, searchHighlight, highlights, activeSelection, selectionHighlight, fallbackTextAlign, fallbackFontFamily, settings, onReaderTap = onReaderTap, onReaderHorizontalTap = onReaderHorizontalTap, immediateDragSelectEnabled = immediateDragSelectEnabled, onSelectionChange = onSelectionChange, onSelectionGestureActiveChange = onSelectionGestureActiveChange, onHighlightSelected = onHighlightSelected, onLinkClicked = onLinkClicked, selectionLayouts = selectionLayouts, onTextLaidOut = onTextLaidOut, chapterTextIndex = chapterTextIndex)
+            is SemanticListItem -> SharedSemanticTextView(block, page, contentModifier, imageContent, background, foreground, searchQuery, searchHighlight, highlights, activeSelection, selectionHighlight, fallbackTextAlign, fallbackFontFamily, settings, onReaderTap = onReaderTap, onReaderHorizontalTap = onReaderHorizontalTap, immediateDragSelectEnabled = immediateDragSelectEnabled, onSelectionChange = onSelectionChange, onSelectionGestureActiveChange = onSelectionGestureActiveChange, onHighlightSelected = onHighlightSelected, onLinkClicked = onLinkClicked, selectionLayouts = selectionLayouts, onTextLaidOut = onTextLaidOut, chapterTextIndex = chapterTextIndex)
+            is SemanticTextBlock -> SharedSemanticTextView(block, page, contentModifier, imageContent, background, foreground, searchQuery, searchHighlight, highlights, activeSelection, selectionHighlight, fallbackTextAlign, fallbackFontFamily, settings, onReaderTap = onReaderTap, onReaderHorizontalTap = onReaderHorizontalTap, immediateDragSelectEnabled = immediateDragSelectEnabled, onSelectionChange = onSelectionChange, onSelectionGestureActiveChange = onSelectionGestureActiveChange, onHighlightSelected = onHighlightSelected, onLinkClicked = onLinkClicked, selectionLayouts = selectionLayouts, onTextLaidOut = onTextLaidOut, chapterTextIndex = chapterTextIndex)
 
             is SemanticList -> {
                 Column(modifier = contentModifier, verticalArrangement = Arrangement.Top) {
@@ -555,10 +624,15 @@ internal fun SharedSemanticBlockView(
                             verticalAlignment = Alignment.Top
                         ) {
                             val markerModifier = Modifier
-                                .width(SharedNativeListItemMarkerAreaWidthDp.dp)
-                                .padding(end = SharedNativeListItemMarkerEndPaddingDp.dp)
+                                .width(NATIVE_LIST_MARKER_AREA_WIDTH_DP.dp)
+                                .padding(end = NATIVE_LIST_MARKER_END_PADDING_DP.dp)
                             if (markerImage != null && imageContent != null) {
-                                val markerSize = with(LocalDensity.current) { (settings.fontSize * 0.85f).sp.toDp() }
+                                // Android benchmark: marker images render at 0.8x (see
+                                // NativeListMarkerGeometry); the base stays the native
+                                // base, matching the header-scale split.
+                                val markerSize = with(LocalDensity.current) {
+                                    nativeListMarkerImageSizeSp(settings.sharedNativeFontSizeSp()).sp.toDp()
+                                }
                                 Box(
                                     modifier = markerModifier,
                                     contentAlignment = Alignment.CenterEnd
@@ -607,6 +681,7 @@ internal fun SharedSemanticBlockView(
                                 fallbackTextAlign = fallbackTextAlign,
                                 fallbackFontFamily = fallbackFontFamily,
                                 settings = settings,
+                    chapterTextIndex = chapterTextIndex,
                     onReaderTap = onReaderTap,
                     onReaderHorizontalTap = onReaderHorizontalTap,
                     immediateDragSelectEnabled = immediateDragSelectEnabled,
@@ -624,14 +699,22 @@ internal fun SharedSemanticBlockView(
             }
 
             is SemanticFlexContainer -> {
-                if (blockStyle.flexDirection == "row") {
+                if (blockStyle.isFlexRow) {
                     Row(
                         modifier = contentModifier.fillMaxWidth(),
                         horizontalArrangement = blockStyle.sharedNativeFlexHorizontalArrangement(),
                         verticalAlignment = blockStyle.sharedNativeFlexVerticalAlignment()
                     ) {
                         block.children.forEach { child ->
-                            Box(modifier = Modifier.weight(1f, fill = false)) {
+                            val alignment = nativeFlexRowChildVerticalAlignment(
+                                child.style.blockStyle.alignSelf,
+                                blockStyle.alignItems
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .align(alignment)
+                            ) {
                                 SharedSemanticBlockStack(
                                     blocks = listOf(child),
                                     page = page,
@@ -680,6 +763,15 @@ internal fun SharedSemanticBlockView(
                             fallbackFontFamily = fallbackFontFamily,
                             settings = settings,
                             includeTrailingBottomMargin = true,
+                            itemModifier = { child ->
+                                Modifier.align(
+                                    nativeFlexColumnChildAlignment(
+                                        child.style.blockStyle.alignSelf,
+                                        blockStyle.alignItems
+                                    )
+                                )
+                            },
+                            itemFillsWidth = { child -> !child.style.blockStyle.hasSelfAlignment() },
                             onReaderTap = onReaderTap,
                             onReaderHorizontalTap = onReaderHorizontalTap,
                             immediateDragSelectEnabled = immediateDragSelectEnabled,
@@ -741,7 +833,7 @@ internal fun SharedSemanticBlockView(
                                 SharedNativeTableCellSizing.Fixed(themedWidth)
                             } else {
                                 SharedNativeTableCellSizing.Weighted(
-                                    cell.colspan.toFloat().coerceAtLeast(1f)
+                                    nativeTableCellWeight(cell.colspan)
                                 )
                             }
                         }
@@ -836,7 +928,31 @@ internal fun SharedSemanticBlockView(
                 )
             }
 
-            is SemanticSpacer -> Spacer(contentModifier.height(if (block.isExplicitLineBreak) 8.dp else 16.dp))
+            // Android benchmark parity (`SharedContentStyler` spacer heights):
+            // a break spacer is one base-font line, anything else (hr) is a
+            // fixed 8.dp box — the same values the measured paginator reserves,
+            // so rules paginate where they draw. An hr with no authored border
+            // or background additionally draws the browser-default rule both
+            // WebViews get for free (see BlockStyle.needsDefaultHrRule).
+            is SemanticSpacer -> {
+                val spacerHeight = if (block.isExplicitLineBreak) {
+                    with(LocalDensity.current) { settings.sharedNativeFontSizeSp().sp.toDp() }
+                } else {
+                    8.dp
+                }
+                if (!block.isExplicitLineBreak && blockStyle.needsDefaultHrRule()) {
+                    val ruleColor = defaultHrRuleColor(settings.darkMode)
+                    Spacer(
+                        contentModifier.height(spacerHeight).drawBehind {
+                            val stroke = 1.dp.toPx()
+                            val y = size.height / 2f
+                            drawLine(ruleColor, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+                        }
+                    )
+                } else {
+                    Spacer(contentModifier.height(spacerHeight))
+                }
+            }
         }
     }
 }
@@ -1064,7 +1180,8 @@ internal fun SharedNativeWrappingBlock(
             density = density,
             maxWidthPx = maxWidthPx.toFloat(),
             imageScale = imageScale,
-            settings = settings
+            settings = settings,
+            maxHeightPx = constraints.maxHeight.coerceAtLeast(0).toFloat()
         )
         val imageWidthPx = imageSize.first.roundToInt().coerceIn(0, maxWidthPx)
         val imageHeightPx = imageSize.second.roundToInt().coerceAtLeast(0)
@@ -1220,7 +1337,7 @@ internal fun List<SemanticParagraph>.sharedNativeCollapsedParagraphGapPx(
         if (explicitGap != 0.dp) {
             explicitGap.toPx()
         } else {
-            (settings.fontSize * settings.paragraphSpacing).sp.toPx()
+            (settings.sharedNativeFontSizeSp() * settings.paragraphSpacing).sp.toPx()
         }
     }
 }
@@ -1233,8 +1350,10 @@ internal fun SharedNativeMathBlock(
     imageContent: (@Composable (SemanticImage, Modifier) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    val image = remember(block.svgContent, block.svgWidth, block.svgHeight, block.svgViewBox, block.style) {
-        block.toSharedNativeSvgImage()
+    val density = LocalDensity.current
+    val fontSizeSp = settings.sharedNativeFontSizeSp()
+    val image = remember(block.svgContent, block.svgWidth, block.svgHeight, block.svgViewBox, block.style, fontSizeSp, density) {
+        block.toSharedNativeSvgImage(fontSizeSp, density)
     }
     if (image != null && imageContent != null) {
         SharedNativeImageBlock(
@@ -1266,7 +1385,12 @@ internal fun SharedNativeImageBlock(
         modifier = modifier,
         contentAlignment = block.imageContentAlignment()
     ) {
-        val imageModifier = Modifier.sharedNativeImageSize(block, settings, maxWidth)
+        // Android's `boundedImageMaxHeightDp` uses the box's own max height when it is specified,
+        // finite and positive. Its second branch falls back to the paginator's stored
+        // `ImageBlock.expectedHeight`; `SemanticImage` has no such field, so a wrapping-content
+        // block here reports an unbounded max height and is left unclamped -- exactly what Android
+        // does when it has no measured height either.
+        val imageModifier = Modifier.sharedNativeImageSize(block, settings, maxWidth, maxHeight)
         if (imageContent != null) {
             imageContent(block, imageModifier)
         } else {
@@ -1281,14 +1405,23 @@ internal fun SharedNativeImageBlock(
 }
 
 @OptIn(ExperimentalEncodingApi::class)
-internal fun SemanticMath.toSharedNativeSvgImage(): SemanticImage? {
+internal fun SemanticMath.toSharedNativeSvgImage(
+    fontSizeSp: Float,
+    density: Density,
+): SemanticImage? {
     val svg = svgContent?.takeIf { it.isNotBlank() } ?: return null
     val viewBoxSize = svgViewBox.sharedNativeSvgViewBoxSize()
     return SemanticImage(
         path = "data:image/svg+xml;base64,${Base64.Default.encode(svg.encodeToByteArray())}",
         altText = altText ?: "SVG Image",
-        intrinsicWidth = svgWidth.sharedNativeSvgDimensionPx() ?: viewBoxSize?.first,
-        intrinsicHeight = svgHeight.sharedNativeSvgDimensionPx() ?: viewBoxSize?.second,
+        // px/pt/unitless resolve in dp-space as before; em/ex now resolve against
+        // the ambient font via Android's own parser instead of dropping to viewBox.
+        intrinsicWidth = svgWidth.sharedNativeSvgDimensionPx()
+            ?: nativeMathSvgDimensionDp(svgWidth, fontSizeSp, density)
+            ?: viewBoxSize?.first,
+        intrinsicHeight = svgHeight.sharedNativeSvgDimensionPx()
+            ?: nativeMathSvgDimensionDp(svgHeight, fontSizeSp, density)
+            ?: viewBoxSize?.second,
         style = style,
         elementId = elementId,
         cfi = cfi,
@@ -1324,36 +1457,28 @@ internal fun String?.sharedNativeSvgViewBoxSize(): Pair<Float, Float>? {
     return if (width > 0f && height > 0f) width to height else null
 }
 
-internal fun SemanticImage.imageContentAlignment(): Alignment {
-    val style = style.blockStyle
-    return when {
-        style.float == "right" || style.horizontalAlign == "right" || style.horizontalAlign == "end" -> Alignment.CenterEnd
-        style.float == "left" || style.horizontalAlign == "left" || style.horizontalAlign == "start" -> Alignment.CenterStart
-        else -> Alignment.Center
-    }
-}
+internal fun SemanticImage.imageContentAlignment(): Alignment =
+    nativeImageContentAlignment(style.blockStyle)
 
-internal fun SemanticImage.sharedNativeImageContentScale(): ContentScale {
-    return when (style.blockStyle.objectFit) {
-        "cover" -> ContentScale.Crop
-        "fill" -> ContentScale.FillBounds
-        "contain", "scale-down" -> ContentScale.Fit
-        else -> ContentScale.Fit
-    }
-}
+internal fun SemanticImage.sharedNativeImageContentScale(): ContentScale =
+    nativeImageContentScale(style.blockStyle)
 
 internal fun SemanticImage.sharedNativeImageColorMatrix(): FloatArray? {
     if (style.blockStyle.filter != "invert(100%)") return null
-    return floatArrayOf(
-        -1f, 0f, 0f, 0f, 255f,
-        0f, -1f, 0f, 0f, 255f,
-        0f, 0f, -1f, 0f, 255f,
-        0f, 0f, 0f, 1f, 0f
-    )
+    return nativeInvertColorMatrix()
 }
 
-internal fun SemanticImage.sharedNativeImageColorFilter(): ColorFilter? {
-    val matrix = sharedNativeImageColorMatrix() ?: return null
+/**
+ * The filter a native image is drawn with.
+ *
+ * An e-ink panel dithers any colour it is handed, so a mono profile greys the bitmap
+ * itself rather than tinting the whole surface (a root colour matrix would also grey the
+ * reader's chrome and the page chrome it is told to draw). Desaturation wins over the
+ * book's invert filter: the image is being flattened either way, and inverting first
+ * would just turn a photograph into its negative on a resting page.
+ */
+internal fun SemanticImage.sharedNativeImageColorFilter(eInk: Boolean = false): ColorFilter? {
+    val matrix = if (eInk) eInkImageColorMatrix() else sharedNativeImageColorMatrix() ?: return null
     return ColorFilter.colorMatrix(ColorMatrix(matrix))
 }
 
@@ -1361,7 +1486,8 @@ internal fun SemanticImage.sharedNativeImageColorFilter(): ColorFilter? {
 internal fun Modifier.sharedNativeImageSize(
     block: SemanticImage,
     settings: ReaderSettings,
-    maxWidth: Dp
+    maxWidth: Dp,
+    maxHeight: Dp = Dp.Unspecified
 ): Modifier {
     val density = LocalDensity.current
     val style = block.style.blockStyle
@@ -1370,7 +1496,8 @@ internal fun Modifier.sharedNativeImageSize(
         block = block,
         density = density,
         maxWidth = maxWidth,
-        imageScale = imageScale
+        imageScale = imageScale,
+        maxHeightPx = sharedNativeImageMaxHeightPx(density, maxHeight)
     )
 
     return this
@@ -1395,83 +1522,10 @@ internal fun Modifier.sharedNativeImageSize(
         .then(
             if (scaledSize == null) {
                 val fallbackHeight = style.height.takeIfPositiveSpecified()
-                    ?: with(density) { (settings.fontSize * 8f).sp.toDp() }
+                    ?: with(density) { (settings.sharedNativeFontSizeSp() * 8f).sp.toDp() }
                 Modifier.height(fallbackHeight)
             } else {
                 Modifier
             }
         )
-}
-
-internal fun sharedNativeImageRenderSizeDp(
-    block: SemanticImage,
-    density: Density,
-    maxWidth: Dp,
-    imageScale: Float
-): Pair<Dp, Dp>? {
-    val maxWidthPx = with(density) { maxWidth.toPx() }
-    return sharedNativeImageRenderSizePx(
-        block = block,
-        density = density,
-        maxWidthPx = maxWidthPx,
-        imageScale = imageScale
-    )?.let { (widthPx, heightPx) ->
-        with(density) {
-            widthPx.toDp() to heightPx.toDp()
-        }
-    }
-}
-
-internal fun sharedNativeImageRenderSizePx(
-    block: SemanticImage,
-    density: Density,
-    maxWidthPx: Float,
-    imageScale: Float
-): Pair<Float, Float>? {
-    val intrinsicWidth = block.intrinsicWidth
-    val intrinsicHeight = block.intrinsicHeight
-    if (intrinsicWidth == null || intrinsicHeight == null || intrinsicWidth <= 0f || intrinsicHeight <= 0f) {
-        return null
-    }
-
-    val style = block.style.blockStyle
-    val aspectRatio = intrinsicHeight / intrinsicWidth
-    val baseWidthPx = with(density) {
-        if (style.width.isPositiveSpecified()) style.width.toPx() else maxWidthPx
-    }
-
-    var scaledWidthPx = baseWidthPx * imageScale
-    if (style.maxWidth.isPositiveSpecified()) {
-        scaledWidthPx = scaledWidthPx.coerceAtMost(with(density) { style.maxWidth.toPx() } * imageScale)
-    }
-    scaledWidthPx = scaledWidthPx.coerceAtMost(maxWidthPx)
-
-    return scaledWidthPx to (scaledWidthPx * aspectRatio)
-}
-
-internal fun sharedNativeImageRenderSizePxOrFallback(
-    block: SemanticImage,
-    density: Density,
-    maxWidthPx: Float,
-    imageScale: Float,
-    settings: ReaderSettings
-): Pair<Float, Float> {
-    sharedNativeImageRenderSizePx(
-        block = block,
-        density = density,
-        maxWidthPx = maxWidthPx,
-        imageScale = imageScale
-    )?.let { return it }
-    val style = block.style.blockStyle
-    val widthPx = with(density) {
-        when {
-            style.width.isPositiveSpecified() -> style.width.toPx()
-            style.maxWidth.isPositiveSpecified() -> maxWidthPx.coerceAtMost(style.maxWidth.toPx())
-            else -> maxWidthPx
-        }
-    }.coerceAtLeast(1f)
-    val heightPx = with(density) {
-        (style.height.takeIfPositiveSpecified() ?: (settings.fontSize * 8f).sp.toDp()).toPx()
-    }.coerceAtLeast(1f)
-    return widthPx to heightPx
 }

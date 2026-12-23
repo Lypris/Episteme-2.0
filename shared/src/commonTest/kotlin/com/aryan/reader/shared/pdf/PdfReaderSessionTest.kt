@@ -5,6 +5,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
 import com.aryan.reader.shared.PdfDisplayMode
 import com.aryan.reader.shared.SearchHighlightMode
+import com.aryan.reader.shared.reader.ReaderPageSpreadMode
+import com.aryan.reader.shared.reader.ReaderSettings
 import com.aryan.reader.shared.ui.sharedPdfThumbnailRowFor
 import com.aryan.reader.shared.ui.sharedPdfThumbnailRows
 import kotlin.test.Test
@@ -22,6 +24,20 @@ class PdfReaderSessionTest {
         assertEquals(5, state.pageCount)
         assertEquals(100f, state.progressPercent)
         assertTrue(state.canGoPrevious)
+    }
+
+    @Test
+    fun `spread aware progress uses the visible spread end`() {
+        val state = SharedPdfReaderState.initial(pageCount = 5, initialPageIndex = 2)
+        val twoPage = ReaderSettings(pageSpreadMode = ReaderPageSpreadMode.TWO_PAGE)
+
+        assertEquals(80f, state.progressPercent(twoPage), 0.001f)
+        assertEquals(60f, state.progressPercent, 0.001f)
+        assertEquals(
+            60f,
+            state.copy(displayMode = PdfDisplayMode.VERTICAL_SCROLL).progressPercent(twoPage),
+            0.001f,
+        )
     }
 
     @Test
@@ -118,6 +134,30 @@ class PdfReaderSessionTest {
     }
 
     @Test
+    fun `local pdf theme keeps persisted state while global uses defaults`() {
+        val persisted = SharedPdfReaderState.initial(pageCount = 4)
+            .reduce(SharedPdfReaderAction.ThemeChanged("sepia"))
+        val defaults = com.aryan.reader.shared.reader.ReaderSettings(themeId = "no_theme")
+
+        val local = initialSharedPdfReaderState(
+            persistedState = persisted,
+            defaults = defaults,
+            initialPageIndex = 0,
+            isLocalTheme = true,
+            localThemeSettings = com.aryan.reader.shared.reader.ReaderSettings(themeId = "sepia"),
+        )
+        assertEquals("sepia", local.themeId)
+
+        val global = initialSharedPdfReaderState(
+            persistedState = persisted,
+            defaults = defaults,
+            initialPageIndex = 0,
+            isLocalTheme = false,
+        )
+        assertEquals("no_theme", global.themeId)
+    }
+
+    @Test
     fun `reverse color mode and image policy persist while legacy state defaults to rgb`() {
         val state = SharedPdfReaderState.initial(pageCount = 2)
             .reduce(SharedPdfReaderAction.ReverseColorModeChanged(PdfReverseColorMode.LUMA_SRGB_LINEAR))
@@ -163,11 +203,11 @@ class PdfReaderSessionTest {
     }
 
     @Test
-    fun `scroll lock supports one thousand percent and clamps larger restored values`() {
+    fun `scroll lock supports five thousand percent and clamps larger restored values`() {
         val atMaximum = SharedPdfReaderState.initial(pageCount = 1)
-            .reduce(SharedPdfReaderAction.ScrollLockChanged(true, 10f, 1f, 2f))
+            .reduce(SharedPdfReaderAction.ScrollLockChanged(true, 50f, 1f, 2f))
         val aboveMaximum = atMaximum
-            .reduce(SharedPdfReaderAction.ScrollLockChanged(true, 25f, 3f, 4f))
+            .reduce(SharedPdfReaderAction.ScrollLockChanged(true, 75f, 3f, 4f))
 
         assertEquals(PDF_MAX_ZOOM_SCALE, atMaximum.lockedZoomScale)
         assertEquals(PDF_MAX_ZOOM_SCALE, aboveMaximum.lockedZoomScale)
@@ -853,6 +893,25 @@ class PdfReaderSessionTest {
         layout.pages.zipWithNext().forEach { (previous, next) ->
             assertEquals(previous.bottomPx, next.topPx)
         }
+    }
+
+    @Test
+    fun `pathological page ratio is clamped to the representable page height`() {
+        // A malformed PDF page (ratio ~1/775) at 1080 px wide asks for a height
+        // Compose cannot represent; the layout clamps it and keeps positions consistent.
+        val layout = calculatePdfVerticalPageLayoutPx(
+            pageAspectRatios = listOf(0.001f, 0.707f),
+            viewportWidthPx = 1080,
+            viewportHeightPx = 1920,
+            pageGapPx = 8,
+            maxPageHeightPx = 262_142
+        )
+
+        val clamped = layout.pages.first()
+        assertEquals(262_142, clamped.heightPx)
+        assertEquals(clamped.bottomPx + 8, layout.pages.last().topPx)
+        assertEquals(layout.pages.last().bottomPx, layout.totalHeightPx)
+        assertTrue(layout.pages.last().heightPx < 262_142)
     }
 
     @Test

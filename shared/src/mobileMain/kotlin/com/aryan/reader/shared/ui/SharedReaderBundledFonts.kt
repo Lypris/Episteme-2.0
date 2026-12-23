@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontFamily
 import com.aryan.reader.shared.reader.ReaderSettings
+import com.aryan.reader.shared.reader.readerBundledFontResourcePath
 import com.aryan.reader.shared.toSharedReaderFontFamily
 
 /**
@@ -16,14 +17,8 @@ import com.aryan.reader.shared.toSharedReaderFontFamily
  * set ships in `app` assets (Android native reader) and shared resources
  * (this path), so both render identical glyphs.
  */
-internal fun sharedReaderBundledFontFile(fontFamilyName: String): String? = when (fontFamilyName) {
-    "Merriweather" -> "files/fonts/merriweather.ttf"
-    "Lora" -> "files/fonts/lora.ttf"
-    "Lato" -> "files/fonts/lato.ttf"
-    "Lexend" -> "files/fonts/lexend.ttf"
-    "Roboto Mono" -> "files/fonts/roboto_mono.ttf"
-    else -> null
-}
+internal fun sharedReaderBundledFontFile(fontFamilyName: String): String? =
+    readerBundledFontResourcePath(fontFamilyName)
 
 /**
  * Loads the bundled reader typeface, or null when the family has no bundled
@@ -34,16 +29,31 @@ internal fun sharedReaderBundledFontFile(fontFamilyName: String): String? = when
 internal expect suspend fun loadSharedReaderBundledFontFamily(fontFamilyName: String): FontFamily?
 
 /**
+ * Loads an imported custom font file into a reader [FontFamily], or null when
+ * the file is missing/undecodable. Android's native reader does this with
+ * `Font(File, ...)` (`getComposeFontFamily`); the shared native EPUB surfaces
+ * need the same file so measurement and rendering share the real typeface.
+ */
+internal expect suspend fun loadSharedReaderCustomFontFamily(fontPath: String): FontFamily?
+
+/**
  * Real reader typeface for the shared native EPUB surfaces (measurement and
- * rendering must share it or pagination drifts from what is drawn). Starts
- * on the system family mapping and converges to the bundled file once
- * loaded; pagination keys on the resolved family so pages re-measure.
+ * rendering must share it or pagination drifts from what is drawn). Prefers an
+ * imported custom font file when selected, then the bundled file, then the
+ * system mapping; pagination keys on the resolved family so pages re-measure.
  */
 @Composable
-internal fun rememberSharedReaderFontFamily(fontFamilyName: String): FontFamily {
-    var loaded by remember(fontFamilyName) { mutableStateOf<FontFamily?>(null) }
-    LaunchedEffect(fontFamilyName) {
-        loaded = runCatching { loadSharedReaderBundledFontFamily(fontFamilyName) }.getOrNull()
+internal fun rememberSharedReaderFontFamily(
+    fontFamilyName: String,
+    customFontPath: String? = null,
+): FontFamily {
+    var loaded by remember(fontFamilyName, customFontPath) { mutableStateOf<FontFamily?>(null) }
+    LaunchedEffect(fontFamilyName, customFontPath) {
+        loaded = runCatching {
+            val custom = customFontPath?.takeIf { it.isNotBlank() }
+                ?.let { loadSharedReaderCustomFontFamily(it) }
+            custom ?: loadSharedReaderBundledFontFamily(fontFamilyName)
+        }.getOrNull()
     }
     return loaded ?: ReaderSettings(fontFamily = fontFamilyName).toSharedReaderFontFamily()
 }

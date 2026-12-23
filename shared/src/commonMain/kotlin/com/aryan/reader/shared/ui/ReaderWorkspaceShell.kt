@@ -1259,7 +1259,7 @@ private fun ReaderWorkspaceTopChrome(
                     ) {
                         Icon(Icons.Default.MoreVert, contentDescription = readerString("desktop_pdf_file_actions", "PDF file actions"))
                     }
-                    DropdownMenu(
+                    SharedDropdownMenu(
                         expanded = fileActionsExpanded,
                         onDismissRequest = {
                             fileActionsExpanded = false

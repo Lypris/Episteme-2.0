@@ -22,7 +22,7 @@ class TtsLifecycleSourceTest {
             .replace("\r\n", "\n")
 
         assertFalse(source.contains("init {\n        initialize()"))
-        assertTrue(source.contains("if (!initialized) {\n            initialize()"))
+        assertTrue(Regex("if \\(!initialized\\) \\{\\s*initialize\\(\\)").containsMatchIn(source))
         assertTrue(source.contains("tts?.speak(request.text, request.queueMode"))
         assertFalse(source.contains("synthesizeToFile"))
     }
@@ -134,7 +134,10 @@ class TtsLifecycleSourceTest {
             startLocalChunkBody.indexOf("directLocalAudioFocusManager.requestFocus()") <
                 startLocalChunkBody.indexOf("directLocalTtsPlayer.speak(")
         )
-        assertTrue(startLocalChunkBody.contains("publishLocalChunkState(chunkIndex, isLoading = false, isPlaying = false)"))
+        // A refused request must not idle the session silently (that is how read-aloud used to
+        // stop at a chapter hand-off); the chunk is held and retried until focus returns.
+        assertTrue(startLocalChunkBody.contains("holdLocalSpeakForFocus(chunkIndex, safeOffset, generation)"))
+        assertFalse(startLocalChunkBody.contains("publishLocalChunkState(chunkIndex, isLoading = false, isPlaying = false)"))
     }
 
     @Test
@@ -145,9 +148,11 @@ class TtsLifecycleSourceTest {
 
         assertTrue(stopBody.contains("directLocalAudioFocusManager.abandonFocus()"))
 
+        // A naturally finished chapter is a hand-off, not the end of listening: abandoning focus
+        // there let another app take it and the next chapter's start was then refused.
         val finishBody = source.substringAfter("private fun handleLocalChunkDone")
             .substringBefore("override fun onError")
-        assertTrue(finishBody.contains("directLocalAudioFocusManager.abandonFocus()"))
+        assertFalse(finishBody.contains("directLocalAudioFocusManager.abandonFocus()"))
 
         val releaseBody = source.substringAfter("fun release()")
             .substringBefore("override fun onPlaybackStateChanged")
@@ -165,7 +170,7 @@ class TtsLifecycleSourceTest {
     }
 
     @Test
-    fun `playback anchor runs only while local speech is active`() {
+    fun `playback anchor is paused on pause stop and release but kept across handoffs`() {
         val managerSource = sourceFile("com/aryan/reader/tts/TtsPlaybackManager.kt").readText()
 
         val startLocalChunkBody = managerSource.substringAfter("private fun startLocalChunk")
@@ -192,6 +197,70 @@ class TtsLifecycleSourceTest {
         val anchorSource = sourceFile("com/aryan/reader/tts/DirectLocalTtsPlaybackAnchor.kt").readText()
         assertTrue(anchorSource.contains("/* handleAudioFocus = */ false"))
         assertTrue(anchorSource.contains("Player.REPEAT_MODE_ONE"))
+    }
+
+    @Test
+    fun `tts sessions hold a partial wake lock through page and chapter handoffs`() {
+        val manifest = listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("app/src/main/AndroidManifest.xml"),
+        ).first { it.isFile }.readText()
+        assertTrue(manifest.contains("android.permission.WAKE_LOCK"))
+
+        val serviceSource = sourceFile("com/aryan/reader/tts/TtsService.kt").readText()
+        assertTrue(serviceSource.contains("TtsSessionWakeLock("))
+        assertTrue(serviceSource.contains("sessionWakeLock.acquire("))
+        assertTrue(serviceSource.contains("sessionWakeLock.scheduleIdleRelease()"))
+
+        val prepareBody = serviceSource.substringAfter("private fun onPlaybackSessionPreparing")
+            .substringBefore("private fun refreshTtsNotification")
+        assertTrue(prepareBody.contains("sessionWakeLock.acquire("))
+        val stopBody = serviceSource.substringAfter("private fun onPlaybackSessionStopped")
+            .substringBefore("private fun stopTtsForeground")
+        assertTrue(stopBody.contains("sessionWakeLock.releaseNow()"))
+
+        // The silent playback anchor is what keeps the app's uid electable for media buttons and
+        // keeps an active AudioTrack alive; pausing it at natural completion opened the
+        // no-audio/no-wake-lock gap where a locked device suspended mid hand-off.
+        val managerSource = sourceFile("com/aryan/reader/tts/TtsPlaybackManager.kt").readText()
+        val finishBody = managerSource.substringAfter("private fun handleLocalChunkDone")
+            .substringBefore("override fun onError")
+        assertFalse(finishBody.contains("directLocalPlaybackAnchor.pause()"))
+        assertTrue(managerSource.contains("fun pauseLocalPlaybackAnchorForIdle()"))
+    }
+
+    @Test
+    fun `local resume advances past consumed chunks and resets offsets per utterance`() {
+        val managerSource = sourceFile("com/aryan/reader/tts/TtsPlaybackManager.kt").readText()
+        val startBody = managerSource.substringAfter("private fun startLocalChunk")
+            .substringBefore("private fun enqueueLocalLookahead")
+        assertTrue(startBody.contains("val nextIndex = chunkIndex + 1"))
+        assertTrue(startBody.contains("localQueuedThrough = nextIndex - 1"))
+        assertTrue(startBody.contains("startLocalChunk(nextIndex, 0, generation)"))
+
+        val onStartBody = managerSource.substringAfter("override fun onStart(utterance: LocalTtsUtterance)")
+            .substringBefore("override fun onRangeStart")
+        assertTrue(onStartBody.contains("localLatestRangeOffset = utterance.spokenStartOffset"))
+
+        val anchorSource = sourceFile("com/aryan/reader/tts/DirectLocalTtsPlaybackAnchor.kt").readText()
+        val anchorStartBody = anchorSource.substringAfter("fun start()")
+            .substringBefore("fun pause()")
+        assertTrue(anchorStartBody.contains("player.play()"))
+        assertFalse("must not skip play() while the freshly prepared player buffers", anchorStartBody.contains("player.playbackState == Player.STATE_BUFFERING"))
+    }
+
+    @Test
+    fun `pdf tts page chaining does not depend on the compose lifecycle`() {
+        val pdfSource = sourceFile("com/aryan/reader/pdf/PdfViewerScreen.kt").readText()
+        assertTrue(pdfSource.contains("ttsController.ttsState.collect"))
+        assertTrue(pdfSource.contains("resolveNextPdfTtsPage"))
+        assertFalse(pdfSource.contains("LaunchedEffect(ttsState.sessionFinished"))
+
+        val splitSource = sourceFile("com/aryan/reader/pdf/PdfSplitReaderScreen.kt").readText()
+        assertFalse(splitSource.contains("if (event == Lifecycle.Event.ON_STOP) ttsController.stop()"))
+
+        val epubSource = sourceFile("com/aryan/reader/epubreader/EpubReaderTts.kt").readText()
+        assertTrue(epubSource.contains("ttsChapterIndexState.value ?: currentState.chapterIndex"))
     }
 
     @Test

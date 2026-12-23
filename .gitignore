@@ -29,6 +29,7 @@ local.properties
 Secrets.xcconfig
 *.secrets.xcconfig
 gradle.properties
+gradle/gradle-daemon-jvm.properties
 google-services.json
 .kotlin/
 .idea/
@@ -50,7 +51,8 @@ iosApp/Reader/GoogleService-Info.plist
 DerivedData/
 .swiftpm/
 *.xcresult
-/docs
+/docs/*
+!/docs/ios-android-parity-audit.md
 
 # shiroikuma fork Agents
 keystore.properties
@@ -64,6 +66,13 @@ _bmad-output
 .codex
 graphify-out/
 .freebuff/
+.kotlin/
+app/src/androidTest/assets/
+*.pptx
+*.ppt
 
 # shiroikuma fork
 .claude/settings.local.json
+
+# Work files of the chats — never part of the repository.
+.scratch/

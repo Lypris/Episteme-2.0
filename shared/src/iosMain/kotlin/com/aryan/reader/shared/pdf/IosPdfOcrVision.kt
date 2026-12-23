@@ -48,6 +48,9 @@ import platform.Vision.VNRequest
 import platform.Vision.VNRequestTextRecognitionLevelAccurate
 import platform.posix.memcpy
 import kotlin.math.roundToInt
+import com.aryan.reader.shared.ios.acquireScopeForBookPath
+import com.aryan.reader.shared.ios.resolveIosReadablePath
+import com.aryan.reader.shared.ios.withResolvedIosBookPath
 
 /** A Vision result expressed in the same top-left normalized coordinate space as PDF overlays. */
 internal data class IosPdfOcrWord(
@@ -63,10 +66,25 @@ internal suspend fun recognizeIosPdfPageWords(
     recognitionLanguages: List<String>,
 ): List<IosPdfOcrWord> = withContext(Dispatchers.Default) {
     val rawPath = path?.trim()?.takeIf { it.isNotBlank() } ?: return@withContext emptyList()
-    val resolvedPath = resolveIosPdfPath(rawPath)
-    if (!NSFileManager.defaultManager.fileExistsAtPath(resolvedPath)) return@withContext emptyList()
+    // Hold scope across render+Vision; nested acquires refcount safely.
+    val scope = acquireScopeForBookPath(rawPath)
+    try {
+        recognizeIosPdfPageWordsScoped(rawPath, pageIndex, password, recognitionLanguages)
+    } finally {
+        scope?.close()
+    }
+}
 
-    IosPdfiumRuntime.mutex.withLock {
+private suspend fun recognizeIosPdfPageWordsScoped(
+    rawPath: String,
+    pageIndex: Int,
+    password: String?,
+    recognitionLanguages: List<String>,
+): List<IosPdfOcrWord> {
+    val resolvedPath = rawPath.resolveIosReadablePath() ?: rawPath
+    if (!NSFileManager.defaultManager.fileExistsAtPath(resolvedPath)) return emptyList()
+
+    return IosPdfiumRuntime.mutex.withLock {
         IosPdfiumRuntime.ensureInitialized()
         val document = FPDF_LoadDocument(resolvedPath, password) ?: return@withLock emptyList()
         try {
@@ -132,7 +150,7 @@ internal object IosPdfOcrPageCache {
         languages: List<String>,
     ): List<IosPdfOcrWord> {
         val rawPath = path?.trim()?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val resolvedPath = resolveIosPdfPath(rawPath)
+        val resolvedPath = rawPath.resolveIosReadablePath() ?: rawPath
         val revision = iosPdfFileRevision(resolvedPath)
         val distinctLanguages = languages.distinct()
         val key = IosPdfOcrCacheKey(
@@ -342,13 +360,11 @@ internal fun persistIosPdfOcrLanguage(language: SharedPdfOcrLanguage) {
     IosPdfOcrLanguagePreferences.setLanguage(language)
 }
 
-private fun resolveIosPdfPath(path: String): String {
-    if (!path.startsWith("file://")) return path
-    return NSURL.URLWithString(path)?.path ?: path.removePrefix("file://")
-}
-
 private fun iosPdfFileRevision(path: String): String {
-    val attributes = NSFileManager.defaultManager.attributesOfItemAtPath(resolveIosPdfPath(path), error = null)
+    val resolved = withResolvedIosBookPath(path) { it } ?: path.resolveIosReadablePath() ?: path
+    val attributes = withResolvedIosBookPath(path) {
+        NSFileManager.defaultManager.attributesOfItemAtPath(it, error = null)
+    } ?: NSFileManager.defaultManager.attributesOfItemAtPath(resolved, error = null)
     val size = (attributes?.get(NSFileSize) as? NSNumber)?.longLongValue ?: 0L
     val modified = attributes?.get(NSFileModificationDate)?.toString().orEmpty()
     return "$size:$modified"

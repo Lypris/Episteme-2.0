@@ -33,11 +33,13 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tag
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Tune
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,10 +72,10 @@ import com.aryan.reader.shared.HighlightStyle
 import kotlinx.coroutines.launch
 import java.io.File
 
-private enum class AnnotationGrouping(val label: String) {
-    BOOK("Book"),
-    TAG("Tag"),
-    COLOR("Color")
+private enum class AnnotationGrouping(val labelRes: Int) {
+    BOOK(com.aryan.reader.R.string.wb_ann_group_book),
+    TAG(com.aryan.reader.R.string.wb_ann_group_tag),
+    COLOR(com.aryan.reader.R.string.wb_ann_group_color)
 }
 
 private data class AnnotationGroup(
@@ -111,13 +113,50 @@ fun AnnotationLibraryScreen(
         buildGroups(entries.orEmpty(), query, grouping)
     }
 
+    // The filter head (black-yellow skill, “Filters”): the search field with the count, the
+    // row and the fold-under. The annotations fall into no exclusive states, so there is no
+    // share bar; “Group by” is the one group, and its default, by book, is no token.
+    val filterHead = rememberFilterHead("annotations")
+    val found = remember(entries, query) { entries.orEmpty().count { it.matches(query) } }
+    val groupColor = wbFilterRole(WhiteBearSlot.FILTER_SORT)
+    val groupNote = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_flt_note_group_by)
+    val groupItems = AnnotationGrouping.entries.map { mode ->
+        FilterItem(
+            key = "group:${mode.name}",
+            label = androidx.compose.ui.res.stringResource(mode.labelRes),
+            color = groupColor,
+            icon = when (mode) {
+                AnnotationGrouping.BOOK -> Icons.AutoMirrored.Filled.MenuBook
+                AnnotationGrouping.TAG -> Icons.Default.Tag
+                AnnotationGrouping.COLOR -> Icons.Default.Palette
+            },
+            on = grouping == mode,
+            note = groupNote,
+        ) { grouping = mode }
+    }
+    val filterGroups = listOf(
+        FilterGroup(
+            WhiteBearFilterLayout.LAST_GROUP,
+            androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_group_by),
+            groupColor,
+            Icons.Default.Tune,
+            groupItems,
+        )
+    )
+    val tokens = if (grouping == AnnotationGrouping.BOOK) emptyList() else {
+        groupItems.filter { it.on }.map { it.copy(onToggle = { grouping = AnnotationGrouping.BOOK }) }
+    }
+    val clearFilters = { grouping = AnnotationGrouping.BOOK }
+    val foldUnder: @Composable () -> Unit = { FilterFoldUnder(filterHead, filterGroups, onClear = clearFilters) }
+
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             CustomTopAppBar(
-                title = { Text("Annotations") },
+                title = { Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ui_008))
                     }
                 }
             )
@@ -128,38 +167,22 @@ fun AnnotationLibraryScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                singleLine = true,
-                placeholder = { Text("Search text, notes, tags, books…") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
-                        }
-                    }
-                }
+            FilterSearchField(
+                query = query,
+                onQueryChange = { query = it },
+                hint = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_search),
+                found = found,
+                total = entries?.size,
+                anythingOn = tokens.isNotEmpty(),
+                onClearAll = clearFilters,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
             )
-
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Group by", style = MaterialTheme.typography.labelMedium)
-                AnnotationGrouping.entries.forEach { mode ->
-                    FilterChip(
-                        selected = grouping == mode,
-                        onClick = { grouping = mode },
-                        label = { Text(mode.label) }
-                    )
-                }
-            }
+            FilterRow(
+                head = filterHead,
+                tokens = tokens,
+                groups = filterGroups,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
 
             when {
                 entries == null -> {
@@ -168,10 +191,11 @@ fun AnnotationLibraryScreen(
                     }
                 }
                 groups.isEmpty() -> {
+                    if (filterHead.open) Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { foldUnder() }
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            if (query.isBlank()) "No annotations yet.\nHighlight text in any book and it will appear here."
-                            else "Nothing matches the search.",
+                            if (query.isBlank()) androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_empty)
+                            else androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_no_match),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -185,6 +209,7 @@ fun AnnotationLibraryScreen(
                             start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp
                         )
                     ) {
+                        if (filterHead.open) item(key = "wb-fold-under") { foldUnder() }
                         groups.forEach { group ->
                             val isCollapsed = group.key in collapsedKeys
                             item(key = "header_${grouping.name}_${group.key}") {
@@ -224,6 +249,8 @@ fun AnnotationLibraryScreen(
                 }
             }
         }
+    }
+    FilterDragLayer(filterHead)
     }
 
     entryForTagEdit?.let { entry ->
@@ -314,7 +341,7 @@ private fun AnnotationGroupHeader(
     ) {
         Icon(
             if (isCollapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-            contentDescription = if (isCollapsed) "Expand" else "Collapse"
+            contentDescription = if (isCollapsed) androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_expand) else androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_collapse)
         )
         Spacer(modifier = Modifier.width(8.dp))
         if (showCover && group.coverImagePath != null) {
@@ -409,14 +436,14 @@ private fun AnnotationEntryCard(
                         onClick = onEditTags,
                         label = {
                             Text(
-                                if (entry.tags.isEmpty()) "Add tag" else "Edit",
+                                if (entry.tags.isEmpty()) androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_add_tag) else androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_edit),
                                 style = MaterialTheme.typography.labelSmall
                             )
                         },
                         leadingIcon = {
                             Icon(
                                 Icons.Default.Tag,
-                                contentDescription = "Edit tags",
+                                contentDescription = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_edit_tags),
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -474,7 +501,7 @@ private fun AnnotationTagDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Tags") },
+        title = { Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_tags)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (tags.isNotEmpty()) {
@@ -490,7 +517,7 @@ private fun AnnotationTagDialog(
                                 trailingIcon = {
                                     Icon(
                                         Icons.Default.Close,
-                                        contentDescription = "Remove tag",
+                                        contentDescription = androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_remove_tag),
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -502,16 +529,16 @@ private fun AnnotationTagDialog(
                     value = input,
                     onValueChange = { input = it },
                     singleLine = true,
-                    label = { Text("Add tag") },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_add_tag)) },
                     trailingIcon = {
                         if (input.isNotBlank()) {
-                            TextButton(onClick = { addFromInput() }) { Text("Add") }
+                            TextButton(onClick = { addFromInput() }) { Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_add)) }
                         }
                     }
                 )
                 val suggestions = knownTags.filter { it !in tags }
                 if (suggestions.isNotEmpty()) {
-                    Text("Existing tags", style = MaterialTheme.typography.labelMedium)
+                    Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_existing), style = MaterialTheme.typography.labelMedium)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy((-4).dp)
@@ -530,10 +557,10 @@ private fun AnnotationTagDialog(
             Button(onClick = {
                 addFromInput()
                 onSave(tags)
-            }) { Text("Save") }
+            }) { Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ann_save)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            com.aryan.reader.shared.ui.whitebear.OutlinedButton(onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(com.aryan.reader.R.string.wb_ui_044)) }
         }
     )
 }

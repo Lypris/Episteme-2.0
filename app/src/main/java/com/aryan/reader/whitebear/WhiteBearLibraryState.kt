@@ -7,6 +7,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
+/** Fork: three covers a row on a phone; upstream's size (252) elsewhere. */
+private val DEFAULT_THUMB_HEIGHT =
+    if (android.content.res.Resources.getSystem().configuration.smallestScreenWidthDp < 600) 160f else 252f
+
 /** Fork-local (Episteme) library view settings: list/grid layout and grid metrics. */
 class WhiteBearLibraryState private constructor(private val prefs: SharedPreferences) {
 
@@ -14,7 +18,7 @@ class WhiteBearLibraryState private constructor(private val prefs: SharedPrefere
         private set
 
     /** Cover thumbnail height in dp; the grid cell width follows from the cover aspect. */
-    var thumbnailHeight by mutableFloatStateOf(prefs.getFloat(KEY_THUMB_HEIGHT, 252f))
+    var thumbnailHeight by mutableFloatStateOf(prefs.getFloat(KEY_THUMB_HEIGHT, DEFAULT_THUMB_HEIGHT))
         private set
 
     var titleFontSize by mutableFloatStateOf(prefs.getFloat(KEY_TITLE_SIZE, 14f))

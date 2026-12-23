@@ -48,16 +48,32 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import com.aryan.reader.shared.sharedNativeFontSizeSp
+import com.aryan.reader.shared.sharedPaginationBaseLineHeightSp
+import com.aryan.reader.paginatedreader.EpubChapterTextIndex
 import com.aryan.reader.paginatedreader.CssStyle
+import com.aryan.reader.paginatedreader.resolveReaderLineHeight
+import com.aryan.reader.paginatedreader.sharedPublicationLineHeight
+import com.aryan.reader.paginatedreader.nativeFlexColumnHorizontalAlignment
+import com.aryan.reader.paginatedreader.nativeFlexColumnVerticalArrangement
+import com.aryan.reader.paginatedreader.nativeFlexRowHorizontalArrangement
+import com.aryan.reader.paginatedreader.nativeFlexRowVerticalAlignment
 import com.aryan.reader.paginatedreader.MATH_PLACEHOLDER_CHAR
 import com.aryan.reader.paginatedreader.BlockStyle
 import com.aryan.reader.paginatedreader.BorderStyle
 import com.aryan.reader.paginatedreader.CssParser
 import com.aryan.reader.paginatedreader.SemanticHeader
 import com.aryan.reader.paginatedreader.SemanticTextBlock
+import com.aryan.reader.paginatedreader.isVerticalWriting
+import com.aryan.reader.paginatedreader.lineHeightWithRubyReserve
+import com.aryan.reader.paginatedreader.resolveReaderBlockFontFamily
+import com.aryan.reader.paginatedreader.flexMainAxisGap
+import com.aryan.reader.paginatedreader.isVisuallyHidden
+import com.aryan.reader.paginatedreader.resolveReaderBlockFontWeight
 import com.aryan.reader.shared.UserHighlight
 import com.aryan.reader.shared.reader.ReaderPage
 import com.aryan.reader.shared.reader.ReaderSettings
+import com.aryan.reader.shared.reader.sharedHeadingFontScale
 import com.aryan.reader.shared.reader.resolveSharedReaderFontFeatureSettings
 import com.aryan.reader.shared.reader.resolveSharedReaderTextAlign
 import kotlin.math.abs
@@ -87,7 +103,9 @@ internal fun SharedSemanticTextView(
     onHighlightSelected: (String) -> Unit,
     onLinkClicked: (SharedNativeReaderLinkClick) -> Unit,
     selectionLayouts: MutableMap<String, SharedNativeTextLayoutInfo>,
-    onTextLaidOut: ((SharedNativeTextFit) -> Unit)? = null
+    onTextLaidOut: ((SharedNativeTextFit) -> Unit)? = null,
+    /** See [toAnnotatedString]. Null keeps the legacy per-block chain. */
+    chapterTextIndex: EpubChapterTextIndex? = null
 ) {
     val textStyle = block.renderedTextStyle(
         settings = settings,
@@ -118,7 +136,8 @@ internal fun SharedSemanticTextView(
             blockCharOffset = block.startCharOffsetInSource,
             background = background,
             foreground = foreground,
-            isDarkTheme = settings.darkMode
+            isDarkTheme = settings.darkMode,
+            chapterTextIndex = chapterTextIndex
         ),
         page = page,
         textBlock = SharedNativeTextBlockDescriptor(
@@ -170,14 +189,36 @@ internal fun SemanticTextBlock.renderedTextStyle(
 ): TextStyle {
     val fontSize = (style.fontSize.takeIfSpecified()
         ?: style.spanStyle.fontSize.takeIfSpecified())
-        ?.resolveFontSizeSp(settings.fontSize.toFloat())
+        ?.resolveFontSizeSp(settings.sharedNativeFontSizeSp())
         ?: when (this) {
-            is SemanticHeader -> (settings.fontSize * headerScale(level)).sp
-            else -> settings.fontSize.sp
+            is SemanticHeader -> (settings.sharedNativeFontSizeSp() * sharedHeadingFontScale(level)).sp
+            else -> settings.sharedNativeFontSizeSp().sp
         }
-    val lineHeight = style.paragraphStyle.lineHeight.takeIfSpecified()
+    val headerScale = if (this is SemanticHeader) sharedHeadingFontScale(level) else 1f
+    // The publication's own leading, scaled to the size this block is drawn at, beats
+    // Episteme's base leading — and beats it after a font-size change too, because the
+    // ratio is captured per block. The reader's own choice, when one was made, still wins.
+    val readerLineHeight = style.paragraphStyle.lineHeight
+        .takeIfSpecified()
         ?.resolveLineHeightSp(fontSize.value)
-        ?: (fontSize.value * settings.lineSpacing).sp
+        ?.let { if (this is SemanticHeader) (it.value * headerScale).sp else it }
+    val lineHeight = resolveReaderLineHeight(
+        publicationLineHeight = style.sharedPublicationLineHeight(fontSize),
+        readerLineHeight = readerLineHeight,
+        // Android benchmark parity: headers draw `createHeaderTextStyle`'s
+        // level-scaled base leading, so the fallback scales identically here —
+        // drawn lines must match measured lines (see textStyle()).
+        fallbackLineHeight = (settings.sharedPaginationBaseLineHeightSp() * headerScale).sp
+    )
+    // Same vertical-ruby reserve as measurement: furigana consumes real column
+    // pitch in vertical writing, so the drawn leading must reserve it exactly
+    // like the measured leading or pages mismatch.
+    val rubyAwareLineHeight = lineHeightWithRubyReserve(
+        lineHeight,
+        fontSize,
+        rubies.isNotEmpty(),
+        style.isVerticalWriting()
+    )
     return MaterialTheme.typography.bodyLarge.copy(
         color = style.spanStyle.color.sharedNativeThemeColor(
             isDarkTheme = settings.darkMode,
@@ -186,11 +227,22 @@ internal fun SemanticTextBlock.renderedTextStyle(
             foreground = foreground
         ).takeIf { it.isSpecified } ?: foreground,
         fontSize = fontSize,
-        lineHeight = lineHeight,
-        fontFamily = style.spanStyle.fontFamily ?: fallbackFontFamily,
-        fontWeight = settings.fontWeight.takeIf { it > 0 }?.let(::FontWeight)
-            ?: fontWeight
-            ?: style.spanStyle.fontWeight
+        lineHeight = rubyAwareLineHeight,
+        // Android benchmark parity (`resolveReaderBlockFontFamily`): a picked
+        // reader typeface wins over publication families (monospace excepted).
+        fontFamily = resolveReaderBlockFontFamily(
+            style.spanStyle.fontFamily,
+            fallbackFontFamily
+        ) ?: fallbackFontFamily,
+        // Android benchmark parity (`resolveReaderBlockFontWeight`): publication
+        // weight wins, the user weight fills silence, headers ignore the user
+        // weight and fall back to Bold (the call-site Bold param below only
+        // survives when CSS is silent on headers).
+        fontWeight = resolveReaderBlockFontWeight(
+            cssWeight = style.spanStyle.fontWeight,
+            userWeight = settings.fontWeight.takeIf { it > 0 }?.let(::FontWeight),
+            isHeader = this is SemanticHeader
+        ) ?: fontWeight
             ?: if (this is SemanticHeader) FontWeight.Bold else MaterialTheme.typography.bodyLarge.fontWeight,
         fontStyle = style.spanStyle.fontStyle ?: MaterialTheme.typography.bodyLarge.fontStyle,
         textDecoration = style.spanStyle.textDecoration ?: MaterialTheme.typography.bodyLarge.textDecoration,
@@ -203,7 +255,8 @@ internal fun SemanticTextBlock.renderedTextStyle(
 
 internal fun TextStyle.withAndroidPaginationTextMetrics(readerLetterSpacing: Float = 0f): TextStyle {
     return copy(
-        lineBreak = LineBreak.Paragraph,
+        // Android benchmark (PaginatedReader layoutTextStyle): Simple breaking.
+        lineBreak = LineBreak.Simple,
         letterSpacing = readerLetterSpacing.em,
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Proportional,
@@ -227,7 +280,14 @@ internal fun SemanticTextBlock.toAnnotatedString(
     blockCharOffset: Int,
     background: Color,
     foreground: Color,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    /**
+     * The chapter's text laid out in one coordinate space, when the caller has one.
+     *
+     * Passing it makes highlight placement use the shared resolver, which is the same rule Android
+     * uses. Null keeps the legacy per-block chain, which desktop still depends on.
+     */
+    chapterTextIndex: EpubChapterTextIndex? = null
 ): AnnotatedString {
     val normalized = query.trim()
     val mathSpans = spans.filter { it.isInlineMath }
@@ -276,7 +336,12 @@ internal fun SemanticTextBlock.toAnnotatedString(
                         }
                     }
                 addStyle(
-                    spanStyle,
+                    // Inline `visibility:hidden` keeps its space but paints nothing.
+                    if (span.style.blockStyle.isVisuallyHidden()) {
+                        spanStyle.copy(color = Color.Transparent)
+                    } else {
+                        spanStyle
+                    },
                     start,
                     end
                 )
@@ -291,19 +356,18 @@ internal fun SemanticTextBlock.toAnnotatedString(
                 }
             }
         }
-        highlights.forEach { highlight ->
-            applyHighlightToTextRange(
-                highlight = highlight,
-                chapterIndex = chapterIndex,
-                pageIndex = pageIndex,
-                blockCfi = blockCfi,
-                blockIndex = blockIndex,
-                blockCharOffset = blockCharOffset,
-                textStartOffset = startCharOffsetInSource,
-                textLength = text.length,
-                text = text
-            )
-        }
+        applyHighlightsToTextRanges(
+            highlights = highlights,
+            chapterIndex = chapterIndex,
+            pageIndex = pageIndex,
+            blockCfi = blockCfi,
+            blockIndex = blockIndex,
+            blockCharOffset = blockCharOffset,
+            textStartOffset = startCharOffsetInSource,
+            textLength = text.length,
+            text = text,
+            chapterTextIndex = chapterTextIndex
+        )
         applySelectionToTextRange(
             selection = activeSelection,
             pageIndex = pageIndex,
@@ -332,7 +396,10 @@ internal fun SemanticTextBlock.sharedNativeParagraphStyle(fallbackTextAlign: Tex
             fallbackTextAlign = fallbackTextAlign
         ),
         textIndent = style.paragraphStyle.textIndent,
-        lineBreak = LineBreak.Paragraph,
+        // Android benchmark parity (`resolveReaderParagraphStyle`): Simple.
+        // Paragraph breaking wraps CJK/hyphenated text differently from the
+        // measured layout, so pages mismatched what was drawn.
+        lineBreak = LineBreak.Simple,
         hyphens = style.sharedNativeHyphens()
     )
 }
@@ -355,9 +422,7 @@ internal fun CssStyle.sharedNativeHyphens(): Hyphens {
     return if (hyphens == "auto") Hyphens.Auto else Hyphens.None
 }
 
-internal fun BlockStyle.isSharedNativeVisibilityHidden(): Boolean {
-    return visibility == "hidden"
-}
+internal fun BlockStyle.isSharedNativeVisibilityHidden(): Boolean = isVisuallyHidden()
 
 internal fun Modifier.sharedNativeVisibility(blockStyle: BlockStyle): Modifier {
     return if (blockStyle.isSharedNativeVisibilityHidden()) {
@@ -394,7 +459,14 @@ internal fun TextUnit.resolveLineHeightSp(fontSizeSp: Float): TextUnit {
     }
 }
 
-internal fun Modifier.sharedNativeCssBox(blockStyle: BlockStyle): Modifier = drawBehind {
+/**
+ * CSS background + border box painter both native stacks share. Android's
+ * `drawCssBorders` delegates to this (B1 step 3, border kind) — the two were
+ * token-identical copies (background fill, dashed/dotted effects, four edges,
+ * four corner arcs). Draw helpers cannot be unit-tested in this stack (no
+ * `Path` equality, empty bounds off-device); the single copy is the guard.
+ */
+fun Modifier.sharedNativeCssBox(blockStyle: BlockStyle): Modifier = drawBehind {
     val borderTop = blockStyle.borderTop
     val borderRight = blockStyle.borderRight
     val borderBottom = blockStyle.borderBottom
@@ -525,6 +597,28 @@ internal fun Modifier.sharedNativeCssBox(blockStyle: BlockStyle): Modifier = dra
         )
     }
 }
+
+/**
+ * Whether an `hr` spacer with this (themed) style would draw nothing at all.
+ *
+ * Browsers render even an unstyled `<hr>` as a visible rule, and the WebView
+ * surfaces inherit that for free — but a native box with no border and no
+ * background is a blank gap. The ReadBeyond sonnets style `hr` with margins
+ * and width only (`hr { margin-left: 5%; width: 90% }`), so without a default
+ * the rules around the nav vanish on native while both WebViews show them.
+ * Deliberately native-only: Android's own native spacer stays a blank 8.dp
+ * box (benchmark untouched — see the parity doc), this only closes the gap
+ * toward the WebView behavior users compare against.
+ */
+internal fun BlockStyle.needsDefaultHrRule(): Boolean =
+    borderTop == null && borderBottom == null && !backgroundColor.isSpecified
+
+/**
+ * The default `hr` rule color, matching the WebView theme override
+ * (`epub_reader.js`: `#CCCCCC` light, `#444444` dark).
+ */
+internal fun defaultHrRuleColor(isDarkTheme: Boolean): Color =
+    if (isDarkTheme) Color(0xFF444444) else Color(0xFFCCCCCC)
 
 internal fun BlockStyle.sharedNativeThemeBlockStyle(
     isDarkTheme: Boolean,
@@ -667,41 +761,17 @@ internal fun Color.sharedNativeSafeLuminance(): Float {
     return if (isSpecified) luminance() else 0f
 }
 
-internal fun BlockStyle.sharedNativeFlexHorizontalArrangement(): Arrangement.Horizontal {
-    return when (justifyContent) {
-        "center" -> Arrangement.Center
-        "flex-end" -> Arrangement.End
-        "space-between" -> Arrangement.SpaceBetween
-        "space-around" -> Arrangement.SpaceAround
-        else -> Arrangement.Start
-    }
-}
+internal fun BlockStyle.sharedNativeFlexHorizontalArrangement(): Arrangement.Horizontal =
+    nativeFlexRowHorizontalArrangement(justifyContent, flexMainAxisGap)
 
-internal fun BlockStyle.sharedNativeFlexVerticalArrangement(): Arrangement.Vertical {
-    return when (justifyContent) {
-        "center" -> Arrangement.Center
-        "flex-end" -> Arrangement.Bottom
-        "space-between" -> Arrangement.SpaceBetween
-        "space-around" -> Arrangement.SpaceAround
-        else -> Arrangement.Top
-    }
-}
+internal fun BlockStyle.sharedNativeFlexVerticalArrangement(): Arrangement.Vertical =
+    nativeFlexColumnVerticalArrangement(justifyContent, flexMainAxisGap)
 
-internal fun BlockStyle.sharedNativeFlexVerticalAlignment(): Alignment.Vertical {
-    return when (alignItems) {
-        "center" -> Alignment.CenterVertically
-        "flex-end" -> Alignment.Bottom
-        else -> Alignment.Top
-    }
-}
+internal fun BlockStyle.sharedNativeFlexVerticalAlignment(): Alignment.Vertical =
+    nativeFlexRowVerticalAlignment(alignItems)
 
-internal fun BlockStyle.sharedNativeFlexHorizontalAlignment(): Alignment.Horizontal {
-    return when (alignItems) {
-        "center" -> Alignment.CenterHorizontally
-        "flex-end" -> Alignment.End
-        else -> Alignment.Start
-    }
-}
+internal fun BlockStyle.sharedNativeFlexHorizontalAlignment(): Alignment.Horizontal =
+    nativeFlexColumnHorizontalAlignment(alignItems)
 
 internal fun Color.sharedNativeThemeColor(
     isDarkTheme: Boolean,
@@ -727,17 +797,62 @@ internal fun CssStyle.toRenderedSpanStyle(parentFontSizeSp: Float, tag: String? 
             existingSettings = spanStyle.fontFeatureSettings,
             fontVariantNumeric = fontVariantNumeric
         ),
-        baselineShift = spanStyle.baselineShift ?: sharedNativeBaselineShift(tag, verticalAlign)
+        baselineShift = sharedNativeBaselineShift(tag, verticalAlign?.let(::sharedNativeVerticalAlignEm))
+            ?: spanStyle.baselineShift
     )
 }
 
-internal fun sharedNativeBaselineShift(tag: String?, verticalAlign: String?): BaselineShift? {
-    return when (tag?.lowercase() ?: verticalAlign?.lowercase()) {
+/**
+ * The raise/lower an inline run needs, from `<sub>`/`<sup>` or from CSS
+ * `vertical-align`.
+ *
+ * Callers pass the em ratio [verticalAlignEm] rather than the raw declaration:
+ * the two units are not interchangeable (see [sharedNativeVerticalAlignEm]).
+ */
+internal fun sharedNativeBaselineShift(tag: String?, verticalAlignEm: Float?): BaselineShift? {
+    return when (tag?.lowercase()) {
         "sub", "subscript" -> BaselineShift.Subscript
         "sup", "super", "superscript" -> BaselineShift.Superscript
-        else -> null
+        else -> verticalAlignEm?.let(::sharedNativeLengthBaselineShift)
     }
 }
+
+/**
+ * Raise given as raw CSS `vertical-align`, for callers that still hold the text.
+ */
+internal fun sharedNativeBaselineShift(tag: String?, verticalAlign: String?): BaselineShift? =
+    sharedNativeBaselineShift(tag, verticalAlign?.let(::sharedNativeVerticalAlignEm))
+
+/**
+ * CSS `vertical-align` length reduced to ems of the run's own font size.
+ *
+ * The two units both *look* like ems but are not: CSS measures the length
+ * against the *line box*, Compose's [BaselineShift] against the run's own
+ * ascent, and the difference is what a drop cap is made of. `.dropcap {
+ * font-size: 2em; vertical-align: -0.12em }` — a sink of a tenth of a line,
+ * which is how drop caps are authored — asks for that glyph to hang from the
+ * baseline by about half its own height; taking -0.12 at face value moved it by
+ * a sliver, invisible next to a cap the size of a line.
+ */
+internal fun sharedNativeVerticalAlignEm(value: String): Float? {
+    val trimmed = value.trim().lowercase()
+    return when {
+        trimmed.endsWith("rem") -> trimmed.removeSuffix("rem").toFloatOrNull()?.times(SHARED_REM_TO_EM)
+        trimmed.endsWith("em") -> trimmed.removeSuffix("em").toFloatOrNull()
+        trimmed.endsWith("%") -> trimmed.removeSuffix("%").toFloatOrNull()?.div(100f)
+        // Any other keyword (baseline, middle, top) leaves the run where it is.
+        else -> null
+    }?.takeUnless { it == 0f }
+}
+
+/**
+ * `1rem` is the root font size, which this reader serves as the base text size,
+ * so a rem length carries over as the same number of ems of the run.
+ */
+private const val SHARED_REM_TO_EM: Float = 1f
+
+private fun sharedNativeLengthBaselineShift(verticalAlignEm: Float): BaselineShift? =
+    BaselineShift(verticalAlignEm.coerceIn(-1f, 1f))
 
 private const val SHARED_NATIVE_INLINE_MATH_ID_PREFIX = "shared-native-math:"
 

@@ -1,16 +1,13 @@
 package com.aryan.reader.shared.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,16 +19,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AlertDialog
+import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import com.aryan.reader.shared.ui.whitebear.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
@@ -40,42 +38,30 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerInputScope
-import androidx.compose.ui.input.pointer.changedToUp
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,16 +70,18 @@ import androidx.compose.ui.window.DialogProperties
 import com.aryan.reader.shared.AppContrastOption
 import com.aryan.reader.shared.AppThemeMode
 import com.aryan.reader.shared.CustomAppTheme
+import com.aryan.reader.shared.EInkAppearance
+import com.aryan.reader.shared.EInkPanelType
+import com.aryan.reader.shared.LocalEInkDisplay
+import com.aryan.reader.shared.LocalEInkDisplayController
+import com.aryan.reader.shared.toEInkGrey
+import com.aryan.reader.shared.SharedEInkTheme
+import com.aryan.reader.shared.rememberEInkDisplayController
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.random.Random
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 private val SharedLightColorScheme = lightColorScheme(
     primary = Color(0xFF4C662B),
@@ -181,22 +169,32 @@ fun SharedAppTheme(
     appFontFamily: FontFamily? = null,
     content: @Composable () -> Unit
 ) {
-    val darkTheme = resolveSharedAppDarkTheme(appThemeMode, isSystemInDarkTheme())
+    val forcedDarkTheme = rememberDebugMarketingThemeEnabled()
+    val darkTheme = forcedDarkTheme || resolveSharedAppDarkTheme(appThemeMode, isSystemInDarkTheme())
     val textDimFactor = sharedAppTextDimFactor(darkTheme, appTextDimFactorLight, appTextDimFactorDark)
-    val colorScheme = remember(darkTheme, appContrastOption, textDimFactor, appSeedColor) {
-        sharedAppColorScheme(
-            darkTheme = darkTheme,
-            seedColor = appSeedColor,
-            contrastLevel = appContrastOption.value,
-            textDimFactor = textDimFactor
-        )
+    val colorScheme = remember(darkTheme, appContrastOption, textDimFactor, appSeedColor, forcedDarkTheme) {
+        if (forcedDarkTheme) {
+            DebugMarketingTheme.colorScheme
+        } else {
+            sharedAppColorScheme(
+                darkTheme = darkTheme,
+                seedColor = appSeedColor,
+                contrastLevel = appContrastOption.value,
+                textDimFactor = textDimFactor
+            )
+        }
     }
 
-    MaterialTheme(
+    val eInkController = rememberEInkDisplayController()
+    SharedEInkTheme(
         colorScheme = colorScheme,
-        typography = appFontFamily?.let { Typography().withAppFontFamily(it) } ?: Typography(),
-        content = content
-    )
+        controller = eInkController,
+    ) {
+        MaterialTheme(
+            typography = appFontFamily?.let { Typography().withAppFontFamily(it) } ?: Typography(),
+            content = content
+        )
+    }
 }
 
 fun Typography.withAppFontFamily(fontFamily: FontFamily): Typography {
@@ -272,6 +270,8 @@ fun SharedAppThemeSettingsDialog(
     onSeedColorChanged: (Color?) -> Unit,
     onCustomThemeAdded: (CustomAppTheme) -> Unit,
     onCustomThemeDeleted: (String) -> Unit,
+    winterThemeEnabled: Boolean = true,
+    onWinterThemeChanged: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -292,6 +292,8 @@ fun SharedAppThemeSettingsDialog(
                 onSeedColorChanged = onSeedColorChanged,
                 onCustomThemeAdded = onCustomThemeAdded,
                 onCustomThemeDeleted = onCustomThemeDeleted,
+                winterThemeEnabled = winterThemeEnabled,
+                onWinterThemeChanged = onWinterThemeChanged,
                 modifier = Modifier
                     .widthIn(max = 620.dp)
                     .heightIn(max = 620.dp)
@@ -322,6 +324,8 @@ fun SharedAppThemeBottomSheet(
     onSeedColorChanged: (Color?) -> Unit,
     onCustomThemeAdded: (CustomAppTheme) -> Unit,
     onCustomThemeDeleted: (String) -> Unit,
+    winterThemeEnabled: Boolean = true,
+    onWinterThemeChanged: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -356,6 +360,8 @@ fun SharedAppThemeBottomSheet(
                 onSeedColorChanged = onSeedColorChanged,
                 onCustomThemeAdded = onCustomThemeAdded,
                 onCustomThemeDeleted = onCustomThemeDeleted,
+                winterThemeEnabled = winterThemeEnabled,
+                onWinterThemeChanged = onWinterThemeChanged,
             )
             Spacer(Modifier.height(16.dp))
             TextButton(
@@ -383,6 +389,8 @@ fun SharedAppThemeControls(
     onSeedColorChanged: (Color?) -> Unit,
     onCustomThemeAdded: (CustomAppTheme) -> Unit,
     onCustomThemeDeleted: (String) -> Unit,
+    winterThemeEnabled: Boolean = true,
+    onWinterThemeChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -428,17 +436,19 @@ fun SharedAppThemeControls(
         }
 
         SettingsLabel(readerString("app_theme_color_scheme", "Color scheme"))
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ThemeSwatch(
-                color = MaterialTheme.colorScheme.primary,
-                selected = appSeedColor == null,
-                label = readerString("app_theme_dynamic", "Dynamic"),
-                onClick = { onSeedColorChanged(null) }
-            )
-            AppThemePresets.forEach { preset ->
+        // Android benchmark: keyed lazy rows so swatch recomposition stays scoped
+        // to the changed item.
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            item(key = "dynamic") {
+                ThemeSwatch(
+                    color = MaterialTheme.colorScheme.primary,
+                    selected = appSeedColor == null,
+                    label = readerString("app_theme_dynamic", "Dynamic"),
+                    onClick = { onSeedColorChanged(null) }
+                )
+            }
+            items(AppThemePresets.size, key = { it }) { index ->
+                val preset = AppThemePresets[index]
                 ThemeSwatch(
                     color = preset.color,
                     selected = appSeedColor == preset.color,
@@ -456,7 +466,7 @@ fun SharedAppThemeControls(
             verticalAlignment = Alignment.CenterVertically
         ) {
             SettingsLabel(readerString("theme_my_themes", "My themes"))
-            IconButton(onClick = { showCreateDialog = true }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { showCreateDialog = true }) {
                 Icon(Icons.Default.Add, contentDescription = readerString("content_desc_add_custom_theme", "Add custom theme"))
             }
         }
@@ -468,21 +478,49 @@ fun SharedAppThemeControls(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                customAppThemes.forEach { theme ->
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(customAppThemes.size, key = { customAppThemes[it].id }) { index ->
+                    val theme = customAppThemes[index]
                     ThemeSwatch(
                         color = theme.seedColor,
                         selected = appSeedColor == theme.seedColor,
-                        label = theme.name,
+                        label = com.aryan.reader.shared.ui.whitebear.wbLabel(theme.name),
                         onClick = { onSeedColorChanged(theme.seedColor) },
                         onDelete = { onCustomThemeDeleted(theme.id) }
                     )
                 }
             }
         }
+
+        if (onWinterThemeChanged != null) {
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    SettingsLabel(readerString("app_theme_winter_title", "Winter theme"))
+                    Text(
+                        readerString(
+                            "app_theme_winter_desc",
+                            "Snow falls and settles across your home library.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = winterThemeEnabled,
+                    onCheckedChange = onWinterThemeChanged,
+                    modifier = Modifier.padding(start = 12.dp).testTag("AppThemeWinterSwitch"),
+                )
+            }
+        }
+
+        HorizontalDivider()
+
+        SharedEInkDisplayControls()
     }
 
     if (showCreateDialog) {
@@ -499,6 +537,147 @@ fun SharedAppThemeControls(
                 showCreateDialog = false
             }
         )
+    }
+}
+
+/**
+ * The e-ink controls. One master switch; everything below it is a property of the panel,
+ * not another feature toggle.
+ *
+ * Reduce motion and text dimming are not offered as independent controls here: on this
+ * panel they are forced, and a switch that silently does nothing would be worse than
+ * saying so.
+ */
+/** The refresh cadence offered to panels that can be cleaned; 0 is off. */
+private val EInkRefreshIntervals = listOf(0, 10, 20, 30)
+
+/**
+ * The actions that reach beyond the preference and into the panel.
+ *
+ * Both default to no-ops so a platform without a driver — and every preview and test — can
+ * host these controls unchanged. The interval is a saved preference, so the host writes it
+ * through the controller like any other setting; only the immediate refresh is a panel call.
+ */
+@Immutable
+class EInkPanelActions(
+    val onFullRefreshIntervalChange: (Int) -> Unit = {},
+    val onFullRefreshNow: () -> Unit = {},
+)
+
+val LocalEInkPanelActions = staticCompositionLocalOf { EInkPanelActions() }
+
+@Composable
+fun SharedEInkDisplayControls(
+    modifier: Modifier = Modifier,
+) {
+    val controller = LocalEInkDisplayController.current
+    val profile = LocalEInkDisplay.current
+    val eInkSettings = LocalEInkPanelActions.current
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                SettingsLabel(readerString("eink_display_mode", "E-ink display"))
+                Text(
+                    readerString(
+                        "eink_display_mode_summary",
+                        "Monochrome palette, borders instead of shadows, and no animation.",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = profile.enabled,
+                onCheckedChange = controller::setEnabled,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+        }
+
+        // The rest of the controls only mean something while the mode is on.
+        if (profile.enabled) {
+            SettingsLabel(readerString("eink_panel_type", "Panel"))
+            SegmentedControl(
+                values = EInkPanelType.entries,
+                selectedValue = profile.panel,
+                label = {
+                    when (it) {
+                        EInkPanelType.MONOCHROME -> readerString("eink_panel_monochrome", "Monochrome")
+                        EInkPanelType.COLOR -> readerString("eink_panel_color", "Colour")
+                    }
+                },
+                onValueSelected = controller::setPanel
+            )
+            Text(
+                readerString(
+                    "eink_panel_summary",
+                    "Monochrome greys every image and page colour. Choose Colour on a colour e-ink panel to keep them.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            SettingsLabel(readerString("eink_appearance", "Appearance"))
+            SegmentedControl(
+                values = EInkAppearance.entries,
+                selectedValue = profile.appearance,
+                label = {
+                    when (it) {
+                        EInkAppearance.PAPER -> readerString("eink_appearance_paper", "Paper")
+                        EInkAppearance.INK -> readerString("eink_appearance_ink", "Ink")
+                    }
+                },
+                onValueSelected = controller::setAppearance
+            )
+
+            // Only offered where the panel can actually be cleaned: a control that
+            // silently does nothing on most hardware is worse than not having it.
+            if (controller.fullRefreshAvailable) {
+                SettingsLabel(readerString("eink_full_refresh", "Full refresh"))
+                SegmentedControl(
+                    values = EInkRefreshIntervals,
+                    selectedValue = profile.ghostRefreshIntervalPages,
+                    label = {
+                        if (it == 0) {
+                            readerString("eink_refresh_off", "Off")
+                        } else {
+                            readerString("eink_refresh_pages", "%d pages", it)
+                        }
+                    },
+                    onValueSelected = { eInkSettings.onFullRefreshIntervalChange(it) }
+                )
+                Text(
+                    readerString(
+                        "eink_refresh_summary",
+                        "A full refresh clears the grey shadow that builds up as pages turn.",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = { eInkSettings.onFullRefreshNow() },
+                    modifier = Modifier.align(Alignment.Start),
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Text(readerString("eink_refresh_now", "Refresh now"))
+                }
+            }
+
+            Text(
+                readerString(
+                    "eink_fixed_notes",
+                    "Animations are off, page turns are instant, and text uses full black or white while this is on. Your own theme and reading settings return when you switch it off.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -595,12 +774,16 @@ private fun ThemeSwatch(
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
+    // A mono panel cannot show the hue, and drawing it would spray dithering across
+    // the sheet. The swatch becomes its true grey, so what is on screen is what the
+    // panel would print; the label carries the identity.
+    val swatchColor = if (LocalEInkDisplay.current.monochromeContent) color.toEInkGrey() else color
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
                 .size(56.dp)
                 .clip(CircleShape)
-                .background(color)
+                .background(swatchColor)
                 .border(
                     width = if (selected) 3.dp else 1.dp,
                     color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
@@ -613,7 +796,7 @@ private fun ThemeSwatch(
                 Icon(
                     Icons.Default.Check,
                     contentDescription = null,
-                    tint = if (color.luminance() > 0.5f) Color.Black else Color.White
+                    tint = if (swatchColor.luminance() > 0.5f) Color.Black else Color.White
                 )
             }
         }
@@ -627,12 +810,16 @@ private fun ThemeSwatch(
                 modifier = Modifier.widthIn(max = 72.dp)
             )
             if (onDelete != null) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = readerString("action_delete", "Delete"),
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(16.dp).clickable(onClick = onDelete)
-                )
+                // Android benchmark: 48dp hit target around a 16dp glyph, so the
+                // delete affordance is actually tappable.
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = readerString("action_delete", "Delete"),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -773,22 +960,21 @@ fun SharedHsvColorPickerDialog(
         onLiveColorChange(color)
     }
 
-    fun updateFromColor(nextColor: Color) {
-        hsv = nextColor.toSharedHsvColor()
-    }
-
     // Android parity (ToolSettingsPopup.kt ColorPickerDialog +
     // HighlightColorPickerDialog): dark 0xFF2C2C2C surface, pill title,
     // rectangular spectrum (NOT the wheel), brightness slider, compare pill +
     // hex + RGB, Cancel (gray) + Done/Save (white). Reset (red) only when
     // resetColor is provided, like the highlight editor.
+    // The picker body itself is SharedHsvColorPickerEditor, which
+    // SharedHighlightPaletteSlotDialog also builds on.
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xFF2C2C2C),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = androidx.compose.foundation.BorderStroke(2.dp, com.aryan.reader.shared.ui.whitebear.LocalWhiteBearItemColors.current.dialogFrame.let { if (it == Color.Unspecified) MaterialTheme.colorScheme.outline else it }),
             modifier = Modifier
                 .fillMaxWidth(0.85f)
                 .padding(8.dp)
@@ -816,81 +1002,13 @@ fun SharedHsvColorPickerDialog(
 
                 Spacer(Modifier.height(20.dp))
 
-                preview(color)
-
-                SharedSpectrumBox(
-                    hue = hsv.hue,
-                    saturation = hsv.saturation,
-                    currentColor = color,
-                    onHueSatChanged = { hue, saturation ->
-                        hsv = hsv.copy(hue = hue, saturation = saturation)
-                    },
-                    modifier = Modifier.fillMaxWidth().height(220.dp),
-                    gestureKey = effectiveStateKey
+                SharedHsvColorPickerEditor(
+                    hsv = hsv,
+                    onHsvChange = { hsv = it },
+                    oldColor = initialColor,
+                    stateKey = effectiveStateKey,
+                    preview = preview
                 )
-
-                Spacer(Modifier.height(20.dp))
-
-                SharedBrightnessSlider(
-                    hue = hsv.hue,
-                    saturation = hsv.saturation,
-                    value = hsv.value,
-                    onValueChanged = { hsv = hsv.copy(value = it) },
-                    modifier = Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(12.dp)),
-                    gestureKey = effectiveStateKey
-                )
-
-                Spacer(Modifier.height(24.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SharedColorComparePill(
-                        oldColor = initialColor,
-                        newColor = color,
-                        modifier = Modifier.width(64.dp).height(36.dp)
-                    )
-
-                    Column(
-                        modifier = Modifier.weight(1.6f),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            readerString("theme_color_hex", "Hex"),
-                            color = Color.Gray,
-                            fontSize = 12.sp,
-                            maxLines = 1
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        SharedHexInput(color = color, onHexChanged = { updateFromColor(it) })
-                    }
-
-                    Row(
-                        modifier = Modifier.weight(2.4f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SharedRgbInputColumn(
-                            label = readerString("color_r", "R"),
-                            value = color.red,
-                            onValueChange = { updateFromColor(color.copy(red = it)) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        SharedRgbInputColumn(
-                            label = readerString("color_g", "G"),
-                            value = color.green,
-                            onValueChange = { updateFromColor(color.copy(green = it)) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        SharedRgbInputColumn(
-                            label = readerString("color_b", "B"),
-                            value = color.blue,
-                            onValueChange = { updateFromColor(color.copy(blue = it)) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
 
                 Spacer(Modifier.height(24.dp))
 
@@ -900,7 +1018,7 @@ fun SharedHsvColorPickerDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { updateFromColor(resetColor) }) {
+                        TextButton(onClick = { hsv = resetColor.toSharedHsvColor() }) {
                             Text(
                                 readerString("action_reset", "Reset"),
                                 color = Color(0xFFFF5252)
@@ -999,7 +1117,8 @@ fun SharedReaderThemeColorPickerDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xFF2C2C2C),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = androidx.compose.foundation.BorderStroke(2.dp, com.aryan.reader.shared.ui.whitebear.LocalWhiteBearItemColors.current.dialogFrame.let { if (it == Color.Unspecified) MaterialTheme.colorScheme.outline else it }),
             modifier = Modifier
                 .fillMaxWidth(0.9f)
                 .padding(16.dp)
@@ -1085,407 +1204,6 @@ fun SharedReaderThemeColorPickerDialog(
     }
 }
 
-@Composable
-fun SharedHsvSpectrumBox(
-    hue: Float,
-    saturation: Float,
-    currentColor: Color,
-    onHueSatChanged: (Float, Float) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val touchPadding = 12.dp
-    val rainbowColors = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
-    Box(
-        modifier = modifier.pointerInput(Unit) {
-            val paddingPx = touchPadding.toPx()
-            awaitSharedColorPickerDrag { offset ->
-                val activeWidth = size.width.toFloat() - (paddingPx * 2f)
-                val activeHeight = size.height.toFloat() - (paddingPx * 2f)
-                val selectedHue = ((offset.x - paddingPx) / activeWidth).coerceIn(0f, 1f) * 360f
-                val selectedSaturation = ((offset.y - paddingPx) / activeHeight).coerceIn(0f, 1f)
-                onHueSatChanged(selectedHue, selectedSaturation)
-            }
-        },
-    ) {
-        Canvas(Modifier.fillMaxSize().padding(touchPadding).clip(RoundedCornerShape(12.dp))) {
-            drawRect(brush = Brush.horizontalGradient(rainbowColors))
-            drawRect(brush = Brush.verticalGradient(listOf(Color.White, Color.White.copy(alpha = 0f))))
-        }
-        Canvas(Modifier.fillMaxSize()) {
-            val paddingPx = touchPadding.toPx()
-            val activeWidth = size.width - (paddingPx * 2f)
-            val activeHeight = size.height - (paddingPx * 2f)
-            val pointer = Offset(
-                paddingPx + (hue / 360f) * activeWidth,
-                paddingPx + saturation * activeHeight,
-            )
-            val pointerRadius = 10.dp.toPx()
-            drawCircle(Color.Black.copy(alpha = 0.25f), pointerRadius + 1.dp.toPx(), Offset(pointer.x, pointer.y + 1.dp.toPx()))
-            drawCircle(currentColor.copy(alpha = 1f), pointerRadius, pointer)
-            drawCircle(Color.White, pointerRadius, pointer, style = Stroke(width = 2.dp.toPx()))
-        }
-    }
-}
-
-@Composable
-fun SharedHsvWheel(
-    hue: Float,
-    saturation: Float,
-    currentColor: Color,
-    onHueSatChanged: (Float, Float) -> Unit,
-    modifier: Modifier = Modifier,
-    gestureKey: Any? = Unit
-) {
-    val touchPadding = 12.dp
-
-    Box(
-        modifier = modifier.pointerInput(gestureKey) {
-            val paddingPx = touchPadding.toPx()
-            awaitSharedColorPickerDrag { offset ->
-                val selection = sharedHsvWheelSelection(
-                    offsetX = offset.x,
-                    offsetY = offset.y,
-                    width = size.width.toFloat(),
-                    height = size.height.toFloat(),
-                    paddingPx = paddingPx
-                )
-                onHueSatChanged(selection.hue, selection.saturation)
-            }
-        }
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val paddingPx = touchPadding.toPx()
-            val wheelRadius = ((min(size.width, size.height) - (paddingPx * 2f)) / 2f).coerceAtLeast(1f)
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val topLeft = Offset(center.x - wheelRadius, center.y - wheelRadius)
-            val wheelSize = Size(wheelRadius * 2f, wheelRadius * 2f)
-            val segments = 180
-            val sweep = 360f / segments
-
-            repeat(segments) { index ->
-                val segmentHue = index * sweep
-                drawArc(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White, Color.hsv(segmentHue, 1f, 1f)),
-                        center = center,
-                        radius = wheelRadius
-                    ),
-                    startAngle = segmentHue,
-                    sweepAngle = sweep + 0.8f,
-                    useCenter = true,
-                    topLeft = topLeft,
-                    size = wheelSize
-                )
-            }
-
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.16f),
-                radius = wheelRadius,
-                center = center,
-                style = Stroke(width = 1.dp.toPx())
-            )
-        }
-
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val paddingPx = touchPadding.toPx()
-            val wheelRadius = ((min(size.width, size.height) - (paddingPx * 2f)) / 2f).coerceAtLeast(1f)
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val angle = hue.normalizedHue().toDouble() * PI / 180.0
-            val radius = saturation.coerceIn(0f, 1f) * wheelRadius
-            val pointer = Offset(
-                x = center.x + (cos(angle).toFloat() * radius),
-                y = center.y + (sin(angle).toFloat() * radius)
-            )
-            val pointerRadius = 10.dp.toPx()
-            val strokeWidth = 2.dp.toPx()
-
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.25f),
-                radius = pointerRadius + 1.dp.toPx(),
-                center = Offset(pointer.x, pointer.y + 1.dp.toPx())
-            )
-            drawCircle(
-                color = currentColor.copy(alpha = 1f),
-                radius = pointerRadius,
-                center = pointer
-            )
-            drawCircle(
-                color = Color.White,
-                radius = pointerRadius,
-                center = pointer,
-                style = Stroke(width = strokeWidth)
-            )
-        }
-    }
-}
-
-@Composable
-fun SharedSpectrumBox(
-    hue: Float,
-    saturation: Float,
-    currentColor: Color,
-    onHueSatChanged: (Float, Float) -> Unit,
-    modifier: Modifier = Modifier,
-    gestureKey: Any? = Unit
-) {
-    val rainbowColors = listOf(
-        Color.Red,
-        Color.Yellow,
-        Color.Green,
-        Color.Cyan,
-        Color.Blue,
-        Color.Magenta,
-        Color.Red
-    )
-    val touchPadding = 12.dp
-
-    Box(
-        modifier = modifier.pointerInput(gestureKey) {
-            val paddingPx = touchPadding.toPx()
-            awaitSharedColorPickerDrag { offset ->
-                val activeWidth = size.width.toFloat() - (paddingPx * 2)
-                val activeHeight = size.height.toFloat() - (paddingPx * 2)
-                val relativeX = offset.x - paddingPx
-                val relativeY = offset.y - paddingPx
-                val nextHue = (relativeX / activeWidth).coerceIn(0f, 1f) * 360f
-                val nextSaturation = (relativeY / activeHeight).coerceIn(0f, 1f)
-                onHueSatChanged(nextHue, nextSaturation)
-            }
-        }
-    ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(touchPadding)
-                .clip(RoundedCornerShape(12.dp))
-        ) {
-            drawRect(brush = Brush.horizontalGradient(rainbowColors))
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.White, Color.White.copy(alpha = 0f))
-                )
-            )
-        }
-
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val paddingPx = touchPadding.toPx()
-            val activeWidth = size.width - (paddingPx * 2)
-            val activeHeight = size.height - (paddingPx * 2)
-            val x = paddingPx + (hue / 360f) * activeWidth
-            val y = paddingPx + saturation * activeHeight
-            val pointerRadius = 10.dp.toPx()
-            val strokeWidth = 2.dp.toPx()
-
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.25f),
-                radius = pointerRadius + 1.dp.toPx(),
-                center = Offset(x, y + 1.dp.toPx())
-            )
-            drawCircle(
-                color = currentColor.copy(alpha = 1f),
-                radius = pointerRadius,
-                center = Offset(x, y)
-            )
-            drawCircle(
-                color = Color.White,
-                radius = pointerRadius,
-                center = Offset(x, y),
-                style = Stroke(width = strokeWidth)
-            )
-        }
-    }
-}
-
-@Composable
-fun SharedBrightnessSlider(
-    hue: Float,
-    saturation: Float,
-    value: Float,
-    onValueChanged: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    gestureKey: Any? = Unit
-) {
-    val baseColor = remember(hue, saturation) {
-        Color.hsv(hue, saturation, 1f)
-    }
-
-    Box(
-        modifier = modifier.pointerInput(gestureKey) {
-            awaitSharedColorPickerDrag { offset ->
-                val nextValue = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                onValueChanged(nextValue)
-            }
-        }
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color.Black, baseColor)
-                )
-            )
-            drawCircle(
-                color = Color.White,
-                radius = 8.dp.toPx(),
-                center = Offset(value.coerceIn(0f, 1f) * size.width, size.height / 2)
-            )
-        }
-    }
-}
-
-private suspend fun PointerInputScope.awaitSharedColorPickerDrag(
-    onPosition: (Offset) -> Unit
-) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        down.consume()
-        onPosition(down.position)
-        val pointerId = down.id
-
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { it.id == pointerId } ?: return@awaitEachGesture
-            onPosition(change.position)
-            change.consume()
-            if (change.changedToUp() || !change.pressed) {
-                return@awaitEachGesture
-            }
-        }
-    }
-}
-
-@Composable
-fun SharedRgbInputColumn(
-    label: String,
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val intValue = (value.coerceIn(0f, 1f) * 255).roundToInt()
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-    ) {
-        Text(
-            text = label,
-            color = Color.Gray,
-            fontSize = 11.sp,
-            maxLines = 1
-        )
-        Spacer(Modifier.height(4.dp))
-        SharedRgbInput(value = intValue, onValueChange = onValueChange)
-    }
-}
-
-@Composable
-private fun SharedRgbInput(
-    value: Int,
-    onValueChange: (Float) -> Unit
-) {
-    var textFieldValue by remember(value) {
-        val text = value.coerceIn(0, 255).toString()
-        mutableStateOf(TextFieldValue(text, TextRange(text.length)))
-    }
-
-    BasicTextField(
-        value = textFieldValue,
-        onValueChange = { nextValue ->
-            val newText = nextValue.text
-            if (newText.length <= 3 && newText.all { it.isDigit() }) {
-                textFieldValue = nextValue
-                newText.toIntOrNull()?.let { channel ->
-                    onValueChange(channel.coerceIn(0, 255) / 255f)
-                }
-            }
-        },
-        textStyle = TextStyle(
-            color = Color.White,
-            textAlign = TextAlign.Center,
-            fontSize = 13.sp
-        ),
-        singleLine = true,
-        cursorBrush = SolidColor(Color.White),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(36.dp)
-            .background(Color(0xFF3E3E3E), RoundedCornerShape(8.dp))
-            .padding(vertical = 9.dp)
-    )
-}
-
-@Composable
-fun SharedHexInput(
-    color: Color,
-    onHexChanged: (Color) -> Unit
-) {
-    val hexValue = color.toSharedHexString().removePrefix("#")
-    var textFieldValue by remember(hexValue) {
-        mutableStateOf(TextFieldValue(hexValue, TextRange(hexValue.length)))
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(36.dp)
-            .background(Color(0xFF3E3E3E), RoundedCornerShape(8.dp))
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "#",
-            color = Color.Gray,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
-        BasicTextField(
-            value = textFieldValue,
-            onValueChange = { nextValue ->
-                val newText = nextValue.text
-                if (newText.length <= 6) {
-                    val uppercased = newText.uppercase()
-                    if (uppercased.all { it.isDigit() || it in 'A'..'F' }) {
-                        textFieldValue = nextValue.copy(
-                            text = uppercased,
-                            selection = TextRange(nextValue.selection.end.coerceIn(0, uppercased.length))
-                        )
-                        if (uppercased.length == 6) {
-                            uppercased.toSharedHexColorOrNull()?.let(onHexChanged)
-                        }
-                    }
-                }
-            },
-            textStyle = TextStyle(
-                color = Color.White,
-                textAlign = TextAlign.Start,
-                fontSize = 13.sp
-            ),
-            singleLine = true,
-            cursorBrush = SolidColor(Color.White),
-            modifier = Modifier
-                .padding(start = 2.dp)
-                .width(50.dp)
-        )
-    }
-}
-
-@Composable
-fun SharedColorComparePill(
-    oldColor: Color,
-    newColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier.clip(RoundedCornerShape(8.dp))) {
-        drawRect(
-            color = oldColor.copy(alpha = 1f),
-            size = Size(size.width / 2, size.height)
-        )
-        drawRect(
-            color = newColor.copy(alpha = 1f),
-            topLeft = Offset(size.width / 2, 0f),
-            size = Size(size.width / 2, size.height)
-        )
-    }
-}
 
 private fun ColorScheme.withTextDimFactor(factor: Float): ColorScheme {
     val dimFactor = factor.coerceIn(0.3f, 1.0f)
@@ -1551,73 +1269,3 @@ private fun AppContrastOption.localizedLabel(): String {
     }
 }
 
-data class SharedHsvColor(
-    val hue: Float,
-    val saturation: Float,
-    val value: Float
-) {
-    fun toComposeColor(): Color {
-        return Color.hsv(
-            hue.normalizedHue(),
-            saturation.coerceIn(0f, 1f),
-            value.coerceIn(0f, 1f)
-        )
-    }
-}
-
-internal fun sharedHsvWheelSelection(
-    offsetX: Float,
-    offsetY: Float,
-    width: Float,
-    height: Float,
-    paddingPx: Float = 0f
-): SharedHsvColor {
-    val wheelRadius = ((min(width, height) - (paddingPx * 2f)) / 2f).coerceAtLeast(1f)
-    val centerX = width / 2f
-    val centerY = height / 2f
-    val dx = offsetX - centerX
-    val dy = offsetY - centerY
-    val hue = (atan2(dy.toDouble(), dx.toDouble()) * 180.0 / PI).toFloat().normalizedHue()
-    val saturation = (sqrt(((dx * dx) + (dy * dy)).toDouble()).toFloat() / wheelRadius).coerceIn(0f, 1f)
-    return SharedHsvColor(
-        hue = hue,
-        saturation = saturation,
-        value = 1f
-    )
-}
-
-fun Color.toSharedHsvColor(): SharedHsvColor {
-    val maximum = maxOf(red, green, blue)
-    val minimum = minOf(red, green, blue)
-    val delta = maximum - minimum
-    val hue = when {
-        delta == 0f -> 0f
-        maximum == red -> 60f * (((green - blue) / delta) % 6f)
-        maximum == green -> 60f * (((blue - red) / delta) + 2f)
-        else -> 60f * (((red - green) / delta) + 4f)
-    }
-    val saturation = if (maximum == 0f) 0f else delta / maximum
-    return SharedHsvColor(
-        hue = hue.normalizedHue(),
-        saturation = saturation.coerceIn(0f, 1f),
-        value = maximum.coerceIn(0f, 1f)
-    )
-}
-
-internal fun Color.toSharedHexString(): String {
-    val rgb = toArgb() and 0x00FFFFFF
-    return "#${rgb.toString(16).padStart(6, '0').uppercase()}"
-}
-
-internal fun String.toSharedHexColorOrNull(): Color? {
-    val normalized = trim().removePrefix("#")
-    if (normalized.length != 6 || normalized.any { !it.isDigit() && it.lowercaseChar() !in 'a'..'f' }) {
-        return null
-    }
-    val rgb = normalized.toLongOrNull(16) ?: return null
-    return Color((0xFF000000L or rgb).toInt())
-}
-
-private fun Float.normalizedHue(): Float {
-    return ((this % 360f) + 360f) % 360f
-}

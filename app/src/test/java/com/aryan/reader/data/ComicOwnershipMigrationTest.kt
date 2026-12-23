@@ -41,7 +41,7 @@ class ComicOwnershipMigrationTest {
         val context = RuntimeEnvironment.getApplication()
         val name = "comic-migration-${UUID.randomUUID()}"
         fun open() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_39_40).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_43_44).allowMainThreadQueries().build()
         val original = open()
         for ((id, type) in listOf("comic" to "CBZ", "novel" to "EPUB")) {
             original.openHelper.writableDatabase.execSQL("""
@@ -61,21 +61,21 @@ class ComicOwnershipMigrationTest {
             listOf("seriesNumber", "publicationDate", "publisher", "writer", "penciller").forEach { column ->
                 it.execSQL("ALTER TABLE recent_files DROP COLUMN `$column`")
             }
-            it.version = 39
-            it.execSQL("UPDATE room_master_table SET identity_hash = 'version-39'")
+            it.version = 43
+            it.execSQL("UPDATE room_master_table SET identity_hash = 'version-43'")
         }
         val db = open()
         try {
             val dao = db.recentFileDao()
             val comic = requireNotNull(dao.getFileByBookId("comic"))
-            assertTrue(comic.folderTextMetadataParsed)
+            assertFalse("a comic without ComicInfo fields is read once more", comic.folderTextMetadataParsed)
             assertTrue(comic.folderCoverMetadataParsed)
             assertEquals("/cover.jpg", comic.coverImagePath)
             assertEquals(12, comic.lastPage)
             assertEquals(42.5f, comic.progressPercentage)
             assertEquals("Keep title", comic.title)
             assertTrue(dao.getFileByBookId("novel")!!.folderTextMetadataParsed)
-            assertEquals(0, dao.countFolderBooksNeedingTextMetadata())
+            assertEquals(1, dao.countFolderBooksNeedingTextMetadata())
             dao.updateExtractedMetadata("comic", null, null, null, "Embedded series", null,
                 seriesNumber = "32Pub", description = null, fileSize = 0, fileContentModifiedTimestamp = 0,
                 textMetadataParsed = true, coverMetadataParsed = true)

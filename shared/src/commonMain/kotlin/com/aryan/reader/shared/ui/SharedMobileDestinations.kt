@@ -26,7 +26,13 @@ enum class SharedMobileAppDestination(val route: String) {
     }
 }
 
-/** Android's source-of-truth main-screen order, shared by both phone hosts. */
+/**
+ * Android's source-of-truth main-screen order, shared by both phone hosts.
+ *
+ * Fork: Android keeps a bottom bar with Home, Search and the Library ([UNIFIED_LIBRARY]); the old
+ * [LIBRARY] page stays declared so an index persisted by an older install still resolves. iOS shows
+ * [current] only.
+ */
 enum class SharedMobileMainDestination {
     HOME,
     SEARCH,
@@ -34,6 +40,10 @@ enum class SharedMobileMainDestination {
     UNIFIED_LIBRARY;
 
     companion object {
+        /** The single destination the app renders. */
+        val current: SharedMobileMainDestination = UNIFIED_LIBRARY
+
+        /** Fork: Home, Search and the Library are all shown; an unknown index falls back to Home. */
         fun fromPageIndex(index: Int): SharedMobileMainDestination =
             entries.getOrElse(index) { HOME }
     }

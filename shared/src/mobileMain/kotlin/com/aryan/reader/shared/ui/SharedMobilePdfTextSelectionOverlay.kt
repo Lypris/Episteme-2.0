@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +88,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.aryan.reader.shared.BookItem
 import com.aryan.reader.shared.HighlightStyle
+import com.aryan.reader.shared.LocalEInkDisplay
 import com.aryan.reader.shared.ReaderExternalLookupAction
 import com.aryan.reader.shared.readerExternalLookupActionsAvailable
 import com.aryan.reader.shared.readerLookupUsesAiDictionary
@@ -105,6 +107,7 @@ import com.aryan.reader.shared.currentTimestamp
 import com.aryan.reader.shared.generated.resources.Res
 import com.aryan.reader.shared.generated.resources.copy
 import com.aryan.reader.shared.generated.resources.font_background
+import com.aryan.reader.pdf.MagnifierTileSource
 import com.aryan.reader.shared.generated.resources.format_underlined
 import com.aryan.reader.shared.generated.resources.format_underlined_squiggle
 import com.aryan.reader.shared.generated.resources.select_all
@@ -153,6 +156,9 @@ internal fun SharedMobilePdfTextSelectionOverlay(
     onOpenPaletteManager: (() -> Unit)? = null,
     onClipboardError: ((String) -> Unit)? = null,
     onSelectionDragActiveChange: (Boolean) -> Unit = {},
+    clearSelectionTrigger: Long = 0L,
+    onSelectionActiveChange: (Boolean) -> Unit = {},
+    isSelectionActiveElsewhere: () -> Boolean = { false },
     modifier: Modifier = Modifier
 ) {
     if (canvasSize.width <= 0 || canvasSize.height <= 0) return
@@ -263,6 +269,26 @@ internal fun SharedMobilePdfTextSelectionOverlay(
         )
     }
 
+    val latestOnSelectionActiveChange by rememberUpdatedState(onSelectionActiveChange)
+    val selectionActive = state.range != null || state.menuAnchor != null
+    LaunchedEffect(selectionActive) {
+        latestOnSelectionActiveChange(selectionActive)
+    }
+    DisposableEffect(book.path, pageIndex, password) {
+        onDispose { latestOnSelectionActiveChange(false) }
+    }
+    // Screen-level dismissal (tapping outside the page canvas, another page, etc.): clear the
+    // selection without the dismissing tap also toggling the chrome or turning the page.
+    LaunchedEffect(clearSelectionTrigger) {
+        if (
+            clearSelectionTrigger != 0L &&
+            (state.range != null || state.menuAnchor != null || state.selectionRects.isNotEmpty())
+        ) {
+            selLog { "clearSelectionTrigger=$clearSelectionTrigger -> clear selection" }
+            applyRangeUpdate(null, emptyList(), null)
+        }
+    }
+
     suspend fun computeAndApply(range: PdfTextSelectionRange, sessionOverride: PdfTextPageSession? = null) {
         val s = sessionOverride ?: latestSession ?: run {
             selLog { "computeAndApply: no session" }; return
@@ -305,6 +331,7 @@ internal fun SharedMobilePdfTextSelectionOverlay(
     // tap must fall through to the parent (which toggles chrome / turns pages),
     // matching Android's behavior where onSingleTap fires for plain taps.
     val hasActiveSelection = state.range != null || state.menuAnchor != null
+    val latestIsSelectionActiveElsewhere by rememberUpdatedState(isSelectionActiveElsewhere)
     val tapDetector: Modifier = if (selectedTool != PdfInkTool.NONE) {
         Modifier
     } else if (hasActiveSelection) {
@@ -357,6 +384,13 @@ internal fun SharedMobilePdfTextSelectionOverlay(
                     }
                 },
                 shouldReserveTap = { offset ->
+                    if (latestIsSelectionActiveElsewhere()) {
+                        // A selection/menu is open on another page: the tap belongs to dismissing
+                        // it (the reader viewport clears it), not to a link/highlight here.
+                        pendingHighlight = null
+                        pendingLinkTarget = null
+                        false
+                    } else {
                     val normX = (offset.x / canvasSize.width).coerceIn(0f, 1f)
                     val normY = (offset.y / canvasSize.height).coerceIn(0f, 1f)
                     pendingHighlight = existingHighlights.lastOrNull { annotation ->
@@ -381,6 +415,7 @@ internal fun SharedMobilePdfTextSelectionOverlay(
                         pdfLinkLog { "hit-test-result page=$pageIndex target=$pendingLinkTarget" }
                         selLog { "tap.link.target=$pendingLinkTarget" }
                         pendingLinkTarget != null
+                    }
                     }
                     }
                 },
@@ -875,7 +910,18 @@ internal fun SharedMobilePdfTextSelectionOverlay(
         ) {
             SharedPdfMagnifier(
                 sourceBitmap = magnifierBitmap,
-                tiles = zoomTiles,
+                tiles = remember(zoomTiles, canvasSize) {
+                    zoomTiles.map { tile ->
+                        MagnifierTileSource(
+                            bitmap = tile.bitmap,
+                            contentRect = pdfMagnifierTileContentRect(
+                                request = tile.request,
+                                contentWidthPx = canvasSize.width,
+                                contentHeightPx = canvasSize.height,
+                            )
+                        )
+                    }
+                },
                 currentScale = zoomScale,
                 magnifierCenterOnBitmap = magnifierCenter,
                 contentWidthPx = canvasSize.width,
@@ -1194,7 +1240,23 @@ private fun SharedMobilePdfSelectionMenuAction(
  * without blocking the gesture.
  */
 @Composable
-internal fun SharedMobilePdfOcrProcessingIndicator(position: Offset) {
+fun SharedMobilePdfOcrProcessingIndicator(position: Offset) {
+    // An expanding, fading ring is drawn with a new alpha on every frame: on an e-ink
+    // panel that is a full-waveform repaint per frame around the touch point, which is
+    // the most expensive thing the screen can do. A steady ring says the same thing and
+    // costs one repaint.
+    if (LocalEInkDisplay.current.enabled) {
+        val color = MaterialTheme.colorScheme.primary
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                color = color,
+                radius = 36.dp.toPx(),
+                center = position,
+                style = Stroke(width = 3.dp.toPx()),
+            )
+        }
+        return
+    }
     val infiniteTransition = rememberInfiniteTransition(label = "ocr_indicator_transition")
     val animatedRadius by infiniteTransition.animateFloat(
         initialValue = 20f,
