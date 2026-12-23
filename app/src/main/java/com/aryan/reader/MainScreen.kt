@@ -21,6 +21,7 @@
 package com.aryan.reader
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.graphics.luminance
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -42,7 +43,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavHostController
 import com.aryan.reader.audiobook.NowListeningHost
 import com.aryan.reader.shared.SharedLibraryEditor
-import com.aryan.reader.shared.ui.DebugMarketingThemeState
 import com.aryan.reader.shared.ui.SharedAddToShelfDialog
 import com.aryan.reader.shared.ui.SharedMobileMainDestination
 import com.aryan.reader.shared.ui.SharedMobileMainScaffold
@@ -57,10 +57,10 @@ fun MainScreen(
     nowListeningHost: NowListeningHost? = null,
 ) {
     val context = LocalContext.current
-    val debugMarketingThemeEnabled by DebugMarketingThemeState.enabled.collectAsStateWithLifecycle()
+    val darkBars = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() <= 0.5f
 
     SideEffect {
-        (context as? ComponentActivity)?.applyDebugMarketingSystemBars(debugMarketingThemeEnabled)
+        (context as? ComponentActivity)?.applyThemeSystemBars(darkBars)
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()

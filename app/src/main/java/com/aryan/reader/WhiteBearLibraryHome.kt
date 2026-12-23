@@ -180,6 +180,8 @@ import com.aryan.reader.shared.ui.whitebear.FilledTonalButton
 import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
 import com.aryan.reader.shared.ui.whitebear.MenuRole
 import com.aryan.reader.shared.ui.whitebear.TextButton
+import com.aryan.reader.shared.ui.whitebear.WhiteBearWinterFrost
+import com.aryan.reader.shared.ui.whitebear.WhiteBearWinterScene
 import com.aryan.reader.whitebear.FilterDragLayer
 import com.aryan.reader.whitebear.WhiteBearLibraryState
 import java.text.SimpleDateFormat
@@ -443,7 +445,8 @@ private fun WhiteBearLibraryGridItem(
     usePdfFileNameAsDisplayName: Boolean,
     menuActions: WhiteBearBookMenuActions? = null,
     onAuthorClick: ((String) -> Unit)? = null,
-    isAuthorFilterActive: Boolean = false
+    isAuthorFilterActive: Boolean = false,
+    winterThemeEnabled: Boolean = false
 ) {
     // Only a real author name can be filtered on; "No author listed" stays inert and lets
     // the tap through to the cell, so those covers still open on a single tap.
@@ -458,20 +461,21 @@ private fun WhiteBearLibraryGridItem(
             )
             .combinedClickable(onClick = onItemClick, onLongClick = onItemLongClick)
             .padding(2.dp)
+            // The settling snow stands up to 6 dp above the cover; this cell clips.
+            .padding(top = if (winterThemeEnabled) 6.dp else 0.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(thumbnailHeightDp.dp)
-                .clip(MaterialTheme.shapes.medium)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-        ) {
-            ThemedBookCover(
-                item = item,
-                contentDescription = item.displayName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+        Box(modifier = Modifier.fillMaxWidth().height(thumbnailHeightDp.dp)) {
+            WhiteBearWinterFrost(item.bookId.hashCode(), Modifier.fillMaxSize(), MaterialTheme.shapes.medium) {
+                ThemedBookCover(
+                    item = item,
+                    contentDescription = item.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(MaterialTheme.shapes.medium)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+                )
+            }
             if (item.type == FileType.PDF) {
                 FileTypeBadge(
                     type = item.type,
@@ -725,6 +729,8 @@ internal fun WhiteBearLibraryHome(
     onSortOrder: (com.aryan.reader.shared.SortOrder) -> Unit,
     onBookClick: (RecentFileItem) -> Unit,
     onBookLongClick: (RecentFileItem) -> Unit,
+    winterThemeEnabled: Boolean = false,
+    winterReduceMotion: Boolean = false,
 ) {
     val context = LocalContext.current
     val state = remember { WhiteBearLibraryState.get(context) }
@@ -912,7 +918,8 @@ internal fun WhiteBearLibraryHome(
 
     // Read inside long-lived effects below: a new sort order also starts from the top.
     val sortOrderNow by rememberUpdatedState(sortOrder)
-    Box(modifier.fillMaxSize()) {
+    WhiteBearWinterScene(winterThemeEnabled, winterReduceMotion, modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         // Episteme 2.0: cover/metadata regeneration progress banner.
         MetadataExtractionProgressBanner(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -1002,6 +1009,7 @@ internal fun WhiteBearLibraryHome(
                                     menuActions = host.menuActions,
                                     onAuthorClick = onAuthorTap,
                                     isAuthorFilterActive = authorFilter != null,
+                                    winterThemeEnabled = winterThemeEnabled,
                                 )
                             }
                         }
@@ -1028,6 +1036,7 @@ internal fun WhiteBearLibraryHome(
                     ) {
                         if (filterHead.open) item(key = "wb-fold-under") { foldUnder() }
                         items(visible, key = { it.bookId }) { item ->
+                            WhiteBearWinterFrost(item.bookId.hashCode()) {
                             LibraryListItem(
                                 item = item,
                                 isSelected = item.bookId in selectedBookIds,
@@ -1040,6 +1049,7 @@ internal fun WhiteBearLibraryHome(
                                 onAuthorClick = onAuthorTap,
                                 isAuthorFilterActive = authorFilter != null,
                             )
+                            }
                         }
                     }
                 }
@@ -1047,5 +1057,6 @@ internal fun WhiteBearLibraryHome(
         }
     }
     FilterDragLayer(filterHead, onOpenUiPage = host.onUiPage)
+    }
     }
 }

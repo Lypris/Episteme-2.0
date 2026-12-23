@@ -608,7 +608,7 @@ fun WhiteBearUiScreen(
                     SectionHeader(
                         text = section.title,
                         icon = section.icon,
-                        iconColor = Color(state.color(section.color)),
+                        iconColor = wbFilterRole(section.color),
                         first = false,
                         open = open,
                         modifier = Modifier.onGloballyPositioned { headerTops[section.id] = it.positionInParent().y },
@@ -1025,8 +1025,7 @@ private fun SectionIndex(
     val ids = sections.map { it.id }
     val titles = sections.associate { it.id to it.title }
     val icons = sections.associate { it.id to it.icon }
-    val uiState = WhiteBearUiState.get(LocalContext.current)
-    val iconColors = sections.associate { it.id to Color(uiState.color(it.color)) }
+    val iconColors = sections.associate { it.id to wbFilterRole(it.color) }
     var order by remember(ids) { mutableStateOf(ids) }
     val latestOrder by rememberUpdatedState(order)
     val latestOnReorder by rememberUpdatedState(onReorder)

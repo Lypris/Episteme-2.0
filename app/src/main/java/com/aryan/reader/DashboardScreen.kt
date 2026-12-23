@@ -50,7 +50,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import androidx.compose.foundation.shape.CornerSize
 import com.aryan.reader.data.RecentFileItem
+import com.aryan.reader.shared.ui.whitebear.WhiteBearWinterFrost
+import com.aryan.reader.shared.ui.whitebear.WhiteBearWinterScene
 import kotlin.math.roundToInt
 
 private val TILE_WIDTH = 132.dp
@@ -80,7 +83,9 @@ fun DashboardScreen(
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(24.dp),
+        WhiteBearWinterScene(state.appWinterThemeEnabled,
+            com.aryan.reader.shared.ui.rememberReaderMotionPolicy().reduceMotion, Modifier.fillMaxSize().padding(padding)) {
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "shortcuts") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -105,7 +110,9 @@ fun DashboardScreen(
                 item(key = "resume") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SectionTitle(R.string.dashboard_continue)
-                        ResumeCard(resume) { viewModel.onRecentFileClicked(resume) }
+                        WhiteBearWinterFrost(0, Modifier.padding(horizontal = 16.dp), MaterialTheme.shapes.large, hero = true) {
+                            ResumeCard(resume) { viewModel.onRecentFileClicked(resume) }
+                        }
                         val others = books.continuing.drop(1)
                         if (others.isNotEmpty()) CoverRow(others, progress = true, onOpen = viewModel::onRecentFileClicked)
                     }
@@ -127,6 +134,7 @@ fun DashboardScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
         }
     }
     // A missing album's sheet: its details, wishlist, and the series' other volumes.
@@ -162,7 +170,7 @@ private fun ResumeCard(book: RecentFileItem, onOpen: () -> Unit) {
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         // The border keeps the card visible where the theme's surfaces are all black.
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("DashboardResumeCard"),
+        modifier = Modifier.fillMaxWidth().testTag("DashboardResumeCard"),
     ) {
         Row(Modifier.padding(16.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             ThemedBookCover(book, Modifier.width(TILE_WIDTH).aspectRatio(COVER_RATIO).clip(MaterialTheme.shapes.small))
@@ -208,10 +216,13 @@ private fun CoverRow(books: List<RecentFileItem>, progress: Boolean, onOpen: (Re
 @Composable
 private fun CoverTile(book: RecentFileItem, progress: Boolean, onOpen: () -> Unit) {
     val caption = remember(book) { dashboardCaption(book) }
-    Column(Modifier.width(TILE_WIDTH).clip(MaterialTheme.shapes.small).clickable(role = Role.Button, onClick = onOpen),
+    // Clickable outside the frost and without a clip: the settling snow stands above the cover.
+    Column(Modifier.width(TILE_WIDTH).clickable(role = Role.Button, onClick = onOpen),
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(COVER_RATIO).clip(MaterialTheme.shapes.small)) {
-            ThemedBookCover(book, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxWidth().aspectRatio(COVER_RATIO)) {
+            WhiteBearWinterFrost(book.bookId.hashCode(), Modifier.fillMaxSize(), MaterialTheme.shapes.small) {
+                ThemedBookCover(book, Modifier.fillMaxSize().clip(MaterialTheme.shapes.small))
+            }
             if (progress) {
                 val percent = (book.progressPercentage ?: 0f).coerceIn(0f, 100f)
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -220,7 +231,8 @@ private fun CoverTile(book: RecentFileItem, progress: Boolean, onOpen: () -> Uni
                         Text(stringResource(R.string.dashboard_progress, percent.roundToInt()),
                             Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
                     }
-                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small.copy(topStart = CornerSize(0.dp), topEnd = CornerSize(0.dp))))
                 }
             }
         }

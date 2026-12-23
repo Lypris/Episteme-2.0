@@ -7303,7 +7303,7 @@ fun EpubReaderHost(
                 )
 
                 // 白い熊 UI: live font-size / brightness readout while side-swiping —
-                // translucent yellow text with a black outline, readable over the page.
+                // translucent text in the theme's accent, outlined in its background.
                 wb.overlayLabel?.let { overlayText ->
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         val overlayStyle = MaterialTheme.typography.headlineLarge.copy(
@@ -7316,12 +7316,12 @@ fun EpubReaderHost(
                                 style = overlayStyle.copy(
                                     drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(width = 12f)
                                 ),
-                                color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.7f)
+                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f)
                             )
                             Text(
                                 overlayText,
                                 style = overlayStyle,
-                                color = androidx.compose.ui.graphics.Color(0xFFFFFF00).copy(alpha = 0.85f)
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
                             )
                         }
                     }

@@ -100,6 +100,33 @@ fun WhiteBearTheme(content: @Composable () -> Unit) {
 @Composable
 fun whiteBearNoteColor(): Color = com.aryan.reader.shared.ui.whitebear.whiteBearNoteInk()
 
+/**
+ * What [slot] looks like when the black-yellow theme is off: a colour of the app's own theme, so
+ * that no item keeps the fork's yellow, black or fixed hues. The three reading states stay apart
+ * from each other, as do neighbouring filter groups.
+ */
+internal fun whiteBearThemeColor(slot: WhiteBearSlot, scheme: ColorScheme): Color = when (slot) {
+    WhiteBearSlot.BACKGROUND -> scheme.background
+    WhiteBearSlot.SURFACE -> scheme.surfaceContainerLow
+    WhiteBearSlot.SURFACE_HIGH -> scheme.surfaceContainerHigh
+    WhiteBearSlot.MENU_GROUND -> scheme.surfaceContainer
+    WhiteBearSlot.FIELD_GROUND -> scheme.surfaceContainerHighest
+    WhiteBearSlot.BAR_GROUND -> scheme.surface
+    WhiteBearSlot.SELECTION_GROUND -> scheme.secondaryContainer
+    WhiteBearSlot.SELECTION_TEXT -> scheme.onSecondaryContainer
+    WhiteBearSlot.TEXT, WhiteBearSlot.MENU_LABEL -> scheme.onSurface
+    WhiteBearSlot.TEXT_SECONDARY, WhiteBearSlot.NOTE -> scheme.onSurfaceVariant
+    WhiteBearSlot.BORDER, WhiteBearSlot.DIALOG_FRAME, WhiteBearSlot.SHEET_FRAME, WhiteBearSlot.MENU_FRAME,
+    WhiteBearSlot.SWITCH_OFF, WhiteBearSlot.FILTER_OFF -> scheme.outline
+    WhiteBearSlot.DIVIDER -> scheme.outlineVariant
+    WhiteBearSlot.MENU_DELETE, WhiteBearSlot.WARNING, WhiteBearSlot.SECTION_WARNING -> scheme.error
+    WhiteBearSlot.FILTER_UNREAD, WhiteBearSlot.FILTER_TYPE, WhiteBearSlot.FILTER_TAG,
+    WhiteBearSlot.SECTION_WORDS, WhiteBearSlot.SECTION_FRAME -> scheme.secondary
+    WhiteBearSlot.FILTER_READING, WhiteBearSlot.FILTER_SOURCE,
+    WhiteBearSlot.SECTION_REACH, WhiteBearSlot.SECTION_FLASH -> scheme.tertiary
+    else -> scheme.primary
+}
+
 private fun whiteBearColorScheme(base: ColorScheme, role: (WhiteBearSlot) -> Color): ColorScheme {
     val background = role(WhiteBearSlot.BACKGROUND)
     val accent = role(WhiteBearSlot.ACCENT)

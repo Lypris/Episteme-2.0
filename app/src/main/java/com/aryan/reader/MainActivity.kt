@@ -27,6 +27,7 @@ import android.view.WindowManager
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.graphics.luminance
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -214,11 +215,6 @@ open class MainActivity : AppCompatActivity() {
         } else {
             null
         }
-        // Root destinations keep the default auto style; force light icons while
-        // the dark marketing palette owns the window, including on light-mode devices.
-        LaunchedEffect(forcedColorScheme != null) {
-            applyDebugMarketingSystemBars(forcedColorScheme != null)
-        }
         val darkTheme = forcedColorScheme != null || when (uiState.appThemeMode) {
             AppThemeMode.LIGHT -> false
             AppThemeMode.DARK -> true
@@ -261,6 +257,10 @@ open class MainActivity : AppCompatActivity() {
             forcedColorScheme = forcedColorScheme
         ) {
             WhiteBearTheme {
+                // The clock and system icons follow the app's theme, which may differ from the
+                // system's; the readers set and restore their own.
+                val lightBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                LaunchedEffect(lightBars) { applyThemeSystemBars(dark = !lightBars) }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
