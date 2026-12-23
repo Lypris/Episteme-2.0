@@ -195,4 +195,6 @@
     <string name="wb_lbl_ai_features">امکانات هوش‌مصنوعی</string>
     <string name="wb_up_select_all">انتخاب همه</string>
     <string name="wb_up_author">نویسنده</string>
+    <string name="reader_mark_as_read">علامت‌گذاری به‌عنوان خوانده‌شده</string>
+    <string name="banner_marked_as_read_single">به‌عنوان خوانده‌شده علامت‌گذاری شد</string>
 </resources>

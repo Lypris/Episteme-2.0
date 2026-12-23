@@ -1181,6 +1181,15 @@ class RecentFilesRepository(
         }
     }
 
+    /** shiroikuma-custom: the reader's "mark as read" of the open book (see [RecentFileDao.markBookAsReadFromReader]). */
+    suspend fun markBookAsReadFromReader(bookId: String) = withContext(Dispatchers.IO) {
+        // Same order as markBooksAsRead: the reading_progress row holds the page just saved and the
+        // old percentage, which would otherwise win over the mark.
+        recentFileDao.mirrorNewerReadingProgress()
+        readingProgressDao.deleteByBookIds(listOf(bookId))
+        recentFileDao.markBookAsReadFromReader(bookId, System.currentTimeMillis())
+    }
+
     /** Episteme 2.0: mark the given books as unread (reset progress + position). */
     suspend fun markBooksAsUnread(bookIds: List<String>) = withContext(Dispatchers.IO) {
         bookIds.chunked(900).forEach { chunk ->

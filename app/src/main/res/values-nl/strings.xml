@@ -2217,4 +2217,6 @@
     <string name="wb_ann_expand">Uitbreiden</string>
     <string name="wb_up_page_added">Pagina toegevoegd op %1$d</string>
     <string name="wb_ann_group_color">Kleur</string>
+    <string name="reader_mark_as_read">Markeren als gelezen</string>
+    <string name="banner_marked_as_read_single">Gemarkeerd als gelezen</string>
 </resources>

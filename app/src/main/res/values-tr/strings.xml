@@ -2218,4 +2218,6 @@
     <string name="wb_ann_expand">Genişlet</string>
     <string name="wb_up_page_added">Sayfa %1$d\'de eklendi</string>
     <string name="wb_ann_group_color">Renk</string>
+    <string name="reader_mark_as_read">Okundu olarak işaretle</string>
+    <string name="banner_marked_as_read_single">Okundu olarak işaretlendi</string>
 </resources>

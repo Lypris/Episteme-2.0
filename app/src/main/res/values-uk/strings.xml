@@ -2218,4 +2218,6 @@
     <string name="wb_ann_expand">Розгорнути</string>
     <string name="wb_up_page_added">Сторінка додана в %1$d</string>
     <string name="wb_ann_group_color">Колір</string>
+    <string name="reader_mark_as_read">Позначити як прочитане</string>
+    <string name="banner_marked_as_read_single">Позначено як прочитане</string>
 </resources>

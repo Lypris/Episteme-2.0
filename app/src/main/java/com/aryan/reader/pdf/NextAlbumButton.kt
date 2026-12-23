@@ -26,6 +26,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -55,6 +56,28 @@ internal fun NextAlbumButton(visible: Boolean, onClick: () -> Unit, modifier: Mo
             Text(stringResource(R.string.reader_next_album))
             Spacer(Modifier.width(8.dp))
             Icon(Icons.Default.SkipNext, contentDescription = null)
+        }
+    }
+}
+
+/**
+ * The comic reader's "mark as read", for an album read far enough that its remaining pages need not
+ * be turned (see [com.aryan.reader.shared.MARK_AS_READ_MIN_PERCENT]).
+ */
+@Composable
+internal fun MarkAsReadButton(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
+        ExtendedFloatingActionButton(
+            onClick = onClick,
+            containerColor = Color.Black.copy(alpha = 0.75f),
+            contentColor = Color.White,
+            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+            modifier = Modifier.testTag("MarkAsReadButton")
+                .border(1.dp, Color.White.copy(alpha = 0.6f), FloatingActionButtonDefaults.extendedFabShape),
+        ) {
+            Text(stringResource(R.string.reader_mark_as_read))
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Default.Check, contentDescription = null)
         }
     }
 }

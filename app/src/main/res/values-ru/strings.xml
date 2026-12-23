@@ -2598,4 +2598,6 @@
     <string name="wb_ann_expand">Развернуть</string>
     <string name="wb_up_page_added">Страница добавлена на позицию %1$d</string>
     <string name="wb_ann_group_color">Цвет</string>
+    <string name="reader_mark_as_read">Отметить как прочитанное</string>
+    <string name="banner_marked_as_read_single">Отмечено как прочитанное</string>
 </resources>

@@ -10830,7 +10830,11 @@ private fun androidx.compose.foundation.layout.BoxWithConstraintsScope.PdfViewer
     }
 }
 
-/** The "next title" button of a comic: shown with the reader bars, and on the last page. */
+/**
+ * The end-of-album buttons of a comic, stacked at the bottom right: "mark as read" with the reader
+ * bars once the album is [com.aryan.reader.shared.MARK_AS_READ_MIN_PERCENT] read and not yet
+ * finished, and "next title" with the bars and on the last page.
+ */
 @Composable
 private fun PdfViewerNextAlbum(
     surfaceState: PdfViewerSurfaceState,
@@ -10845,7 +10849,10 @@ private fun PdfViewerNextAlbum(
             library.find { it.bookId == bookId }?.let { com.aryan.reader.discovery.nextAlbum(it, library) }
         }
     }
-    val album = next ?: return
+    val storedProgress by produceState<Float?>(null, bookId, library) {
+        value = withContext(Dispatchers.Default) { library.find { it.bookId == bookId }?.progressPercentage }
+    }
+    val album = next
 
     val onLastPage by remember(surfaceState) {
         derivedStateOf {
@@ -10856,6 +10863,12 @@ private fun PdfViewerNextAlbum(
             } else {
                 surfaceState.verticalReaderState.lastVisiblePage >= pages - 1
             }
+        }
+    }
+    // The progress of the page on screen, computed as the position save will store it.
+    val pageProgress by remember(surfaceState) {
+        derivedStateOf {
+            com.aryan.reader.shared.pdfReadingProgressPercentage(surfaceState.currentPage, surfaceState.totalDisplayPages)
         }
     }
     val showBars by surfaceState.showBars
@@ -10874,22 +10887,46 @@ private fun PdfViewerNextAlbum(
     val bottom = navBar + (if (showBottomBar) 72.dp else 40.dp) +
         (if (surfaceState.pdfSliderChromeVisible) 100.dp else 0.dp)
     var opening by remember(bookId) { mutableStateOf(false) }
+    val readerIdle = !isEditMode && !isLoadingDocument && !isAutoScrollModeActive && !isTtsSessionActive &&
+        !surfaceState.searchState.isSearchActive
+    val stillUnfinished = (storedProgress ?: 0f) < com.aryan.reader.shared.READ_COMPLETE_PERCENT
+    // Keyed on the stored state too: cleared once the mark lands, or when the book is unfinished again.
+    var marking by remember(bookId, stillUnfinished) { mutableStateOf(false) }
 
-    NextAlbumButton(
-        visible = (showBars || onLastPage) && !opening && !isEditMode && !isLoadingDocument &&
-            !isAutoScrollModeActive && !isTtsSessionActive && !surfaceState.searchState.isSearchActive,
-        onClick = {
-            if (surfaceState.ownsPaneGlobals && !opening) {
-                opening = true
-                surfaceState.viewModel.viewModelScope.launch {
-                    surfaceState.ttsController.stop()
-                    surfaceState.saveAllData(true).join()
-                    surfaceState.viewModel.openNextAlbum(album)
-                }
-            }
-        },
+    Column(
         modifier = modifier.padding(end = 16.dp, bottom = bottom),
-    )
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        MarkAsReadButton(
+            visible = showBars && readerIdle && !opening && !marking && stillUnfinished &&
+                com.aryan.reader.shared.canMarkAsRead(pageProgress),
+            onClick = {
+                val id = bookId
+                if (surfaceState.ownsPaneGlobals && !marking && id != null) {
+                    marking = true
+                    surfaceState.viewModel.viewModelScope.launch {
+                        // The current page first, so the mark lands on top of it and keeps it.
+                        surfaceState.saveAllData(true).join()
+                        surfaceState.viewModel.markOpenBookAsRead(id, surfaceState.effectivePdfUri)
+                    }
+                }
+            },
+        )
+        NextAlbumButton(
+            visible = album != null && (showBars || onLastPage) && !opening && readerIdle,
+            onClick = {
+                if (album != null && surfaceState.ownsPaneGlobals && !opening) {
+                    opening = true
+                    surfaceState.viewModel.viewModelScope.launch {
+                        surfaceState.ttsController.stop()
+                        surfaceState.saveAllData(true).join()
+                        surfaceState.viewModel.openNextAlbum(album)
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable

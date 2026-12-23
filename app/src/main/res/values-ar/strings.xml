@@ -2316,4 +2316,6 @@
     <string name="wb_ann_expand">توسيع</string>
     <string name="wb_up_page_added">تمت إضافة الصفحة في الموقع %1$d</string>
     <string name="wb_ann_group_color">اللون</string>
+    <string name="reader_mark_as_read">وضع علامة كمقروء</string>
+    <string name="banner_marked_as_read_single">تم وضع علامة كمقروء</string>
 </resources>
