@@ -585,14 +585,14 @@ fun SharedPdfToolbarDragIcon(tool: PdfReaderTool) {
         PdfReaderTool.BRIGHTNESS -> SharedReaderIcons.Contrast
         PdfReaderTool.LOCK_PANNING -> Icons.Default.LockOpen
         PdfReaderTool.SLIDER -> Icons.Default.Settings
-        PdfReaderTool.TOC -> Icons.Default.Menu
+        PdfReaderTool.TOC -> InkIcons.Sidebar
         PdfReaderTool.SEARCH -> Icons.Default.Search
         PdfReaderTool.HIGHLIGHT_ALL -> Icons.Default.SelectAll
         PdfReaderTool.AI_FEATURES -> Icons.Default.Ai
         PdfReaderTool.EDIT_MODE -> Icons.Default.Edit
         PdfReaderTool.TTS_CONTROLS -> Icons.Default.GraphicEq
         PdfReaderTool.SCREEN_ORIENTATION -> Icons.Default.ScreenRotation
-        PdfReaderTool.FILE_INFO -> Icons.Default.Info
+        PdfReaderTool.FILE_INFO -> InkIcons.PageInfo
         PdfReaderTool.BOOKMARK -> Icons.Default.Bookmark
         PdfReaderTool.SHARE -> Icons.Default.Share
         PdfReaderTool.SAVE_COPY -> Icons.Default.Save
@@ -610,13 +610,13 @@ fun SharedEpubToolbarDragIcon(tool: ReaderTool) {
         // Same contrast glyph the bar shows for brightness; the generic "tune" sliders read as settings.
         ReaderTool.BRIGHTNESS -> SharedReaderIcons.Contrast
         ReaderTool.SLIDER -> SharedReaderIcons.Slider
-        ReaderTool.TOC -> Icons.Default.Menu
+        ReaderTool.TOC -> InkIcons.Sidebar
         ReaderTool.FORMAT -> SharedReaderIcons.FormatSize
         ReaderTool.SEARCH -> Icons.Default.Search
         ReaderTool.AI_FEATURES -> Icons.Default.Ai
         ReaderTool.TTS_CONTROLS -> SharedReaderIcons.TextToSpeech
         ReaderTool.BOOK_REPLACEMENTS -> Icons.Default.TextFields
-        ReaderTool.FILE_INFO -> Icons.Default.Info
+        ReaderTool.FILE_INFO -> InkIcons.PageInfo
         ReaderTool.SCREEN_ORIENTATION -> SharedReaderIcons.ScreenRotation
         ReaderTool.PERCEPTION_LINES -> SharedReaderIcons.PerceptionLines
         ReaderTool.BOOKMARK -> Icons.Default.Bookmark

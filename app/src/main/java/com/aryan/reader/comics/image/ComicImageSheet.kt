@@ -20,6 +20,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -32,10 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -49,6 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aryan.reader.R
 import com.aryan.reader.TooltipIconButton
+import com.aryan.reader.comics.paper.ComicPaperStore
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import com.aryan.reader.shared.ui.whitebear.TextButton
 import kotlin.math.abs
@@ -149,6 +149,8 @@ internal fun ComicImageSheet(
                 preview(store.effective(bookId).copy(paperCleaning = it))
             }, onDone = { saveCurrent() }, range = 0f..1f)
 
+            PaperBackgroundRow()
+
             Text(
                 stringResource(R.string.comics_image_scope),
                 style = MaterialTheme.typography.bodyMedium,
@@ -164,6 +166,31 @@ internal fun ComicImageSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/** For every album at once, whatever the adjustments above apply to. */
+@Composable
+private fun PaperBackgroundRow() {
+    val context = LocalContext.current
+    val store = remember(context) { ComicPaperStore(context) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = store.enabled, role = Role.Switch) { store.enabled = it }
+            .testTag("ComicPaperBackground")
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(stringResource(R.string.comics_paper_background), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                stringResource(R.string.comics_paper_background_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = store.enabled, onCheckedChange = null)
     }
 }
 
@@ -246,35 +273,9 @@ internal fun ComicImageButton(active: Boolean, onClick: () -> Unit) {
         onClick = onClick,
     ) {
         Icon(
-            ComicImageIcon,
+            com.aryan.reader.shared.ui.InkIcons.Image,
             contentDescription = stringResource(R.string.comics_image_title),
             tint = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-}
-
-/** A framed page with a half-dark disc: contrast. */
-private val ComicImageIcon: ImageVector by lazy {
-    ImageVector.Builder("ComicImage", 24.dp, 24.dp, 24f, 24f)
-        .path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
-            moveTo(3f, 3f)
-            lineTo(21f, 3f)
-            lineTo(21f, 21f)
-            lineTo(3f, 21f)
-            close()
-            moveTo(4.8f, 4.8f)
-            lineTo(19.2f, 4.8f)
-            lineTo(19.2f, 19.2f)
-            lineTo(4.8f, 19.2f)
-            close()
-            // Ring, then its right half filled.
-            moveTo(12f, 7f)
-            arcToRelative(5f, 5f, 0f, isMoreThanHalf = true, isPositiveArc = true, dx1 = 0f, dy1 = 10f)
-            arcToRelative(5f, 5f, 0f, isMoreThanHalf = true, isPositiveArc = true, dx1 = 0f, dy1 = -10f)
-            close()
-            moveTo(12f, 8.5f)
-            arcToRelative(3.5f, 3.5f, 0f, isMoreThanHalf = false, isPositiveArc = false, dx1 = 0f, dy1 = 7f)
-            close()
-        }
-        .build()
 }

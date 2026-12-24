@@ -16,11 +16,11 @@
     <string name="comics_favorites_add_page">Add page %1$d to favorites</string>
     <string name="comics_favorites_remove_page">Remove page %1$d from favorites</string>
     <string name="comics_favorites_mosaic">All pages</string>
-    <string name="comics_favorites_mosaic_desc">Shows every page of the album, to jump to one or star it.</string>
+    <string name="comics_favorites_mosaic_desc">Shows every page of the album, to jump to one or mark it.</string>
     <string name="comics_favorites_filter">Favorites (%1$d)</string>
-    <string name="comics_favorites_mosaic_empty">No favorite page in this album yet. Tap the star of a page to add it.</string>
+    <string name="comics_favorites_mosaic_empty">No favorite page in this album yet. Tap the ribbon of a page to add it.</string>
     <string name="comics_favorites_empty_title">No favorite pages yet</string>
-    <string name="comics_favorites_empty_text">While reading, tap the star to keep the page shown, or open the page mosaic to pick several. They all gather here, even once the album has left the library.</string>
+    <string name="comics_favorites_empty_text">While reading, tap the ribbon to keep the page shown, or open the page mosaic to pick several. They all gather here, even once the album has left the library.</string>
     <string name="comics_favorites_open">Open in the album</string>
     <string name="comics_favorites_album_gone">This album is no longer in the library.</string>
     <string name="comics_favorites_share">Share the image</string>

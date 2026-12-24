@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.aryan.reader.shared.ui.InkIcons
 import com.aryan.reader.R
 import com.aryan.reader.TooltipIconButton
 import com.aryan.reader.pdf.ReaderDocument
@@ -226,7 +227,7 @@ internal fun PanelReaderButton(active: Boolean, onClick: () -> Unit) {
         onClick = onClick,
     ) {
         Icon(
-            PanelIcons.PanelReading,
+            InkIcons.Panels,
             contentDescription = stringResource(R.string.comics_panel_title),
             tint = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         )

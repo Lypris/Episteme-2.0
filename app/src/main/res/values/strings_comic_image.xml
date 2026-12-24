@@ -18,4 +18,6 @@
     <string name="comics_image_scope_all">All comics</string>
     <string name="comics_image_scope_album_desc">The other albums do not change.</string>
     <string name="comics_image_scope_all_desc">Albums with settings of their own keep them.</string>
+    <string name="comics_paper_background">Background in the colour of the pages</string>
+    <string name="comics_paper_background_desc">Hides the line between two pages. For all comics.</string>
 </resources>

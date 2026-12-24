@@ -2,6 +2,20 @@
 
 Everything built on top of stock Episteme, per release, newest on top. From the next release on, a section has two parts: “白い熊 書籍閲覧” with our changes, and “Upstream Episteme” with what upstream brings that the release newly contains. The sections below keep the shape they were published in.
 
+## Next release
+
+### A new look, drawn in ink
+
+- **Type and icons**: the app is set in Libre Franklin, with titles in Archivo Narrow, and every icon is redrawn with a brush, the readers' option menus included. A font chosen in the settings still replaces it.
+- **Panels**: cards, covers, buttons, menus and sheets get a pen line and soft corners; section titles are boxed like a comic's captions. The home page keeps its layout.
+- Everything follows the theme: light, dark, contrast, accent colour, Winter. The black-yellow theme keeps its own shapes and corner setting.
+
+### Comic reading
+
+- **One touch**: at rest there is only the page. A touch moves it back and the commands appear in its margin, never on the drawing: title, Panels, Image, Keep, Tools. Every other command is behind Tools. Searching, editing, reading aloud, automatic scrolling and the split view keep the former bars.
+- **The album at a glance**: under the page, a miniature of every page with its real panels, inked once read. Tap or slide along it to move, and go back to the page left with one tap. Next to it, the pages left and the time they should take.
+- **Background in the colour of the pages** (Image, on by default): the line between two pages disappears. The colour is measured on the edges of each page and follows the reader's theme.
+
 ## 1.0.62+003 — 2026-12-24
 
 First release published from this repository.

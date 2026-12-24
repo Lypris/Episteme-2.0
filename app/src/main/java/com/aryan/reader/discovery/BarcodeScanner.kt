@@ -19,6 +19,8 @@
  */
 package com.aryan.reader.discovery
 
+import com.aryan.reader.shared.ui.whitebear.TextButton
+import com.aryan.reader.shared.ui.whitebear.Button
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult

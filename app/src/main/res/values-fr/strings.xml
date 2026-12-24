@@ -2017,8 +2017,8 @@
     <string name="app_font_sans_desc">Lettres de style interface</string>
     <string name="app_font_serif">Serif</string>
     <string name="app_font_serif_desc">Lettres de style lecture classique</string>
-    <string name="app_font_system">Système</string>
-    <string name="app_font_system_desc">Utiliser la police par défaut de la plateforme</string>
+    <string name="app_font_system">Libre Franklin</string>
+    <string name="app_font_system_desc">La police de l\'application</string>
     <string name="app_font_title">Police du texte de l’application</string>
     <string name="content_desc_select">Sélectionner</string>
     <string name="desktop_create_shelf_for_books">Créez une étagère et les livres choisis y seront ajoutés.</string>

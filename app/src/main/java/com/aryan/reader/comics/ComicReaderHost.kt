@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Velocity
+import com.aryan.reader.comics.paper.ComicPaperStore
 import com.aryan.reader.comics.favorites.FavoritePageToggle
 import com.aryan.reader.comics.favorites.FavoritePagesStore
 import com.aryan.reader.comics.favorites.MosaicButton
@@ -67,6 +68,15 @@ internal class ComicReaderState {
 
     /** The following album of the series, when the library has it. */
     var next by mutableStateOf<RecentFileItem?>(null)
+
+    /** The page a step back with the commands in its margin; null when the reader keeps its bars. */
+    var margin by mutableStateOf<com.aryan.reader.comics.margin.ComicMarginStep?>(null)
+
+    /** The tool sheet opened from the margin. */
+    var toolsOpen by mutableStateOf(false)
+
+    /** How many of the end-of-album buttons are shown. */
+    var albumButtons by androidx.compose.runtime.mutableIntStateOf(0)
 
     /** The panel by panel reading was on when the album ended: the next one opens in it. */
     var finishedInPanels = false
@@ -255,4 +265,5 @@ internal fun reloadComicStores(context: Context) {
     FavoritePagesStore.get(context).reload()
     ReadingJournalStore.get(context).reload()
     AlbumRatingsStore.get(context).reload()
+    ComicPaperStore.reload()
 }

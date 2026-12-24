@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comics_margin_page">Page %1$d</string>
+    <string name="comics_margin_left">%1$d more</string>
+    <string name="comics_margin_left_time">%1$d more, %2$s</string>
+    <plurals name="comics_margin_time_minutes">
+        <item quantity="one">about a minute</item>
+        <item quantity="other">about %1$d minutes</item>
+    </plurals>
+    <string name="comics_margin_time_10">about ten minutes</string>
+    <string name="comics_margin_time_15">a quarter of an hour</string>
+    <string name="comics_margin_time_20">about twenty minutes</string>
+    <string name="comics_margin_time_30">half an hour</string>
+    <string name="comics_margin_time_40">about forty minutes</string>
+    <string name="comics_margin_time_50">about fifty minutes</string>
+    <string name="comics_margin_time_60">about an hour</string>
+    <plurals name="comics_margin_time_hours">
+        <item quantity="one">about an hour</item>
+        <item quantity="other">about %1$d hours</item>
+    </plurals>
+    <string name="comics_margin_time_hours_minutes">about %1$d h %2$02d</string>
+    <string name="comics_margin_panels">Panels</string>
+    <string name="comics_margin_image">Image</string>
+    <string name="comics_margin_keep">Keep</string>
+    <string name="comics_margin_kept">Kept</string>
+    <string name="comics_margin_tools">Tools</string>
+    <string name="comics_margin_rail">Pages of the album</string>
+    <string name="comics_margin_back_to">Back to page %1$d</string>
+</resources>

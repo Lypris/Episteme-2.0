@@ -1,5 +1,9 @@
 package com.aryan.reader.shared.ui
 
+import com.aryan.reader.shared.ui.ink.inkRing
+import com.aryan.reader.shared.ui.ink.inkColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,8 +68,14 @@ fun SharedLibraryNavigationRail(
                     Icon(
                         imageVector = destination.icon(),
                         contentDescription = destination.label.readerString(),
+                        modifier = Modifier.inkRing(selectedSection == destination.section),
                     )
                 },
+                colors = NavigationRailItemDefaults.colors(
+                    indicatorColor = Color.Transparent,
+                    selectedIconColor = inkColor,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                ),
                 label = { Text(destination.label.readerString(), maxLines = 1) },
                 alwaysShowLabel = false,
                 modifier = Modifier.testTag("UnifiedLibraryRail_${destination.name}"),

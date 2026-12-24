@@ -32,16 +32,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aryan.reader.shared.ui.InkIcons
 import com.aryan.reader.R
 import com.aryan.reader.TooltipIconButton
 import com.aryan.reader.data.RecentFileItem
@@ -69,7 +65,7 @@ internal fun FavoritePageButton(
         enabled = enabled,
         modifier = modifier.testTag("FavoritePageButton"),
     ) {
-        FavoriteStar(
+        FavoriteRibbon(
             isFavorite = isFavorite,
             animate = rememberReaderMotionPolicy().animationsEnabled,
             contentDescription = stringResource(if (isFavorite) R.string.comics_favorites_remove else R.string.comics_favorites_add),
@@ -90,7 +86,7 @@ internal fun FavoritePageToggle(
     val store = rememberFavoritePagesStore()
     val pages by store.pages.collectAsStateWithLifecycle()
     val isFavorite = remember(pages, bookId, page) { pages.any { it.page == page && it.bookId == bookId } }
-    // Another page's star is another star: turning a page must not play the animation.
+    // Another page's ribbon is another ribbon: turning a page must not play the animation.
     key(bookId, page) {
         FavoritePageButton(
             isFavorite = isFavorite,
@@ -111,13 +107,13 @@ internal fun MosaicButton(onClick: () -> Unit, modifier: Modifier = Modifier, en
         enabled = enabled,
         modifier = modifier.testTag("PageMosaicButton"),
     ) {
-        Icon(MosaicIcon, contentDescription = stringResource(R.string.comics_favorites_mosaic))
+        Icon(InkIcons.Mosaic, contentDescription = stringResource(R.string.comics_favorites_mosaic))
     }
 }
 
-/** An outlined star that fills, with a small bounce when [animate]. */
+/** The ribbon of a kept page: it fills, with a small bounce when [animate]. */
 @Composable
-internal fun FavoriteStar(
+internal fun FavoriteRibbon(
     isFavorite: Boolean,
     animate: Boolean,
     contentDescription: String?,
@@ -127,9 +123,9 @@ internal fun FavoriteStar(
     val scale = remember { Animatable(1f) }
     val previous = remember { booleanArrayOf(isFavorite) }
     LaunchedEffect(isFavorite, animate) {
-        val starred = isFavorite && !previous[0]
+        val kept = isFavorite && !previous[0]
         previous[0] = isFavorite
-        if (starred && animate) {
+        if (kept && animate) {
             scale.snapTo(0.6f)
             scale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow))
         } else {
@@ -137,7 +133,7 @@ internal fun FavoriteStar(
         }
     }
     Icon(
-        imageVector = if (isFavorite) StarFilledIcon else StarOutlineIcon,
+        imageVector = if (isFavorite) InkIcons.Kept else InkIcons.Keep,
         contentDescription = contentDescription,
         tint = tint,
         modifier = modifier.graphicsLayer {
@@ -146,33 +142,3 @@ internal fun FavoriteStar(
         },
     )
 }
-
-// The app's reduced icon set has none of these: its own Star is only an outline.
-internal val StarFilledIcon: ImageVector by lazy {
-    materialIcon("StarFilled", "M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2L9.19,8.63L2,9.24l5.46,4.73L5.82,21z")
-}
-
-internal val StarOutlineIcon: ImageVector by lazy {
-    materialIcon(
-        "StarOutline",
-        "M22,9.24l-7.19,-0.62L12,2L9.19,8.63L2,9.24l5.46,4.73L5.82,21L12,17.27L18.18,21l-1.63,-7.03L22,9.24z" +
-            "M12,15.4l-3.76,2.27l1,-4.28l-3.32,-2.88l4.38,-0.38L12,6.1l1.71,4.04l4.38,0.38l-3.32,2.88l1,4.28L12,15.4z",
-    )
-}
-
-internal val MosaicIcon: ImageVector by lazy {
-    materialIcon(
-        "GridView",
-        "M3,3v8h8V3H3zM9,9H5V5h4V9zM3,13v8h8v-8H3zM9,19H5v-4h4V19zM13,3v8h8V3H13zM19,9h-4V5h4V9z" +
-            "M13,13v8h8v-8H13zM19,19h-4v-4h4V19z",
-    )
-}
-
-private fun materialIcon(name: String, path: String): ImageVector =
-    ImageVector.Builder(name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
-        .addPath(
-            pathData = PathParser().parsePathString(path).toNodes(),
-            pathFillType = PathFillType.EvenOdd,
-            fill = SolidColor(Color.Black),
-        )
-        .build()

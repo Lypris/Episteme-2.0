@@ -132,7 +132,7 @@ class WhiteBearUiState private constructor(private val prefs: SharedPreferences)
         private set
 
     /** Corner radius in dp of the "medium" shape; the other shape sizes scale from it. */
-    var cornerRadius by mutableFloatStateOf(prefs.getFloat(KEY_CORNER_RADIUS, 12f))
+    var cornerRadius by mutableFloatStateOf(prefs.getFloat(KEY_CORNER_RADIUS, 0f))
         private set
 
     /** Border / rule thickness in dp; 0 removes borders entirely. */
@@ -240,13 +240,13 @@ class WhiteBearUiState private constructor(private val prefs: SharedPreferences)
         enabled = true
         fontScale = 1.0f
         fontWeight = 0
-        cornerRadius = 12f
+        cornerRadius = 0f
         borderWidth = 1f
         prefs.edit().apply {
             putBoolean(KEY_ENABLED, true)
             putFloat(KEY_FONT_SCALE, 1.0f)
             putInt(KEY_FONT_WEIGHT, 0)
-            putFloat(KEY_CORNER_RADIUS, 12f)
+            putFloat(KEY_CORNER_RADIUS, 0f)
             putFloat(KEY_BORDER_WIDTH, 1f)
         }.apply()
     }
