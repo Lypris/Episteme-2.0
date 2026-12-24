@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -73,6 +74,13 @@ fun DashboardScreen(
 ) {
     val books by viewModel.dashboard.collectAsStateWithLifecycle()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val sessions by remember(context) { com.aryan.reader.comics.journal.ReadingJournalStore.get(context) }
+        .sessions.collectAsStateWithLifecycle()
+    val favorites by remember(context) { com.aryan.reader.comics.favorites.FavoritePagesStore.get(context) }
+        .pages.collectAsStateWithLifecycle()
+    val hasJournal = sessions.isNotEmpty()
+    val hasFavorites = favorites.isNotEmpty()
     Scaffold(
         topBar = {
             TopAppBar(title = { Text(stringResource(R.string.nav_home), fontWeight = FontWeight.SemiBold) }, actions = {
@@ -117,6 +125,19 @@ fun DashboardScreen(
                         if (others.isNotEmpty()) CoverRow(others, progress = true, onOpen = viewModel::onRecentFileClicked)
                     }
                 }
+            }
+            if (hasJournal) item(key = "journal") {
+                com.aryan.reader.comics.journal.ReadingJournalCard(
+                    onOpen = { navController.navigateIfReady(AppDestinations.READING_JOURNAL_SCREEN_ROUTE) },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+            if (hasFavorites) item(key = "favorites") {
+                com.aryan.reader.comics.favorites.FavoritePagesSection(
+                    onOpenAll = { navController.navigateIfReady(AppDestinations.FAVORITE_PAGES_SCREEN_ROUTE) },
+                    onOpen = viewModel::openComicAtPage,
+                    books = state.rawLibraryFiles,
+                )
             }
             item(key = "missing") { com.aryan.reader.discovery.LibraryGapsSection(discovery) }
             if (books.suggested.isNotEmpty()) {

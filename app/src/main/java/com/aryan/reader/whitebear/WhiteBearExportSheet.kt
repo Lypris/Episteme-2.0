@@ -327,6 +327,8 @@ fun WhiteBearExportImportSheet(
             busyText = null
             importUri = null
             resultTitle = context.getString(R.string.wb_bk_import)
+            // Before the restart: what these stores still hold in memory would be written over the restored files.
+            com.aryan.reader.comics.reloadComicStores(context)
             resultText = outcome.fold(
                 onSuccess = { localizedImportSummary(context, it) + "\n\n" + context.getString(R.string.wb_bk_restart_note) },
                 onFailure = { context.getString(R.string.wb_bk_import_failed, it.message.orEmpty()) }

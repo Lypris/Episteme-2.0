@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comics_panel_title">Panel by panel reading</string>
+    <string name="comics_panel_tooltip">Read the album one panel at a time: the page moves by itself and the rest is dimmed.</string>
+    <string name="comics_panel_next">Next panel</string>
+    <string name="comics_panel_previous">Previous panel</string>
+    <string name="comics_panel_show_controls">Show or hide the controls</string>
+    <string name="comics_panel_page_of">Page %1$d of %2$d</string>
+    <string name="comics_panel_panel_of">Panel %1$d of %2$d</string>
+    <!-- 1: "Page 3 of 48", 2: "Panel 2 of 6" -->
+    <string name="comics_panel_position">%1$s, %2$s</string>
+    <string name="comics_panel_whole_page">Whole page</string>
+    <string name="comics_panel_back_to_panel">Back to the panel</string>
+    <string name="comics_panel_close">Leave panel by panel reading</string>
+    <string name="comics_panel_options">Reading options</string>
+    <string name="comics_panel_page_failed">This page cannot be displayed</string>
+    <string name="comics_panel_page_failed_hint">You can go on to the next page or back to the previous one.</string>
+    <string name="comics_panel_hint_next">Tap on the right, or swipe left, for the next panel.</string>
+    <string name="comics_panel_hint_next_rtl">Tap on the left, or swipe right, for the next panel.</string>
+    <string name="comics_panel_hint_previous">Tap on the left edge to go back.</string>
+    <string name="comics_panel_hint_previous_rtl">Tap on the right edge to go back.</string>
+    <string name="comics_panel_hint_controls">Tap between the two for the controls and the options.</string>
+    <string name="comics_panel_hint_overview">Double-tap there, or pinch, to see the whole page, then tap a panel to go to it.</string>
+    <string name="comics_panel_hint_ok">Got it</string>
+    <string name="comics_panel_whole_page_first">Whole page first</string>
+    <string name="comics_panel_whole_page_first_desc">Shows each page in full before its first panel.</string>
+    <string name="comics_panel_rtl">Read from right to left</string>
+    <string name="comics_panel_rtl_desc">Manga order, remembered for this album.</string>
+    <string name="comics_panel_dim">Dimming around the panel</string>
+    <string name="comics_panel_dim_off">Off</string>
+    <string name="comics_panel_dim_medium">Medium</string>
+    <string name="comics_panel_dim_strong">Strong</string>
+    <string name="comics_panel_speed">Movement speed</string>
+    <string name="comics_panel_speed_slow">Slow</string>
+    <string name="comics_panel_speed_normal">Normal</string>
+    <string name="comics_panel_speed_fast">Fast</string>
+    <string name="comics_panel_speed_instant">Instant</string>
+</resources>

@@ -2,6 +2,30 @@
 
 Everything built on top of stock Episteme, per release, newest on top. From the next release on, a section has two parts: “白い熊 書籍閲覧” with our changes, and “Upstream Episteme” with what upstream brings that the release newly contains. The sections below keep the shape they were published in.
 
+## 1.0.62+003 — 2026-12-24
+
+First release published from this repository.
+
+### Comic reading
+
+- **Panel by panel reading** (“Lecture case par case”, in the comic reader's bottom bar): the camera travels from panel to panel in reading order, the rest of the page dimmed. Panels are found on the device. Whole page first, right-to-left order per album, dimming and speed can be set. When the panels of a page are not certain, the page is shown whole. The system bars are hidden meanwhile.
+- **Favourite pages**: star a page in the reader; a gallery gathers them from all albums, with a note, sharing and “Open in the album”. The latest ones are on the home page.
+- **Page mosaic**: all pages of the open album at once, to jump to one or star it.
+- **Image adjustment** for scans: presets and sliders, for one album or all comics; the files are not changed.
+- **Reading journal**: time, days in a row, albums finished, charts, calendar, optional weekly goal. It starts with this version and stays on the device.
+- **End of album**: time spent, rating, next volume, or the missing one with its BDthèque sheet.
+- The backup ZIP carries the favourite pages, the journal and the ratings.
+
+### Since 1.0.62+001
+
+- New app icon. An album can be marked as read from 90 % on.
+- Every screen follows the chosen theme, and the Winter theme covers this fork's own screens.
+- Folder sync keeps the ComicInfo fields and the date added.
+
+### Fixed
+
+- **Closing a comic could bring its old progress back** when it had been started before the update to 1.0.62: the page was kept, but not the percentage.
+
 ## 1.0.62+001 — 2026-12-20
 
 ### 白い熊 書籍閲覧

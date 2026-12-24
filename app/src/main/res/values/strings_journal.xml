@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comics_journal_title">Reading journal</string>
+    <string name="comics_journal_back">Back</string>
+    <string name="comics_journal_this_week">This week</string>
+    <string name="comics_journal_last_week">Last week: %1$s</string>
+    <string name="comics_journal_more_than_last_week">%1$s more than last week</string>
+    <string name="comics_journal_streak">Days in a row</string>
+    <string name="comics_journal_streak_keep">Read today to keep it going</string>
+    <string name="comics_journal_streak_record">Longest: %1$s</string>
+    <string name="comics_journal_finished_year">Albums finished this year</string>
+    <string name="comics_journal_finished_month">%1$d this month</string>
+    <string name="comics_journal_pages">Pages read</string>
+    <string name="comics_journal_this_year">this year</string>
+    <string name="comics_journal_hours_minutes">%1$d h %2$02d</string>
+    <string name="comics_journal_minutes">%1$d min</string>
+    <string name="comics_journal_under_a_minute">&lt; 1 min</string>
+    <string name="comics_journal_axis_hours">%1$d h</string>
+    <string name="comics_journal_seconds">%1$d s</string>
+    <string name="comics_journal_minutes_seconds">%1$d min %2$02d s</string>
+    <string name="comics_journal_percent">%1$d%%</string>
+    <string name="comics_journal_time">Reading time</string>
+    <string name="comics_journal_range_days">7 days</string>
+    <string name="comics_journal_range_weeks">4 weeks</string>
+    <string name="comics_journal_range_months">12 months</string>
+    <string name="comics_journal_week_span">%1$s to %2$s</string>
+    <string name="comics_journal_bar_description">%1$s: %2$s</string>
+    <string name="comics_journal_calendar">Reading days</string>
+    <string name="comics_journal_heat_less">Less</string>
+    <string name="comics_journal_heat_more">More</string>
+    <string name="comics_journal_top_series">Most read series</string>
+    <string name="comics_journal_averages">On average</string>
+    <string name="comics_journal_per_album">Per album</string>
+    <string name="comics_journal_per_page">Per page</string>
+    <string name="comics_journal_recent">Latest sessions</string>
+    <string name="comics_journal_today">Today</string>
+    <string name="comics_journal_yesterday">Yesterday</string>
+    <string name="comics_journal_day_time">%1$s at %2$s</string>
+    <string name="comics_journal_finished">Finished</string>
+    <string name="comics_journal_goal_title">Weekly goal</string>
+    <string name="comics_journal_goal_none">Choose how much you would like to read each week.</string>
+    <string name="comics_journal_goal_set">Set a goal</string>
+    <string name="comics_journal_goal_edit">Change</string>
+    <string name="comics_journal_goal_reached">Goal reached!</string>
+    <string name="comics_journal_goal_time">%1$s out of %2$s this week</string>
+    <string name="comics_journal_goal_kind_time">Time</string>
+    <string name="comics_journal_goal_kind_albums">Albums</string>
+    <string name="comics_journal_goal_less">Decrease</string>
+    <string name="comics_journal_goal_more">Increase</string>
+    <string name="comics_journal_goal_remove">Remove the goal</string>
+    <string name="comics_journal_erase">Erase the journal</string>
+    <string name="comics_journal_erase_confirm">All recorded reading sessions will be erased for good. Your books and reading positions are kept.</string>
+    <string name="comics_journal_erase_action">Erase</string>
+    <string name="comics_journal_empty_title">Nothing recorded yet</string>
+    <string name="comics_journal_empty_text">Read an album: your reading time, pages and finished albums will appear here.</string>
+    <plurals name="comics_journal_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <plurals name="comics_journal_albums">
+        <item quantity="one">%1$d album</item>
+        <item quantity="other">%1$d albums</item>
+    </plurals>
+    <plurals name="comics_journal_page_count">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
+    <plurals name="comics_journal_heat_summary">
+        <item quantity="one">%1$d reading day over the last %2$d weeks</item>
+        <item quantity="other">%1$d reading days over the last %2$d weeks</item>
+    </plurals>
+    <plurals name="comics_journal_goal_albums">
+        <item quantity="one">%1$d album out of %2$d this week</item>
+        <item quantity="other">%1$d albums out of %2$d this week</item>
+    </plurals>
+</resources>

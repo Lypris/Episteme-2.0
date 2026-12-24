@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comics_panel_title">Lecture case par case</string>
+    <string name="comics_panel_tooltip">Lit l\'album une case à la fois : la page se déplace toute seule et le reste est assombri.</string>
+    <string name="comics_panel_next">Case suivante</string>
+    <string name="comics_panel_previous">Case précédente</string>
+    <string name="comics_panel_show_controls">Afficher ou masquer les commandes</string>
+    <string name="comics_panel_page_of">Page %1$d sur %2$d</string>
+    <string name="comics_panel_panel_of">Case %1$d sur %2$d</string>
+    <string name="comics_panel_position">%1$s, %2$s</string>
+    <string name="comics_panel_whole_page">Page entière</string>
+    <string name="comics_panel_back_to_panel">Revenir à la case</string>
+    <string name="comics_panel_close">Quitter la lecture case par case</string>
+    <string name="comics_panel_options">Options de lecture</string>
+    <string name="comics_panel_page_failed">Impossible d\'afficher cette page</string>
+    <string name="comics_panel_page_failed_hint">Vous pouvez passer à la page suivante ou revenir à la précédente.</string>
+    <string name="comics_panel_hint_next">Touchez la droite de l\'écran, ou balayez vers la gauche, pour passer à la case suivante.</string>
+    <string name="comics_panel_hint_next_rtl">Touchez la gauche de l\'écran, ou balayez vers la droite, pour passer à la case suivante.</string>
+    <string name="comics_panel_hint_previous">Touchez le bord gauche pour revenir en arrière.</string>
+    <string name="comics_panel_hint_previous_rtl">Touchez le bord droit pour revenir en arrière.</string>
+    <string name="comics_panel_hint_controls">Touchez entre les deux pour les commandes et les options.</string>
+    <string name="comics_panel_hint_overview">Au même endroit, touchez deux fois (ou pincez l\'écran) pour voir la page entière, puis touchez une case pour y aller.</string>
+    <string name="comics_panel_hint_ok">Compris</string>
+    <string name="comics_panel_whole_page_first">Page entière d\'abord</string>
+    <string name="comics_panel_whole_page_first_desc">Montre chaque page en entier avant sa première case.</string>
+    <string name="comics_panel_rtl">Lire de droite à gauche</string>
+    <string name="comics_panel_rtl_desc">Sens de lecture des mangas, retenu pour cet album.</string>
+    <string name="comics_panel_dim">Assombrir autour de la case</string>
+    <string name="comics_panel_dim_off">Non</string>
+    <string name="comics_panel_dim_medium">Moyen</string>
+    <string name="comics_panel_dim_strong">Fort</string>
+    <string name="comics_panel_speed">Vitesse de déplacement</string>
+    <string name="comics_panel_speed_slow">Lente</string>
+    <string name="comics_panel_speed_normal">Normale</string>
+    <string name="comics_panel_speed_fast">Rapide</string>
+    <string name="comics_panel_speed_instant">Immédiate</string>
+</resources>

@@ -9453,6 +9453,12 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         openLibraryBook(item, startPage = if ((item.progressPercentage ?: 0f) >= 100f) 0 else null)
     }
 
+    /** Opens a comic at a page (0-based), as a favourite page asks for. */
+    fun openComicAtPage(bookId: String, page: Int) {
+        val item = uiState.value.rawLibraryFiles.find { it.bookId == bookId } ?: return
+        openLibraryBook(item, startPage = page)
+    }
+
     private fun openLibraryBook(item: RecentFileItem, startPage: Int?) {
         ReaderPerfLog.d("FileOpen click bookId=${item.bookId} name=${item.displayName}")
         if (item.type in PDF_VIEWER_FILE_TYPES) {

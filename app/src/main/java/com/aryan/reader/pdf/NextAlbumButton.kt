@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -39,6 +40,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.aryan.reader.R
+
+/** The comic reader's way to the end-of-album sheet: time spent, rating, following album. */
+@Composable
+internal fun AlbumFinishedButton(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
+        ExtendedFloatingActionButton(
+            onClick = onClick,
+            containerColor = Color.Black.copy(alpha = 0.75f),
+            contentColor = Color.White,
+            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+            modifier = Modifier.testTag("AlbumFinishedButton")
+                .border(1.dp, Color.White.copy(alpha = 0.6f), FloatingActionButtonDefaults.extendedFabShape),
+        ) {
+            Text(stringResource(R.string.comics_finish_open))
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Default.Star, contentDescription = null)
+        }
+    }
+}
 
 /** The comic reader's way to the following album of the series. */
 @Composable

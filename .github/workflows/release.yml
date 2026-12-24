@@ -1,0 +1,332 @@
+# Signed Android releases of this fork. The owner's guide is docs/RELEASES.md.
+#
+# - Pull request to `custom`: unit tests and a release build signed with a throwaway key.
+#   These jobs use no secret.
+# - "Run workflow" on the default branch, or a pushed tag episteme2-<version>: builds the
+#   APK, signs it with the owner's key and publishes a GitHub release.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Create a draft, to be published by hand
+        type: boolean
+        default: false
+      prerelease:
+        description: Mark as a pre-release
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "episteme2-*"
+  pull_request:
+    branches:
+      - custom
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "fastlane/**"
+      - "LICENSE"
+
+# A new push to a pull request cancels its older run. Releases wait for one another.
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # ---------------------------------------------------------------- pull requests
+
+  check-tests:
+    name: Unit tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          # Only pull requests use the cache, so they have to write it themselves.
+          cache-read-only: false
+      - name: Prepare the runner
+        run: bash scripts/release/setup_runner.sh
+      - name: Keep the Android jars of Robolectric
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('scripts/release/fetch_robolectric.sh') }}
+      - name: Fetch the Android jars of Robolectric
+        run: bash scripts/release/fetch_robolectric.sh
+      - name: Run the unit tests
+        run: ./gradlew --continue --no-configuration-cache :shared:testAndroidHostTest :app:testOssDebugUnitTest
+      - name: Keep the reports of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: "*/build/reports/tests/"
+          if-no-files-found: ignore
+          retention-days: 7
+
+  check-build:
+    name: Release build (throwaway key)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+      - name: Prepare the runner
+        run: bash scripts/release/setup_runner.sh
+      - name: Read the version
+        id: version
+        run: python3 scripts/release/version_info.py | tee -a "$GITHUB_OUTPUT"
+      - name: Make a throwaway key
+        run: |
+          set -euo pipefail
+          export KEYSTORE_FILE="$RUNNER_TEMP/throwaway.keystore"
+          export KEY_ALIAS=throwaway KEYSTORE_PASSWORD
+          KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+          export KEY_PASSWORD=$KEYSTORE_PASSWORD
+          keytool -genkeypair -keystore "$KEYSTORE_FILE" -storetype PKCS12 -alias "$KEY_ALIAS" \
+            -storepass:env KEYSTORE_PASSWORD -keyalg RSA -keysize 2048 -validity 2 \
+            -dname "CN=Throwaway key of a pull request"
+          bash scripts/release/prepare_keystore.sh
+      - name: Build the APK
+        run: ./gradlew --no-configuration-cache :app:assembleOssRelease
+      - name: Verify the APK
+        env:
+          PACKAGE: ${{ steps.version.outputs.package }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/check_lambda_captures.py app/build/outputs/mapping/ossRelease/mapping.txt
+          python3 scripts/release/verify_apk.py app/build/outputs/apk/oss/release/app-oss-release.apk \
+            --package "$PACKAGE" --version-name "$VERSION_NAME" --version-code "$VERSION_CODE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk-throwaway-key
+          path: app/build/outputs/apk/oss/release/app-oss-release.apk
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  # --------------------------------------------------------------------- releases
+
+  version:
+    name: Version
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version_name: ${{ steps.version.outputs.version_name }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      package: ${{ steps.version.outputs.package }}
+      tag: ${{ steps.version.outputs.tag }}
+      apk_name: ${{ steps.version.outputs.apk_name }}
+    steps:
+      - name: Only release the default branch
+        if: github.event_name == 'workflow_dispatch' && github.ref_name != github.event.repository.default_branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          echo "::error::Run this workflow on the branch $DEFAULT_BRANCH, not on $GITHUB_REF_NAME."
+          exit 1
+      - name: Check the signing secrets
+        # Only whether they exist: their values stay out of this job.
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          missing=()
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ "${!name}" = true ] || missing+=("$name")
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing repository secrets: ${missing[*]}. See docs/RELEASES.md."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read the version
+        id: version
+        run: python3 scripts/release/version_info.py | tee -a "$GITHUB_OUTPUT"
+      - name: Check the tag and the changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match the version of its commit, which needs the tag $TAG."
+            exit 1
+          fi
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -Fxq -- "$TAG" <<< "$releases"; then
+            echo "::error::The release $TAG already exists. Raise BUILD_NUMBER and FORK_VERSION_CODE (scripts/release/bump_version.py)."
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            tags=$(git ls-remote origin "refs/tags/$TAG")
+            if [ -n "$tags" ]; then
+              echo "::error::The tag $TAG already exists, perhaps with a draft release. Publish that draft, or raise BUILD_NUMBER and FORK_VERSION_CODE (scripts/release/bump_version.py)."
+              exit 1
+            fi
+          fi
+          python3 scripts/release/release_notes.py --check --version "$VERSION_NAME"
+
+  build:
+    name: Signed APK
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
+      certificate: ${{ steps.verify.outputs.certificate }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Prepare the signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+          # --ignore-garbage: Windows line endings around the value do no harm.
+          base64 --decode --ignore-garbage <<< "$ANDROID_KEYSTORE_BASE64" > "$KEYSTORE_FILE"
+          bash scripts/release/prepare_keystore.sh
+      # A release is built from nothing but its commit, so without a cache.
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-disabled: true
+      - name: Prepare the runner
+        run: bash scripts/release/setup_runner.sh
+      - name: Build the APK
+        # The configuration cache would write the passwords to the disk.
+        run: ./gradlew --no-configuration-cache :app:assembleOssRelease
+      - name: Delete the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore" keystore.properties
+      - name: Verify the APK
+        id: verify
+        env:
+          PACKAGE: ${{ needs.version.outputs.package }}
+          VERSION_NAME: ${{ needs.version.outputs.version_name }}
+          VERSION_CODE: ${{ needs.version.outputs.version_code }}
+          APK_NAME: ${{ needs.version.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/check_lambda_captures.py app/build/outputs/mapping/ossRelease/mapping.txt
+          mkdir release-assets
+          cp app/build/outputs/apk/oss/release/app-oss-release.apk "release-assets/$APK_NAME"
+          python3 scripts/release/verify_apk.py "release-assets/$APK_NAME" \
+            --package "$PACKAGE" --version-name "$VERSION_NAME" --version-code "$VERSION_CODE" \
+            | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          (cd release-assets && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      # Needed to read the stack trace of a crash, since R8 renames the classes.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: r8-mapping
+          path: app/build/outputs/mapping/ossRelease/mapping.txt
+          retention-days: 90
+
+  publish:
+    name: GitHub release
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The only job that may write to the repository; it has no signing secret.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: release-assets
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION_NAME: ${{ needs.version.outputs.version_name }}
+          APK_NAME: ${{ needs.version.outputs.apk_name }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          CERTIFICATE: ${{ needs.build.outputs.certificate }}
+          DRAFT: ${{ inputs.draft }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          (cd release-assets && sha256sum --check "$APK_NAME.sha256" && echo "$SHA256  $APK_NAME" | sha256sum --check)
+          python3 scripts/release/release_notes.py --version "$VERSION_NAME" --apk-name "$APK_NAME" \
+            --sha256 "$SHA256" --certificate "$CERTIFICATE" --output "$RUNNER_TEMP/notes.md"
+
+          # Unlike the job "Version", this token also sees the drafts.
+          releases=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -Fxq -- "$TAG" <<< "$releases"; then
+            echo "::error::A release or a draft $TAG already exists. Raise BUILD_NUMBER and FORK_VERSION_CODE, or delete the draft."
+            exit 1
+          fi
+
+          options=(--verify-tag --title "Episteme 2.0 — $VERSION_NAME" --notes-file "$RUNNER_TEMP/notes.md")
+          [ "$DRAFT" != true ] || options+=(--draft)
+          [ "$PRERELEASE" != true ] || options+=(--prerelease)
+
+          # The tag is made here and not by `gh release create`: publishing a draft by hand
+          # would otherwise push the tag and start this workflow again.
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --silent
+          fi
+          if ! gh release create "$TAG" "${options[@]}" "release-assets/$APK_NAME" "release-assets/$APK_NAME.sha256"; then
+            # Take the tag back, so that the job can simply be run again.
+            [ "$GITHUB_REF_TYPE" = tag ] || gh api --method DELETE "repos/$GH_REPO/git/refs/tags/$TAG" --silent
+            exit 1
+          fi
+          url=$(gh release view "$TAG" --json url --jq .url)
+          echo "[$TAG]($url)" | tee -a "$GITHUB_STEP_SUMMARY"

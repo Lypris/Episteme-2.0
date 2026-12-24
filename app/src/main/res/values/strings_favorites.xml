@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comics_favorites_title">Favorite pages</string>
+    <plurals name="comics_favorites_count">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
+    <string name="comics_favorites_see_all">See all</string>
+    <string name="comics_favorites_all">All (%1$d)</string>
+    <string name="comics_favorites_group">%1$s (%2$d)</string>
+    <string name="comics_favorites_page">Page %1$d</string>
+    <string name="comics_favorites_page_of">Page %1$d of %2$d</string>
+    <string name="comics_favorites_add">Add to favorites</string>
+    <string name="comics_favorites_remove">Remove from favorites</string>
+    <string name="comics_favorites_button_desc">Keeps the page shown in your favorite pages.</string>
+    <string name="comics_favorites_add_page">Add page %1$d to favorites</string>
+    <string name="comics_favorites_remove_page">Remove page %1$d from favorites</string>
+    <string name="comics_favorites_mosaic">All pages</string>
+    <string name="comics_favorites_mosaic_desc">Shows every page of the album, to jump to one or star it.</string>
+    <string name="comics_favorites_filter">Favorites (%1$d)</string>
+    <string name="comics_favorites_mosaic_empty">No favorite page in this album yet. Tap the star of a page to add it.</string>
+    <string name="comics_favorites_empty_title">No favorite pages yet</string>
+    <string name="comics_favorites_empty_text">While reading, tap the star to keep the page shown, or open the page mosaic to pick several. They all gather here, even once the album has left the library.</string>
+    <string name="comics_favorites_open">Open in the album</string>
+    <string name="comics_favorites_album_gone">This album is no longer in the library.</string>
+    <string name="comics_favorites_share">Share the image</string>
+    <string name="comics_favorites_share_failed">The image could not be shared.</string>
+    <string name="comics_favorites_note">Note</string>
+    <string name="comics_favorites_note_hint">What you like about this page</string>
+    <string name="comics_favorites_removed">Page removed from favorites</string>
+    <string name="comics_favorites_undo">Undo</string>
+    <string name="comics_favorites_save">Save</string>
+    <string name="comics_favorites_cancel">Cancel</string>
+    <string name="comics_favorites_close">Close</string>
+    <string name="comics_favorites_back">Back</string>
+</resources>
