@@ -64,6 +64,13 @@ jobs:
           cache-read-only: false
       - name: Prepare the runner
         run: bash scripts/release/setup_runner.sh
+      - name: Keep the Android jars of Robolectric
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('scripts/release/fetch_robolectric.sh') }}
+      - name: Fetch the Android jars of Robolectric
+        run: bash scripts/release/fetch_robolectric.sh
       - name: Run the unit tests
         run: ./gradlew --continue --no-configuration-cache :shared:testAndroidHostTest :app:testOssDebugUnitTest
       - name: Keep the reports of a failure
