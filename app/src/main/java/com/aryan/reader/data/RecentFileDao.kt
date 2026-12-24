@@ -218,8 +218,11 @@ interface RecentFileDao {
     /**
      * Mirrors [ReadingProgressEntity] into the legacy row. Called on reader close and at process
      * start, never on a page turn: this update invalidates every recent_files observer.
+     *
+     * Never over a newer position: PDFs and comics save theirs in recent_files only, so the
+     * progress row the migration made for them is older, and closing the reader brought it back.
      */
-    @Query("UPDATE recent_files SET lastPositionCfi = :cfi, lastChapterIndex = :chapterIndex, locatorBlockIndex = :blockIndex, locatorCharOffset = :charOffset, progressPercentage = :progress, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId")
+    @Query("UPDATE recent_files SET lastPositionCfi = :cfi, lastChapterIndex = :chapterIndex, locatorBlockIndex = :blockIndex, locatorCharOffset = :charOffset, progressPercentage = :progress, readingPositionModifiedTimestamp = :timestamp WHERE bookId = :bookId AND readingPositionModifiedTimestamp <= :timestamp")
     suspend fun applyEpubReadingProgress(bookId: String, cfi: String?, chapterIndex: Int?, blockIndex: Int?, charOffset: Int?, progress: Float?, timestamp: Long): Int
 
     /**

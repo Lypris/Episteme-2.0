@@ -88,6 +88,26 @@ class RecentFilesRepositoryReadingPositionWriteTest {
     }
 
     @Test
+    fun `closing a comic keeps the page just read over the row made by the migration`() = runTest {
+        books.insertOrUpdateFile(book())
+        progress.upsert(
+            ReadingProgressEntity(
+                bookId = "book-1", lastChapterIndex = 8, lastPositionCfi = null, progressPercentage = 16.7f,
+                locatorBlockIndex = null, locatorCharOffset = null, readingPositionModifiedTimestamp = 1_000L,
+            )
+        )
+        repository.updatePdfReadingPosition("book-1", page = 52, progress = 98.1f)
+        val readAt = books.getFileByBookId("book-1")!!.readingPositionModifiedTimestamp
+
+        repository.mirrorReadingProgressToRecentFiles("book-1")
+
+        val saved = books.getFileByBookId("book-1")!!
+        assertEquals(52, saved.lastPage)
+        assertEquals(98.1f, saved.progressPercentage)
+        assertEquals(readAt, saved.readingPositionModifiedTimestamp)
+    }
+
+    @Test
     fun `opening a comic keeps its ComicInfo fields`() = runTest {
         books.insertOrUpdateFile(
             book().copy(
