@@ -99,6 +99,8 @@ import kotlinx.coroutines.delay
 object AppDestinations {
     const val WHITE_BEAR_UI_SCREEN_ROUTE = "white_bear_ui_screen_route"
     const val ANNOTATION_LIBRARY_SCREEN_ROUTE = "annotation_library_screen_route"
+    const val FAVORITE_PAGES_SCREEN_ROUTE = "favorite_pages_screen_route"
+    const val READING_JOURNAL_SCREEN_ROUTE = "reading_journal_screen_route"
 }
 
 fun shouldInterceptAppNavBack(
@@ -723,6 +725,29 @@ fun AppNavigation(
                         pageIndex = entry.pageIndex
                     )
                 }
+            )
+        }
+
+        composable(route = AppDestinations.FAVORITE_PAGES_SCREEN_ROUTE) {
+            com.aryan.reader.comics.favorites.FavoritePagesScreen(
+                books = uiState.rawLibraryFiles,
+                onOpen = { bookId, page ->
+                    // The reader is only opened from the main route.
+                    navController.popBackStackIfReady()
+                    viewModel.openComicAtPage(bookId, page)
+                },
+                onBack = { navController.popBackStackIfReady() },
+            )
+        }
+
+        composable(route = AppDestinations.READING_JOURNAL_SCREEN_ROUTE) {
+            com.aryan.reader.comics.journal.ReadingJournalScreen(
+                books = uiState.rawLibraryFiles,
+                onOpenBook = { book ->
+                    navController.popBackStackIfReady()
+                    viewModel.onRecentFileClicked(book)
+                },
+                onBack = { navController.popBackStackIfReady() },
             )
         }
         }

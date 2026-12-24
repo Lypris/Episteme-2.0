@@ -10,7 +10,7 @@ A fork of [Episteme](https://github.com/Aryan-Raj3112/episteme), with **major ad
 
 Installs **side-by-side** with Episteme (app id `shiroikuma.shosekietsuran`).
 
-**📥 Latest release: [`1.0.62+001`](https://github.com/ShiroiKuma0/shiroikuma-shosekietsuran/releases/latest)** — [all releases & APK downloads »](https://github.com/ShiroiKuma0/shiroikuma-shosekietsuran/releases)
+**📥 [Latest release & APK download](https://github.com/Lypris/Episteme-2.0/releases/latest)** — [all releases »](https://github.com/Lypris/Episteme-2.0/releases)
 
 </div>
 
@@ -40,6 +40,9 @@ Installs **side-by-side** with Episteme (app id `shiroikuma.shosekietsuran`).
 | Series checks kept for offline use | — | — | ✅ |
 | Wishlist, ComicInfo.xml metadata, mark read/unread | — | — | ✅ |
 | Landscape fit-to-width for comics | — | — | ✅ |
+| Panel by panel reading, on the device | — | — | ✅ |
+| Favourite pages, page mosaic, scan image adjustment | — | — | ✅ |
+| Reading journal, end-of-album sheet with rating | — | — | ✅ |
 | Library tabs | Library + Library Beta | Library + Library Beta | **one Library** (the former Beta) |
 
 ---
@@ -52,6 +55,11 @@ Installs **side-by-side** with Episteme (app id `shiroikuma.shosekietsuran`).
 - **📴 Works offline** — series checks are stored on the device, so suggestions appear at once and survive a lost connection. Offline, the app says so and shows the date of the last check: volumes released since then cannot have been found.
 - **⭐ Wishlist** — save albums found on BDthèque, with a one-tap "open local book" when the volume is already in your library.
 - **🗂️ ComicInfo.xml metadata** — CBZ/CBR/CB7/CBT files are read for their ComicRack metadata (publication date, publisher, writer, penciller), shown in the file-info sheet and as a publication-year badge on every cover; collection filters by writer, penciller, publisher and decade.
+- **🎞️ Panel by panel reading** — the camera travels from panel to panel, in reading order, with the rest of the page dimmed. Panels are found on the device, without any network or model to download. Tap or swipe to go on; double-tap or pinch for the whole page; right-to-left order for manga. A page whose panels cannot be told apart reliably is shown whole, in readable steps in landscape.
+- **⭐ Favourite pages** — star a page while reading and find it again in a gallery across all albums, with a note, sharing and a jump back into the album. The **page mosaic** shows every page of the open album at once.
+- **🎨 Image adjustment** — brightness, contrast, saturation, warmth and "whiten the paper" for yellowed scans, with presets, for one album or for all comics. Files are never changed.
+- **📖 Reading journal** — time read, days in a row, albums finished, charts, a calendar and an optional weekly goal, all recorded on the device only.
+- **🏁 End of album** — time spent, a rating out of five, and the next volume to open, or the one missing from the library.
 - **🖼️ Landscape fit-to-width** — in landscape the page fills the screen edge to edge instead of letterboxing a small portrait page.
 - **☑️ Mark as read / unread** and **🛠️ cover regeneration** for any selection of books.
 - **🏠 One Library tab** — the former "Library Beta" is now simply *Library*; the older library screen is no longer shown.

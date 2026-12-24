@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comics_image_title">Image settings</string>
+    <string name="comics_image_tooltip">Brightness, contrast, colours and yellowed paper of the pages.</string>
+    <string name="comics_image_reset">Reset</string>
+    <string name="comics_image_preset_original">Original</string>
+    <string name="comics_image_preset_yellowed">Yellowed scan</string>
+    <string name="comics_image_preset_vivid">Vivid colours</string>
+    <string name="comics_image_preset_monochrome">Black and white</string>
+    <string name="comics_image_preset_evening">Evening reading</string>
+    <string name="comics_image_brightness">Brightness</string>
+    <string name="comics_image_contrast">Contrast</string>
+    <string name="comics_image_saturation">Saturation</string>
+    <string name="comics_image_warmth">Warmth</string>
+    <string name="comics_image_paper">Whiten paper</string>
+    <string name="comics_image_scope">Apply to</string>
+    <string name="comics_image_scope_album">This album</string>
+    <string name="comics_image_scope_all">All comics</string>
+    <string name="comics_image_scope_album_desc">The other albums do not change.</string>
+    <string name="comics_image_scope_all_desc">Albums with settings of their own keep them.</string>
+</resources>

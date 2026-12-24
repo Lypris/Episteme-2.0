@@ -121,7 +121,9 @@ object WhiteBearExport {
             parentId = "library", progressUnit = "注釈",
             files = listOf(
                 FileSpec("annotations"), FileSpec("pdf_highlights"), FileSpec("textboxes"),
-                FileSpec("page_layouts"), FileSpec("whitebear"), FileSpec("", "rich_doc_")
+                FileSpec("page_layouts"), FileSpec("whitebear"), FileSpec("", "rich_doc_"),
+                // Favourite pages, reading journal and album ratings.
+                FileSpec("comics")
             )
         ),
         LIBRARY_FONTS(
@@ -466,7 +468,7 @@ object WhiteBearExport {
                         }
                         val added = runCatching {
                             when {
-                                name.endsWith(".jsonl") -> importTables(context, zip) { rows ->
+                                name == "${cat.id}.jsonl" -> importTables(context, zip) { rows ->
                                     say(rows, cat.shortLabel)
                                 }
                                 name.endsWith(".json") && name == "${cat.id}.json" ->

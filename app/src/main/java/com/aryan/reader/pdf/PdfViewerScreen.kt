@@ -133,6 +133,7 @@ import androidx.compose.runtime.Stable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -183,6 +184,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -227,6 +230,16 @@ import com.aryan.reader.shared.ReaderAiFeature as AiFeature
 import com.aryan.reader.AiHubBottomSheet
 import com.aryan.reader.BuildConfig
 import com.aryan.reader.COMIC_ARCHIVE_FILE_TYPES
+import com.aryan.reader.comics.ComicOverlay
+import com.aryan.reader.comics.ComicReaderOverlays
+import com.aryan.reader.comics.ComicReaderTools
+import com.aryan.reader.comics.EndOfAlbumScroll
+import com.aryan.reader.comics.comicDisplayPage
+import com.aryan.reader.comics.comicFilePage
+import com.aryan.reader.comics.image.comicImageAdjustments
+import com.aryan.reader.comics.image.rememberComicImageFilter
+import com.aryan.reader.comics.journal.ReadingJournalStore
+import com.aryan.reader.comics.journal.ReadingSessionTracker
 import com.aryan.reader.FileType
 import com.aryan.reader.HighlightColorPickerDialog
 import com.aryan.reader.MainViewModel
@@ -6426,7 +6439,8 @@ private fun PdfViewerDocumentSetup(
             systemBarIconFlags.lightNavigationBarAppearance ?: initialIsAppearanceLightNavigationBars
     }
 
-    LaunchedEffect(systemUiMode, showStandardBars, isSplitPane, ownsPaneGlobals) {
+    val isPanelReading = surfaceState.comics.overlay == ComicOverlay.PANELS
+    LaunchedEffect(systemUiMode, showStandardBars, isSplitPane, ownsPaneGlobals, isPanelReading) {
         if (!ownsPaneGlobals) return@LaunchedEffect
         if (window != null) {
             val insetsController = WindowCompat.getInsetsController(window, view)
@@ -6436,6 +6450,8 @@ private fun PdfViewerDocumentSetup(
             // toolbar above the panes.
             val visibility = if (isSplitPane) {
                 MobileReaderSystemBarsVisibility(statusBarsVisible = true, navigationBarsVisible = false)
+            } else if (isPanelReading) {
+                MobileReaderSystemBarsVisibility(statusBarsVisible = false, navigationBarsVisible = false)
             } else {
                 mobilePdfSystemBarsVisibility(systemUiMode, showStandardBars)
             }
@@ -7185,6 +7201,9 @@ internal class PdfViewerTextBoxSurfaceState {
  */
 @Stable
 private class PdfViewerSurfaceState {
+    /** The comic reader's own views: panel by panel, page mosaic, image sheet, end of album. */
+    val comics = com.aryan.reader.comics.ComicReaderState()
+
     var richTextController: RichTextController? = null
     val selectedTool: androidx.compose.runtime.MutableState<InkType> = mutableStateOf(InkType.PEN)
     var density: androidx.compose.runtime.MutableState<androidx.compose.ui.unit.Density> =
@@ -7594,6 +7613,8 @@ private class PdfViewerMutableValue<T>(
     private val getter: () -> T,
     private val setter: (T) -> Unit,
 ) : kotlin.properties.ReadWriteProperty<Any?, T> {
+    fun get(): T = getter()
+
     override operator fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T = getter()
 
     override operator fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: T) {
@@ -7714,12 +7735,108 @@ private fun androidx.compose.foundation.layout.BoxWithConstraintsScope.PdfViewer
     stylusButtonHovering: Boolean,
     onSelectionPaletteChanged: (palette: List<Color>, isHighlighter: Boolean) -> Unit = { _, _ -> },
 ) {
-    PdfViewerDocumentViewport(
-        surfaceState = surfaceState,
-        stylusButtonHovering = stylusButtonHovering,
-        onSelectionPaletteChanged = onSelectionPaletteChanged,
-    )
+    val comicFilter = rememberComicImageFilter(surfaceState.currentBookId.get(), enabled = surfaceState.isComicFile)
+    val endPull = with(LocalDensity.current) { 72.dp.toPx() }
+    val endOfAlbum = remember(surfaceState, endPull) {
+        EndOfAlbumScroll(
+            thresholdPx = endPull,
+            atEnd = {
+                surfaceState.isComicFile && !surfaceState.isSplitPane &&
+                    surfaceState.displayMode.get() == DisplayMode.PAGINATION && surfaceState.pagerState.pageCount > 1 &&
+                    surfaceState.pagerState.currentPage == surfaceState.pagerState.pageCount - 1
+            },
+            rightToLeft = { surfaceState.rightToLeftPagination.get() },
+            onEnd = surfaceState.comics::finish,
+        )
+    }
+    val surface = this
+    Box(Modifier.matchParentSize().nestedScroll(endOfAlbum).comicImageAdjustments(comicFilter)) {
+        surface.PdfViewerDocumentViewport(
+            surfaceState = surfaceState,
+            stylusButtonHovering = stylusButtonHovering,
+            onSelectionPaletteChanged = onSelectionPaletteChanged,
+        )
+    }
     PdfViewerChromeSurface(surfaceState = surfaceState)
+    if (surfaceState.isComicFile && !surfaceState.isSplitPane) PdfViewerComicViews(surfaceState, comicFilter)
+}
+
+/** The comic reader's full-screen views, over the bars, and its reading journal. */
+@Composable
+private fun PdfViewerComicViews(surfaceState: PdfViewerSurfaceState, filter: State<ColorFilter?>) {
+    val bookId by surfaceState.currentBookId
+    val library = surfaceState.uiState.rawLibraryFiles
+    val book = remember(bookId, library) { library.find { it.bookId == bookId } }
+    // Until the saved page is back, the pager still shows the page of the album before.
+    val isReady = !surfaceState.isLoadingDocument.get() && surfaceState.initialScrollDone.get()
+    val document by surfaceState.pdfDocument
+    val virtualPages by surfaceState.virtualPages
+    val ratios by surfaceState.pageAspectRatios
+    val displayPage = surfaceState.currentPage
+    val lastVisiblePage = when {
+        surfaceState.comics.overlay == ComicOverlay.PANELS -> displayPage
+        surfaceState.displayMode.get() != DisplayMode.PAGINATION -> surfaceState.verticalReaderState.lastVisiblePage
+        // A double page is read as a whole.
+        PdfSpreadLayout.isTwoPageSpreadEnabled(surfaceState.pdfSpreadSettings) ->
+            (surfaceState.paginationSpreadStarts.firstOrNull { it > displayPage } ?: surfaceState.totalDisplayPages) - 1
+        else -> displayPage
+    }
+    ReadingSessionTracker(
+        book = book,
+        currentPage = displayPage,
+        pageCount = surfaceState.totalDisplayPages,
+        active = isReady && document != null,
+        lastVisiblePage = lastVisiblePage.coerceAtLeast(displayPage),
+    )
+    ComicReaderOverlays(
+        state = surfaceState.comics,
+        document = document.takeIf { isReady },
+        bookId = bookId,
+        book = book,
+        library = library,
+        filePage = comicFilePage(displayPage, virtualPages),
+        filePageCount = surfaceState.totalPages.get(),
+        pageAspectRatios = ratios,
+        filter = filter,
+        onGoToPage = { page ->
+            surfaceState.navigateToPdfPage(comicDisplayPage(page, virtualPages), PdfNavigationReason.PAGE_SLIDER, false)
+        },
+        onOpenNext = { album ->
+            surfaceState.viewModel.viewModelScope.launch {
+                surfaceState.ttsController.stop()
+                surfaceState.saveAllData(true).join()
+                surfaceState.viewModel.openNextAlbum(album)
+            }
+        },
+        onMarkRead = {
+            val id = bookId
+            if (id != null) surfaceState.viewModel.viewModelScope.launch {
+                surfaceState.saveAllData(true).join()
+                surfaceState.viewModel.markOpenBookAsRead(id, surfaceState.effectivePdfUri)
+            }
+        },
+        onOpenBook = { album ->
+            surfaceState.viewModel.viewModelScope.launch {
+                surfaceState.saveAllData(true).join()
+                surfaceState.viewModel.onRecentFileClicked(album)
+            }
+        },
+    )
+}
+
+/** The comic tools of the bottom bar. */
+@Composable
+private fun PdfViewerComicTools(surfaceState: PdfViewerSurfaceState) {
+    val bookId by surfaceState.currentBookId
+    val library = surfaceState.uiState.rawLibraryFiles
+    ComicReaderTools(
+        state = surfaceState.comics,
+        document = surfaceState.pdfDocument.get().takeUnless { surfaceState.isLoadingDocument.get() },
+        bookId = bookId,
+        book = remember(bookId, library) { library.find { it.bookId == bookId } },
+        filePage = comicFilePage(surfaceState.currentPage, surfaceState.virtualPages.get()),
+        filter = rememberComicImageFilter(bookId),
+    )
 }
 
 @Composable
@@ -10048,7 +10165,8 @@ private fun androidx.compose.foundation.layout.BoxWithConstraintsScope.PdfViewer
             } else {
                 isBubbleZoomModeActive = !isBubbleZoomModeActive
             }
-        }
+        },
+        comicTools = if (isComicFile && !isSplitPane) ({ PdfViewerComicTools(surfaceState) }) else null,
     )
 
     if (isEditMode) {
@@ -10853,6 +10971,7 @@ private fun PdfViewerNextAlbum(
         value = withContext(Dispatchers.Default) { library.find { it.bookId == bookId }?.progressPercentage }
     }
     val album = next
+    LaunchedEffect(next) { surfaceState.comics.next = next }
 
     val onLastPage by remember(surfaceState) {
         derivedStateOf {
@@ -10905,6 +11024,7 @@ private fun PdfViewerNextAlbum(
                 val id = bookId
                 if (surfaceState.ownsPaneGlobals && !marking && id != null) {
                     marking = true
+                    ReadingJournalStore.get(surfaceState.context).markFinished(id)
                     surfaceState.viewModel.viewModelScope.launch {
                         // The current page first, so the mark lands on top of it and keeps it.
                         surfaceState.saveAllData(true).join()
@@ -10913,6 +11033,7 @@ private fun PdfViewerNextAlbum(
                 }
             },
         )
+        AlbumFinishedButton(visible = onLastPage && !opening && readerIdle, onClick = surfaceState.comics::finish)
         NextAlbumButton(
             visible = album != null && (showBars || onLastPage) && !opening && readerIdle,
             onClick = {
@@ -12096,6 +12217,10 @@ private fun PdfViewerPaginationPage(
                     } else {
                         pagerState.scrollToPage(targetPage)
                     }
+                } else if (surfaceState.isComicFile && !surfaceState.isSplitPane && pagerState.pageCount > 1 &&
+                    targetPage == pagerState.pageCount - 1) {
+                    // Turning past the last page of an album.
+                    surfaceState.comics.finish()
                 }
             }
             when {

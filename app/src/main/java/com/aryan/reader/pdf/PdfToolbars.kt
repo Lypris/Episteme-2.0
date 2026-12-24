@@ -881,7 +881,8 @@ fun PdfBottomBar(
     onShowScreenOrientation: () -> Unit,
     showBubbleZoom: Boolean,
     isBubbleZoomModeActive: Boolean,
-    onToggleBubbleZoom: () -> Unit
+    onToggleBubbleZoom: () -> Unit,
+    comicTools: (@Composable () -> Unit)? = null,
 ) {
     com.aryan.reader.shared.ui.SharedReaderBarVisibility(
         visible = showStandardBars && !searchStateActive,
@@ -1040,6 +1041,8 @@ fun PdfBottomBar(
                         )
                     }
                 }
+
+                comicTools?.invoke()
 
                 ttsErrorMessage?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).padding(start = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)

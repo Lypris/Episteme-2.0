@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comics_image_title">Réglage de l\'image</string>
+    <string name="comics_image_tooltip">Luminosité, contraste, couleurs et papier jauni des pages.</string>
+    <string name="comics_image_reset">Réinitialiser</string>
+    <string name="comics_image_preset_original">Original</string>
+    <string name="comics_image_preset_yellowed">Scan jauni</string>
+    <string name="comics_image_preset_vivid">Couleurs vives</string>
+    <string name="comics_image_preset_monochrome">Noir et blanc</string>
+    <string name="comics_image_preset_evening">Lecture du soir</string>
+    <string name="comics_image_brightness">Luminosité</string>
+    <string name="comics_image_contrast">Contraste</string>
+    <string name="comics_image_saturation">Saturation</string>
+    <string name="comics_image_warmth">Chaleur</string>
+    <string name="comics_image_paper">Blanchir le papier</string>
+    <string name="comics_image_scope">Appliquer à</string>
+    <string name="comics_image_scope_album">Cet album</string>
+    <string name="comics_image_scope_all">Toutes les BD</string>
+    <string name="comics_image_scope_album_desc">Les autres albums ne changent pas.</string>
+    <string name="comics_image_scope_all_desc">Les albums qui ont leurs propres réglages les gardent.</string>
+</resources>

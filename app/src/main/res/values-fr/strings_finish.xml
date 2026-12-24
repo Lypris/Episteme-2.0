@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comics_finish_open">Fin de l\'album</string>
+    <string name="comics_finish_title">Album terminé</string>
+    <string name="comics_finish_rating">Votre note</string>
+    <string name="comics_finish_read_next">Lire %1$s</string>
+    <string name="comics_finish_missing">Il vous manque %1$s</string>
+    <string name="comics_finish_show_missing">Voir</string>
+    <string name="comics_finish_mark_read">Marquer comme lu</string>
+    <string name="comics_finish_restart">Relire depuis le début</string>
+    <plurals name="comics_finish_time">
+        <item quantity="one">%1$s de lecture, en %2$d fois</item>
+        <item quantity="many">%1$s de lecture, en %2$d fois</item>
+        <item quantity="other">%1$s de lecture, en %2$d fois</item>
+    </plurals>
+    <plurals name="comics_finish_stars">
+        <item quantity="one">%1$d étoile</item>
+        <item quantity="many">%1$d étoiles</item>
+        <item quantity="other">%1$d étoiles</item>
+    </plurals>
+</resources>
