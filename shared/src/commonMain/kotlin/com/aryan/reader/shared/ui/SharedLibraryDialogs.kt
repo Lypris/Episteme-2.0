@@ -49,7 +49,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.aryan.reader.shared.ui.whitebear.OutlinedButton
-import androidx.compose.material3.OutlinedCard
+import com.aryan.reader.shared.ui.ink.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import com.aryan.reader.shared.ui.whitebear.TextButton

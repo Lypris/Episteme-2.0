@@ -39,7 +39,7 @@ import androidx.compose.material.icons.filled.Tune
 import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
+import com.aryan.reader.shared.ui.ink.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton

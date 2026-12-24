@@ -63,7 +63,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import com.aryan.reader.shared.ui.whitebear.NavigationDrawerItem
-import androidx.compose.material3.OutlinedCard
+import com.aryan.reader.shared.ui.ink.OutlinedCard
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import com.aryan.reader.shared.ui.whitebear.Switch

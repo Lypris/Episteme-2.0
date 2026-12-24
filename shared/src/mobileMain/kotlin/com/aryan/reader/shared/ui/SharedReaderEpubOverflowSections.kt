@@ -194,7 +194,7 @@ fun SharedReaderEpubOverflowSection(
     when (section) {
         EpubOverflowMenuSection.CUSTOMIZE_TOOLBAR -> SharedReaderOverflowItem(
             label = labels.customizeToolbar,
-            leadingIcon = Icons.Default.Settings,
+            leadingIcon = InkIcons.Toolbox,
             onClick = {
                 dismiss()
                 callbacks.onCustomizeTools()
@@ -208,7 +208,7 @@ fun SharedReaderEpubOverflowSection(
                 label = labels.hiddenTools,
                 // The wrench-and-screwdriver reads as "the tools you put away", which is exactly
                 // what this list is.
-                leadingIcon = SharedReaderIcons.Handyman,
+                leadingIcon = InkIcons.ClosedEye,
                 expanded = menuState.hiddenToolsExpanded.value,
                 onClick = { menuState.hiddenToolsExpanded.value = !menuState.hiddenToolsExpanded.value }
             )
@@ -338,7 +338,7 @@ fun SharedReaderEpubOverflowSection(
 
         EpubOverflowMenuSection.VISUAL_OPTIONS -> SharedReaderOverflowItem(
             label = labels.visualOptions,
-            leadingIcon = Icons.Default.Visibility,
+            leadingIcon = InkIcons.Spectacles,
             onClick = {
                 dismiss()
                 callbacks.onOpenVisualOptions()
@@ -347,7 +347,7 @@ fun SharedReaderEpubOverflowSection(
 
         EpubOverflowMenuSection.AUTO_SCROLL -> SharedReaderOverflowItem(
             label = labels.autoScroll,
-            leadingIcon = SharedReaderIcons.AutoScroll,
+            leadingIcon = InkIcons.StripDown,
             // Android parity (EpubReaderControls, AUTO_SCROLL): needs a scrollable body and an idle
             // narration engine, and the item only ever starts auto-scroll — the surface stops it.
             enabled = !state.isTtsActive && state.readingMode == ReaderReadingMode.VERTICAL,
@@ -413,7 +413,7 @@ fun SharedReaderEpubOverflowSection(
 
         EpubOverflowMenuSection.FILE_INFO -> SharedReaderOverflowItem(
             label = labels.fileInformation,
-            leadingIcon = Icons.Default.Info,
+            leadingIcon = InkIcons.PageInfo,
             onClick = {
                 dismiss()
                 callbacks.onOpenFileInfo()

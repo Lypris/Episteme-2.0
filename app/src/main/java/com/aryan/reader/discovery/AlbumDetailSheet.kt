@@ -19,6 +19,9 @@
  */
 package com.aryan.reader.discovery
 
+import com.aryan.reader.shared.ui.ink.LinearProgressIndicator
+import com.aryan.reader.shared.ui.whitebear.FilledTonalButton
+import com.aryan.reader.shared.ui.whitebear.TextButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items

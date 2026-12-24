@@ -207,7 +207,7 @@ private fun EmptyGallery() {
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(StarOutlineIcon, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(com.aryan.reader.shared.ui.InkIcons.Keep, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
         Text(stringResource(R.string.comics_favorites_empty_title), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         Text(stringResource(R.string.comics_favorites_empty_text), Modifier.widthIn(max = 420.dp), textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

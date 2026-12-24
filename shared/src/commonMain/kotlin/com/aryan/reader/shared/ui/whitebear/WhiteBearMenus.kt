@@ -182,7 +182,7 @@ fun DropdownMenu(
         properties = properties,
         shape = shape ?: androidx.compose.material3.MenuDefaults.shape,
         containerColor = containerColor ?: LocalWhiteBearItemColors.current.menuGround.orElse(androidx.compose.material3.MenuDefaults.containerColor),
-        border = border,
+        border = border ?: com.aryan.reader.shared.ui.ink.inkFrame(),
     ) {
         CompositionLocalProvider(LocalWhiteBearInMenu provides true) { content() }
     }
@@ -231,11 +231,11 @@ fun DropdownMenuItem(
 
     val leading: @Composable () -> Unit = {
         if (hasIcon) {
-            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
                 CompositionLocalProvider(LocalContentColor provides iconInk) {
                     when {
                         leadingIcon != null -> leadingIcon()
-                        icon != null -> Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                        icon != null -> Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
                     }
                 }
             }
@@ -299,25 +299,29 @@ fun DropdownMenuItem(
             }
         }
 
-        else -> Row(
-            bounds
-                .padding(horizontal = 8.dp, vertical = 3.dp)
-                .heightIn(min = 42.dp)
-                .clip(MENU_PILL)
-                .border(if (selected) MENU_STROKE_MAIN else MENU_STROKE, frameInk, MENU_PILL)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            leading()
-            label(Modifier.weight(1f))
-            if (trailingIcon != null) {
-                Spacer(Modifier.width(8.dp))
-                CompositionLocalProvider(LocalContentColor provides ink) { trailingIcon() }
-            }
-            if (opens) {
-                Spacer(Modifier.width(8.dp))
-                Text("›", color = ink, style = MaterialTheme.typography.titleMedium)
+        else -> {
+            // Pills in the black-yellow theme, the corners of a button elsewhere.
+            val shape = if (items.menuFrame == Color.Unspecified) MaterialTheme.shapes.small else MENU_PILL
+            Row(
+                bounds
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .heightIn(min = 42.dp)
+                    .clip(shape)
+                    .border(if (selected) MENU_STROKE_MAIN else MENU_STROKE, frameInk, shape)
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                leading()
+                label(Modifier.weight(1f))
+                if (trailingIcon != null) {
+                    Spacer(Modifier.width(8.dp))
+                    CompositionLocalProvider(LocalContentColor provides ink) { trailingIcon() }
+                }
+                if (opens) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("›", color = ink, style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
     }

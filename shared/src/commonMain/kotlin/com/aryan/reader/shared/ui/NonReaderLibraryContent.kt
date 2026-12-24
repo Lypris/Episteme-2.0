@@ -52,14 +52,14 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tag
 import com.aryan.reader.shared.ui.whitebear.Button
-import androidx.compose.material3.Card
+import com.aryan.reader.shared.ui.ink.Card
 import androidx.compose.material3.CardDefaults
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import com.aryan.reader.shared.ui.ink.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import com.aryan.reader.shared.ui.whitebear.OutlinedButton
 import androidx.compose.material3.Surface

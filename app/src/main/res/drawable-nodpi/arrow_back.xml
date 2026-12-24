@@ -1,3 +1,4 @@
+<!-- Drawn by scripts/ink-icons/generate.py -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -7,5 +8,5 @@
     android:autoMirrored="true">
   <path
       android:fillColor="@android:color/white"
-      android:pathData="M313,520L537,744L480,800L160,480L480,160L537,216L313,440L800,440L800,520L313,520Z"/>
+      android:pathData="M206 327l60-43 44-35 34-33 23-26 8-13 24-26 16-7 18 0 16 7 6 7 8 16 0 17-8 16-15 18-20 28-49 57-145 142 352-14 91-6 85 2 77 11 26 5 13 11 5 7 3 16-1 8-7 15-13 11-8 2-85 5-113 16-57-2-133-11-111 0-67-7-60-11 46 43 43 44 34 42 36 52 25 46 22 50 0 8-6 10-7 4-8 0-10-7-66-80-53-54-98-84-53-39-33-21-14-18-5-21 5-20 6-9 71-84z"/>
 </vector>

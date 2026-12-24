@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.aryan.reader.shared.ui.InkIcons
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -128,7 +129,7 @@ internal fun PanelReaderControls(
                 if (state.hasPanels) {
                     val whole = state.isOverview || (state.step?.panelIndex ?: -1) < 0
                     BarButton(
-                        icon = if (whole) PanelIcons.PanelReading else PanelIcons.WholePage,
+                        icon = if (whole) InkIcons.Panels else InkIcons.WholePage,
                         label = stringResource(if (whole) R.string.comics_panel_back_to_panel else R.string.comics_panel_whole_page),
                         onClick = { state.toggleOverview() },
                     )
@@ -218,7 +219,7 @@ internal fun PanelReaderHint(rightToLeft: Boolean, onDismiss: () -> Unit, modifi
                 turned,
             )
             HintLine(Icons.Default.Tune, stringResource(R.string.comics_panel_hint_controls))
-            HintLine(PanelIcons.WholePage, stringResource(R.string.comics_panel_hint_overview))
+            HintLine(InkIcons.WholePage, stringResource(R.string.comics_panel_hint_overview))
             Text(
                 stringResource(R.string.comics_panel_hint_ok),
                 color = Color.White,

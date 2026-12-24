@@ -30,7 +30,7 @@ val LocalWhiteBearDestructive = compositionLocalOf { false }
 /** The frame of a floating panel drawn in a plain dialog window: the dialog-frame role. */
 @Composable
 fun Modifier.whiteBearDialogFrame(shape: Shape): Modifier =
-    border(DIALOG_FRAME, LocalWhiteBearItemColors.current.dialogFrame.orElse(MaterialTheme.colorScheme.outline), shape)
+    border(DIALOG_FRAME, LocalWhiteBearItemColors.current.dialogFrame.orElse(MaterialTheme.colorScheme.onSurface), shape)
 
 /** Material's bottom sheet with the sheet-frame role drawn around it. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -48,7 +48,7 @@ fun ModalBottomSheet(
     contentWindowInsets: @Composable () -> androidx.compose.foundation.layout.WindowInsets = { androidx.compose.material3.BottomSheetDefaults.windowInsets },
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    val frame = LocalWhiteBearItemColors.current.sheetFrame.orElse(MaterialTheme.colorScheme.outline)
+    val frame = LocalWhiteBearItemColors.current.sheetFrame.orElse(MaterialTheme.colorScheme.onSurface)
     // The frame is drawn by the sheet's own content, not by `modifier`: Material applies the
     // caller's modifier before it slides the sheet into place, so a border there stayed at the
     // sheet's starting position (top of the screen) instead of following the sheet.
@@ -99,7 +99,7 @@ fun AlertDialog(
     properties: DialogProperties = DialogProperties(),
     destructive: Boolean = false,
 ) {
-    val frame = LocalWhiteBearItemColors.current.dialogFrame.orElse(MaterialTheme.colorScheme.outline)
+    val frame = LocalWhiteBearItemColors.current.dialogFrame.orElse(MaterialTheme.colorScheme.onSurface)
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
