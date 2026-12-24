@@ -136,6 +136,26 @@ fun RecentFileEntity.toRecentFileItem(): RecentFileItem {
     )
 }
 
+/**
+ * The folder sync rebuilds each book from the shared model, which knows neither the date added nor
+ * the ComicInfo fields, and then writes the whole row. Take those back from the [existing] row; a
+ * file whose content changed is read again, so its old ComicInfo fields are dropped.
+ */
+internal fun RecentFileItem.keepingFieldsUnknownToSync(
+    existing: RecentFileItem?,
+    contentChanged: Boolean,
+): RecentFileItem {
+    if (existing == null) return this
+    val dated = copy(dateAddedTimestamp = existing.dateAddedTimestamp)
+    return if (contentChanged) dated else dated.copy(
+        seriesNumber = existing.seriesNumber,
+        publicationDate = existing.publicationDate,
+        publisher = existing.publisher,
+        writer = existing.writer,
+        penciller = existing.penciller,
+    )
+}
+
 fun RecentFileItem.toRecentFileEntity(): RecentFileEntity {
     return RecentFileEntity(
         bookId = this.bookId,
