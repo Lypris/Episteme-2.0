@@ -42,6 +42,7 @@ import androidx.core.content.edit
 import com.aryan.reader.data.LocalSyncUtils
 import com.aryan.reader.data.FolderBookMetadata
 import com.aryan.reader.data.effectiveReadingPositionModifiedTimestamp
+import com.aryan.reader.data.keepingFieldsUnknownToSync
 import com.aryan.reader.data.toSharedFolderBookMetadata
 import com.aryan.reader.shared.keepNonEmptyJson
 import com.aryan.reader.shared.BookItem as SharedBookItem
@@ -1607,7 +1608,7 @@ class FolderSyncWorker(
             folderCoverMetadataParsed = if (contentChanged) false else existing?.folderCoverMetadataParsed ?: false,
             readingPositionModifiedTimestamp = readingPositionModifiedTimestamp,
             tags = existing?.tags.orEmpty()
-        )
+        ).keepingFieldsUnknownToSync(existing, contentChanged)
     }
 
     private fun appliedMetadataFor(
