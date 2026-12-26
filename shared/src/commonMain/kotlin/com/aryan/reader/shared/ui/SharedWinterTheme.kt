@@ -222,6 +222,9 @@ private fun sharedWinterSmoothFade(y: Float, inEnd: Float, outStart: Float): Flo
 
 private const val SharedWinterTwoPi = 6.2831855f
 private const val SharedWinterFlakeCount = 38
+
+/** Slow snow gains nothing above some 60 frames a second: 120 and 144 Hz screens skip every other frame, 90 Hz ones none. */
+private const val SharedWinterMinTickNanos = 10_000_000L
 private const val SharedWinterSlideParticleCount = 14
 
 private fun sharedWinterWrapUnit(value: Float): Float {
@@ -309,8 +312,11 @@ internal fun SharedWinterHomeContainer(
             return@LaunchedEffect
         }
         val startNanos = withFrameNanos { it }
+        var lastTickNanos = startNanos
         while (true) {
             val nowNanos = withFrameNanos { it }
+            if (nowNanos - lastTickNanos < SharedWinterMinTickNanos) continue
+            lastTickNanos = nowNanos
             clock.longValue = (nowNanos - startNanos) / 1_000_000L
         }
     }
