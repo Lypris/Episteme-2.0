@@ -893,7 +893,9 @@ class ArchivePageWrapper(imageBytes: ByteArray) : ReaderPage {
 
             val destRect = RectF(destLeft, destTop, destRight, destBottom)
 
-            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+            // No DITHER_FLAG: between two 8-bit bitmaps it has nothing to dither, and it takes Skia off
+            // its fast scaler, which made a page four times slower to draw.
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
             canvas.drawBitmap(region, null, destRect, paint)
             region.recycle()
