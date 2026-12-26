@@ -770,6 +770,19 @@ class ArchiveDocumentWrapper private constructor(
         if (imageBytes != null && imageBytes!!.isNotEmpty()) com.aryan.reader.whitebear.comicPageFor(imageBytes!!) else null
     }
 
+    /** Reads the image header alone: the first opening measures every page of the album. */
+    override suspend fun getPageAspectRatio(pageIndex: Int): Float? {
+        val name = imageEntries.getOrNull(pageIndex) ?: return null
+        val size = withContext(Dispatchers.IO) {
+            runCatching {
+                val zip = zipFile
+                val input = if (zip != null) zip.getInputStream(zip.getEntry(name)) else File(name).inputStream()
+                input.use(com.aryan.reader.whitebear.ComicResolutions::decodeBounds)
+            }.getOrNull()
+        } ?: return super.getPageAspectRatio(pageIndex)
+        return size.first.toFloat() / size.second
+    }
+
     override suspend fun getTableOfContents() = emptyList<Bookmark>()
 
     override fun close() {
@@ -793,13 +806,18 @@ class ArchiveDocumentWrapper private constructor(
         internal fun openInPlace(context: Context, uri: Uri): ArchiveDocumentWrapper? = try {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
                 // ZipFile opens the path itself, so it outlives the descriptor.
-                val zip = ZipFile("/proc/self/fd/${descriptor.fd}")
-                ArchiveDocumentWrapper(null, zip).takeIf { it.imageEntries.isNotEmpty() }
-                    ?: null.also { zip.close() }
+                readInPlace("/proc/self/fd/${descriptor.fd}")
             }
         } catch (e: Exception) {
             Timber.d(e, "Comic not readable in place, copying it")
             null
+        }
+
+        /** Null for a ZIP without pages; throws when [path] isn't a ZIP. */
+        internal fun readInPlace(path: String): ArchiveDocumentWrapper? {
+            val zip = ZipFile(path)
+            return ArchiveDocumentWrapper(null, zip).takeIf { it.imageEntries.isNotEmpty() }
+                ?: null.also { zip.close() }
         }
     }
 }
