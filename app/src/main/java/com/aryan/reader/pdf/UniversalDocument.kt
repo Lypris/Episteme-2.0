@@ -156,13 +156,15 @@ object DocumentFactory {
             }
             PptxDocumentWrapper(cacheFile, deleteOnClose = true)
         } else if (type in COMIC_ARCHIVE_FILE_TYPES) {
-            val cacheFile = File(context.cacheDir, "temp_comic_${System.currentTimeMillis()}.${type.name.lowercase()}")
-            withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    cacheFile.outputStream().use { output -> input.copyTo(output) }
+            withContext(Dispatchers.IO) { ArchiveDocumentWrapper.openInPlace(context, uri) } ?: run {
+                val cacheFile = File(context.cacheDir, "temp_comic_${System.currentTimeMillis()}.${type.name.lowercase()}")
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        cacheFile.outputStream().use { output -> input.copyTo(output) }
+                    }
                 }
+                ArchiveDocumentWrapper(cacheFile)
             }
-            ArchiveDocumentWrapper(cacheFile)
         } else {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw Exception("Failed to open PDF")
             try {
@@ -652,33 +654,30 @@ class DummyTextPage : ReaderTextPage {
     override fun close() {}
 }
 
-class ArchiveDocumentWrapper(private val file: File) : ReaderDocument {
+class ArchiveDocumentWrapper private constructor(
+    /** The private copy to read, deleted on [close]; null when the user's own file is read in place. */
+    private val file: File?,
+    private var zipFile: ZipFile?,
+) : ReaderDocument {
+    constructor(file: File) : this(file, null)
+
     private val imageEntries = mutableListOf<String>()
-    private var zipFile: ZipFile? = null
     private var extractedDir: File? = null
 
     init {
         // Try reading as ZIP first for instant O(1) random access (Handles .cbz efficiently)
-        try {
-            val zf = ZipFile(file)
-            val entries = zf.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                if (!entry.isDirectory && entry.name.matches(Regex(".*\\.(jpg|jpeg|png|webp|bmp|jxl)$", RegexOption.IGNORE_CASE))) {
-                    imageEntries.add(entry.name)
-                }
+        zipFile?.let { imageEntries.addAll(pageNames(it)) }
+        if (zipFile == null && file != null) {
+            try {
+                val zf = ZipFile(file)
+                imageEntries.addAll(pageNames(zf))
+                if (imageEntries.isNotEmpty()) zipFile = zf else zf.close()
+            } catch (_: Exception) {
+                zipFile = null
             }
-            if (imageEntries.isNotEmpty()) {
-                zipFile = zf
-                imageEntries.sortWith(::compareNatural)
-            } else {
-                zf.close()
-            }
-        } catch (_: Exception) {
-            zipFile = null
         }
 
-        if (zipFile == null) {
+        if (zipFile == null && file != null) {
             imageEntries.clear()
             extractedDir = File(file.parentFile, "extracted_${file.name}_${System.currentTimeMillis()}")
             extractedDir?.mkdirs()
@@ -702,7 +701,7 @@ class ArchiveDocumentWrapper(private val file: File) : ReaderDocument {
                     if (entry == 0L) break
 
                     val path = ArchiveEntry.pathnameUtf8(entry)
-                    if (path != null && path.matches(Regex(".*\\.(jpg|jpeg|png|webp|bmp|jxl)$", RegexOption.IGNORE_CASE))) {
+                    if (path != null && path.matches(PAGE_NAME)) {
                         val extractedFile = File(extractedDir, UUID.randomUUID().toString() + ".img")
                         tempEntries.add(Pair(path, extractedFile))
 
@@ -776,7 +775,32 @@ class ArchiveDocumentWrapper(private val file: File) : ReaderDocument {
     override fun close() {
         try { zipFile?.close() } catch (_: Exception) {}
         try { extractedDir?.deleteRecursively() } catch (_: Exception) {}
-        try { file.delete() } catch (_: Exception) {}
+        try { file?.delete() } catch (_: Exception) {}
+    }
+
+    companion object {
+        private val PAGE_NAME = Regex(".*\\.(jpg|jpeg|png|webp|bmp|jxl)$", RegexOption.IGNORE_CASE)
+
+        private fun pageNames(zip: ZipFile): List<String> =
+            zip.entries().asSequence().filter { !it.isDirectory && it.name.matches(PAGE_NAME) }
+                .map { it.name }.toList().sortedWith(::compareNatural)
+
+        /**
+         * Opens a ZIP comic where it is stored, through its descriptor, without copying it first: an
+         * album weighs hundreds of megabytes. Null when that can't be done (another archive format, a
+         * provider that only streams), and the caller then works on a copy.
+         */
+        internal fun openInPlace(context: Context, uri: Uri): ArchiveDocumentWrapper? = try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                // ZipFile opens the path itself, so it outlives the descriptor.
+                val zip = ZipFile("/proc/self/fd/${descriptor.fd}")
+                ArchiveDocumentWrapper(null, zip).takeIf { it.imageEntries.isNotEmpty() }
+                    ?: null.also { zip.close() }
+            }
+        } catch (e: Exception) {
+            Timber.d(e, "Comic not readable in place, copying it")
+            null
+        }
     }
 }
 
