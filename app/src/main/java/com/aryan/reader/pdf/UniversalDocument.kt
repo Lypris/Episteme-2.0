@@ -818,6 +818,15 @@ internal object ArchiveSupport {
 }
 
 class ArchivePageWrapper(imageBytes: ByteArray) : ReaderPage {
+    // JPEG decodes a small region cheaply. WebP and PNG decode most of the page for any region, so
+    // the tiles of a zoomed page, a dozen of them, are cut from one decoded page instead.
+    private val hasCheapRegions = imageBytes.size > 2 &&
+        imageBytes[0] == 0xFF.toByte() && imageBytes[1] == 0xD8.toByte()
+    private val wholePageLock = Any()
+    private var wholePage: Bitmap? = null
+    private var wholePageSampleSize = 0
+    private var closed = false
+
     private val decoder = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             BitmapRegionDecoder.newInstance(imageBytes, 0, imageBytes.size)
@@ -877,6 +886,9 @@ class ArchivePageWrapper(imageBytes: ByteArray) : ReaderPage {
             inSampleSize = sampleSize
         }
 
+        val isTile = rect.width().toLong() * rect.height() * TILE_SHARE < originalWidth.toLong() * originalHeight
+        if (isTile && !hasCheapRegions && drawFromWholePage(bitmap, startX, startY, drawSizeX, drawSizeY, options)) return
+
         val region = try {
             decoder.decodeRegion(rect, options)
         } catch (_: Exception) {
@@ -902,6 +914,40 @@ class ArchivePageWrapper(imageBytes: ByteArray) : ReaderPage {
         }
     }
 
+    /** Draws a tile from the page decoded whole, which is kept until [close]. False when it can't be held. */
+    private fun drawFromWholePage(
+        tile: Bitmap,
+        startX: Int,
+        startY: Int,
+        drawSizeX: Int,
+        drawSizeY: Int,
+        options: BitmapFactory.Options,
+    ): Boolean = synchronized(wholePageLock) {
+        if (closed || decoder == null) return false
+        val sampleSize = options.inSampleSize
+        if (originalWidth.toLong() * originalHeight / (sampleSize * sampleSize) > MAX_WHOLE_PAGE_PIXELS) return false
+        val page = wholePage?.takeIf { wholePageSampleSize <= sampleSize } ?: try {
+            decoder.decodeRegion(Rect(0, 0, originalWidth, originalHeight), options)
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        } ?: return false
+        if (page !== wholePage) {
+            wholePage?.recycle()
+            wholePage = page
+            wholePageSampleSize = sampleSize
+        }
+        val dest = RectF(
+            startX.toFloat(),
+            startY.toFloat(),
+            (startX + drawSizeX).toFloat(),
+            (startY + drawSizeY).toFloat(),
+        )
+        Canvas(tile).drawBitmap(page, null, dest, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        return true
+    }
+
     override suspend fun mapRectToDevice(startX: Int, startY: Int, sizeX: Int, sizeY: Int, rotate: Int, coords: RectF): Rect {
         val scaleX = sizeX.toFloat() / originalWidth
         val scaleY = sizeY.toFloat() / originalHeight
@@ -924,7 +970,20 @@ class ArchivePageWrapper(imageBytes: ByteArray) : ReaderPage {
     override fun getNativePointer() = 0L
 
     override fun close() {
+        synchronized(wholePageLock) {
+            closed = true
+            wholePage?.recycle()
+            wholePage = null
+        }
         decoder?.recycle()
+    }
+
+    private companion object {
+        /** A region under a sixth of the page is a tile, one of many; a larger one (a comic panel) comes alone. */
+        const val TILE_SHARE = 6
+
+        /** 24 megapixels, 96 MB: a larger scan keeps decoding tile by tile. */
+        const val MAX_WHOLE_PAGE_PIXELS = 24_000_000L
     }
 }
 
