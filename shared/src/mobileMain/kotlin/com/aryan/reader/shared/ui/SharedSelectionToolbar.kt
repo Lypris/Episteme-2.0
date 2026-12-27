@@ -67,6 +67,8 @@ fun SharedSelectionToolbar(
     // Fork: mark the selected books as read / unread.
     onMarkRead: (() -> Unit)? = null,
     onMarkUnread: (() -> Unit)? = null,
+    // Fork: extra menu items for one selected book; the argument closes the menu.
+    singleBookItems: (@Composable (onDismiss: () -> Unit) -> Unit)? = null,
 ) {
     var showMoreMenu by remember { mutableStateOf(false) }
     // Everything that only makes sense for one file is hidden for a multi-selection, as before.
@@ -131,6 +133,7 @@ fun SharedSelectionToolbar(
                     onDismiss = { showMoreMenu = false },
                     onMarkRead = onMarkRead,
                     onMarkUnread = onMarkUnread,
+                    singleBookItems = singleBookItems,
                 )
             }
         }
@@ -153,10 +156,12 @@ fun SharedSelectionOverflowItems(
     onDismiss: () -> Unit = {},
     onMarkRead: (() -> Unit)? = null,
     onMarkUnread: (() -> Unit)? = null,
+    singleBookItems: (@Composable (onDismiss: () -> Unit) -> Unit)? = null,
 ) {
     val singleSelection = selectedCount == 1
 
     if (singleSelection) {
+        singleBookItems?.invoke(onDismiss)
         onInfo?.let { info ->
             DropdownMenuItem(
                 text = { Text(readerString("info", "Book info")) },

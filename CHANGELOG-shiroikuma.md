@@ -8,6 +8,7 @@ Everything built on top of stock Episteme, per release, newest on top. From the 
 
 - **Type and icons**: the app is set in Libre Franklin, with titles in Archivo Narrow, and every icon is redrawn with a brush, the readers' option menus included. A font chosen in the settings still replaces it.
 - **Panels**: cards, covers, buttons, menus and sheets get a pen line and soft corners; section titles are boxed like a comic's captions. The home page keeps its layout.
+- **Library covers without the three dots**: a long press on a cover offers every command they had, parallel reading included.
 - Everything follows the theme: light, dark, contrast, accent colour, Winter. The black-yellow theme keeps its own shapes and corner setting.
 
 ### Comic reading
