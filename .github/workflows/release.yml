@@ -191,13 +191,13 @@ jobs:
           fi
           releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
           if grep -Fxq -- "$TAG" <<< "$releases"; then
-            echo "::error::The release $TAG already exists. Raise BUILD_NUMBER and FORK_VERSION_CODE (scripts/release/bump_version.py)."
+            echo "::error::The release $TAG already exists. Raise the version (scripts/release/bump_version.py)."
             exit 1
           fi
           if [ "$GITHUB_REF_TYPE" != tag ]; then
             tags=$(git ls-remote origin "refs/tags/$TAG")
             if [ -n "$tags" ]; then
-              echo "::error::The tag $TAG already exists, perhaps with a draft release. Publish that draft, or raise BUILD_NUMBER and FORK_VERSION_CODE (scripts/release/bump_version.py)."
+              echo "::error::The tag $TAG already exists, perhaps with a draft release. Publish that draft, or raise the version (scripts/release/bump_version.py)."
               exit 1
             fi
           fi
@@ -310,7 +310,7 @@ jobs:
           # Unlike the job "Version", this token also sees the drafts.
           releases=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
           if grep -Fxq -- "$TAG" <<< "$releases"; then
-            echo "::error::A release or a draft $TAG already exists. Raise BUILD_NUMBER and FORK_VERSION_CODE, or delete the draft."
+            echo "::error::A release or a draft $TAG already exists. Raise the version (scripts/release/bump_version.py), or delete the draft."
             exit 1
           fi
 

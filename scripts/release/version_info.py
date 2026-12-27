@@ -2,7 +2,8 @@
 """Prints the version of the next release, read from the Gradle files.
 
 The output is `key=value` lines, the format of $GITHUB_OUTPUT. The version is
-computed as in app/build.gradle.kts: "<upstream>+<BUILD_NUMBER on 3 digits>".
+computed as in app/build.gradle.kts:
+"<upstream>+<BUILD_NUMBER on 3 digits>.<EPISTEME2_REVISION>".
 The release workflow compares the result with the built APK, so a change of
 that rule in Gradle cannot go unnoticed.
 """
@@ -31,11 +32,12 @@ def read_version(root: Path = ROOT) -> dict[str, str]:
     gradle = (root / "app/build.gradle.kts").read_text(encoding="utf-8")
     build = only_match(r"^BUILD_NUMBER=(\d+)\s*$", properties, "BUILD_NUMBER in gradle.properties")
     code = only_match(r"^FORK_VERSION_CODE=(\d+)\s*$", properties, "FORK_VERSION_CODE in gradle.properties")
+    revision = only_match(r"^EPISTEME2_REVISION=(\d+)\s*$", properties, "EPISTEME2_REVISION in gradle.properties")
     upstream = only_match(
         r'^\s*versionName = "([0-9][0-9.]*)"\s*$', gradle, "literal versionName in app/build.gradle.kts"
     )
     package = only_match(r'^\s*applicationId = "([^"]+)"\s*$', gradle, "applicationId in app/build.gradle.kts")
-    name = f"{upstream}+{int(build):03d}"
+    name = f"{upstream}+{int(build):03d}.{int(revision)}"
     return {
         "version_name": name,
         "version_code": code,

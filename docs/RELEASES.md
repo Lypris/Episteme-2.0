@@ -10,41 +10,27 @@ Toutes les commandes sont pour PowerShell, sur votre PC.
 
 Ouvrez l'onglet [Actions](https://github.com/Lypris/Episteme-2.0/actions). Si GitHub affiche un bouton pour activer les workflows (cas fréquent des forks), cliquez dessus. Il n'y a rien à changer dans *Settings > Actions > Workflow permissions* : le réglage « Read » suffit, car seule la tâche qui publie demande le droit d'écriture.
 
-### Choisir la clé de signature
+### Mettre en place la clé de signature
 
-Android n'accepte une mise à jour que si elle est signée avec **la même clé** que l'application installée.
-
-| | Votre clé de debug actuelle (recommandé) | Une nouvelle clé dédiée |
-|---|---|---|
-| Tablette | Les releases s'installent par-dessus l'application, bibliothèque conservée | Il faut désinstaller une fois : exporter la sauvegarde ZIP, désinstaller, installer, restaurer |
-| Builds de votre PC (`assembleOssDebug`) | S'installent toujours par-dessus une release | Ne s'installent plus par-dessus une release, sauf à les signer avec la nouvelle clé |
-| Sécurité | Clé personnelle, commune à toutes vos applications de debug ; son mot de passe est public (`android`), donc **le fichier seul suffit pour signer à votre place** | Clé réservée à Episteme, avec un vrai mot de passe |
-
-Dans les deux cas, la clé est chiffrée dans les secrets GitHub, mais toute personne qui a le droit d'écrire dans le dépôt peut s'en servir par un workflow. Ne donnez ce droit à personne sans y penser.
-
-Pour plus tard : `apksigner rotate` crée une « lignée » qui prouve que l'ancienne clé autorise la nouvelle, ce qui permet de changer de clé sans désinstaller sur les versions récentes d'Android (13 et plus par défaut). Il faudrait alors adapter le workflow et garder les deux clés.
-
-### Sauvegarder la clé
-
-Sans ce fichier, plus aucune mise à jour n'est possible, et GitHub ne permet pas de relire un secret. Copiez-le sur un support privé (clé USB, gestionnaire de mots de passe), **jamais dans le dépôt** :
+Android n'accepte une mise à jour que si elle est signée avec **la même clé** que l'application installée. Le script garde donc la clé actuelle, celle de debug de votre PC, mais en fait une copie protégée par un vrai mot de passe :
 
 ```powershell
-Copy-Item "$env:USERPROFILE\.android\debug.keystore" "E:\Sauvegarde\episteme-debug.keystore"   # adaptez la destination
+python scripts/release/setup_signing.py
 ```
 
-### Ajouter les 4 secrets
+Avant de le lancer, créez dans KeePassXC une base (*Base de données > Nouvelle*) et un mot de passe fort (*Outils > Générateur de mot de passe*, 16 caractères ou plus, sans accent). Le script ouvre des fenêtres et demande :
 
-`gh auth status` doit afficher le compte `Lypris`. La clé passe directement du fichier à GitHub, sans s'afficher :
+1. le fichier `.kdbx` et son mot de passe maître ;
+2. le mot de passe fort de la clé, deux fois.
 
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.android\debug.keystore")) | gh secret set ANDROID_KEYSTORE_BASE64 -R Lypris/Episteme-2.0
-gh secret set ANDROID_KEYSTORE_PASSWORD -R Lypris/Episteme-2.0 --body "android"
-gh secret set ANDROID_KEY_ALIAS -R Lypris/Episteme-2.0 --body "androiddebugkey"
-gh secret set ANDROID_KEY_PASSWORD -R Lypris/Episteme-2.0 --body "android"
-gh secret list -R Lypris/Episteme-2.0
-```
+Il range la clé et son mot de passe dans l'entrée « Episteme 2.0 - cle de signature Android », les relit pour vérifier la sauvegarde, puis envoie les 4 secrets à GitHub. Aucun mot de passe n'est affiché ni écrit ailleurs. Si l'envoi échoue, relancez le script : il reprend la clé dans KeePassXC.
 
-`android` et `androiddebugkey` sont les valeurs standard de toute clé de debug Android. Avec une clé dédiée, adaptez le chemin et l'alias, et omettez `--body` pour les mots de passe : `gh` les demande sans les afficher.
+À savoir :
+
+- **Copiez le fichier `.kdbx` sur un autre support.** Sans la clé, plus aucune mise à jour n'est possible, et GitHub ne permet pas de relire un secret.
+- L'original, `%USERPROFILE%\.android\debug.keystore`, reste sur le PC pour les builds de debug, avec le mot de passe public `android` : **ce fichier seul suffit pour signer à votre place**, ne le donnez à personne.
+- Toute personne qui a le droit d'écrire dans le dépôt peut se servir de la clé par un workflow.
+- Pour changer de clé un jour sans désinstaller, `apksigner rotate` crée une « lignée » (Android 13 et plus par défaut). Il faudrait adapter le workflow et garder les deux clés.
 
 ### Facultatif : couper « CLA Assistant »
 
@@ -56,12 +42,25 @@ gh workflow disable "CLA Assistant" -R Lypris/Episteme-2.0
 
 ## 2. Pour chaque version
 
+### Le numéro
+
+`1.0.62+001.2` se lit : Episteme **1.0.62**, avec la version **+001** du fork de ShiroiKuma0, et notre **2**<sup>e</sup> version par-dessus. Le dernier chiffre repart à 1 quand la base change.
+
+| Situation | Commande | Résultat |
+|---|---|---|
+| Nos propres changements | `python scripts/release/bump_version.py` | `1.0.62+001.1` → `1.0.62+001.2` |
+| La version +013 du fork vient d'être fusionnée | `python scripts/release/bump_version.py --fork 13` | `1.0.62+001.2` → `1.0.62+013.1` |
+
+Le numéro d'Episteme arrive avec la fusion du fork. Lors de cette fusion, `gradle.properties` est en conflit : gardez le plus grand `FORK_VERSION_CODE` des deux, car Android refuse d'installer un code plus petit.
+
+### Les étapes
+
 1. **Monter la version**, dans la branche de travail :
    ```powershell
    python scripts/release/bump_version.py
    ```
-   Le script ajoute 1 à `BUILD_NUMBER` et à `FORK_VERSION_CODE` (`gradle.properties`) et affiche la nouvelle version.
-2. **Écrire le changelog** : une section `## 1.0.62+003 — AAAA-MM-JJ` en haut de `CHANGELOG-shiroikuma.md`, avec le numéro affiché à l'étape 1. Elle devient le texte de la release.
+   avec `--fork <N>` après une fusion du fork. Le script affiche la nouvelle version.
+2. **Écrire le changelog** : une section `## 1.0.62+001.2 — AAAA-MM-JJ` en haut de `CHANGELOG-shiroikuma.md`, avec le numéro affiché à l'étape 1. Elle devient le texte de la release.
 3. **Fusionner la PR** dans `custom`, une fois ses vérifications au vert.
 4. **Lancer** : [Actions > Release](https://github.com/Lypris/Episteme-2.0/actions/workflows/release.yml) > *Run workflow*, branche `custom`. Cochez *draft* pour relire et essayer l'APK avant de publier.
 
@@ -91,7 +90,7 @@ Ouvrez l'exécution en rouge dans l'onglet Actions ; le message figure en haut d
 | Message | Que faire |
 |---|---|
 | `Missing repository secrets: …` | Ajouter les secrets cités (partie 1). |
-| `the signing key cannot be used` | Mot de passe, alias ou fichier incorrect : refaire les 4 commandes `gh secret set`. |
+| `the signing key cannot be used` | Mot de passe, alias ou fichier incorrect : relancer `python scripts/release/setup_signing.py`. |
 | `The release … already exists` | Cette version est publiée : reprendre à l'étape 1 de la partie 2. |
 | `The tag … already exists` | Publier le brouillon en attente, ou l'abandonner avec `gh release delete "episteme2-<version>" --cleanup-tag -R Lypris/Episteme-2.0`, puis relancer. |
 | `The tag … does not match the version` | Supprimer le tag poussé à la main et utiliser *Run workflow*. |
