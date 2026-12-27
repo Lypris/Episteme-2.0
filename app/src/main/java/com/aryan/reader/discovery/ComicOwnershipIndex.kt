@@ -25,9 +25,24 @@ import java.net.URLDecoder
 import java.text.Normalizer
 import java.util.Locale
 
+// These run several times per book over the whole library (at startup, and again whenever a page
+// turn re-emits it), and compiling a Unicode class costs far more than matching a short name.
+private val combiningMarks = Regex("\\p{M}+")
+private val nonAlphanumerics = Regex("[^\\p{L}\\p{N}]+")
+private val whitespaceRun = Regex("\\s+")
+private val tomePrefix = Regex("^t\\s*(?=[0-9])")
+private val reprintSuffix = Regex("(?<=[0-9])r(19|20)[0-9]{2}$")
+private val numberedTome = Regex("^([0-9]+)([a-z]*|[']*)$")
+private val letteredTome = Regex("[a-z]+[0-9]*[a-z]*")
+private val digitRun = Regex("[0-9]+")
+private val omnibusCode = Regex("^INT\\s*([0-9]+)$", RegexOption.IGNORE_CASE)
+private val comicExtension = Regex("\\.(cbz|cbr|cb7|cbt)$", RegexOption.IGNORE_CASE)
+private val trailingParentheses = Regex("(\\s+\\([^()]*\\))+$")
+private val omnibusName = Regex("\\bint[ée]grale?s?\\b|\\bINT\\s*T?\\d", RegexOption.IGNORE_CASE)
+
 internal fun normalizedSeries(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFD)
-    .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
-    .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    .replace(combiningMarks, "").lowercase(Locale.ROOT)
+    .replace(nonAlphanumerics, " ").trim()
 
 /**
  * The key of a series name: [normalizedSeries], with a trailing article moved to the front so
@@ -43,16 +58,16 @@ private val movedArticle = Regex("^(.+?)\\s*\\((les|la|le|l['’])\\)(\\s+-\\s+.
 
 internal fun normalizedTome(value: String): String? {
     val code = value.trim().lowercase(Locale.ROOT).removePrefix("#")
-        .replace(Regex("^t\\s*(?=[0-9])"), "").replace(Regex("\\s+"), "")
+        .replace(tomePrefix, "").replace(whitespaceRun, "")
         // "3R2024": tome 3, reprinted in 2024.
-        .replace(Regex("(?<=[0-9])r(19|20)[0-9]{2}$"), "")
-    val match = Regex("^([0-9]+)([a-z]*|[']*)$").matchEntire(code)
+        .replace(reprintSuffix, "")
+    val match = numberedTome.matchEntire(code)
     if (match != null) {
         val number = match.groupValues[1].toIntOrNull() ?: return null
         return number.toString() + match.groupValues[2]
     }
-    return code.takeIf { it.matches(Regex("[a-z]+[0-9]*[a-z]*")) }
-        ?.replace(Regex("[0-9]+")) { it.value.trimStart('0').ifEmpty { "0" } }
+    return code.takeIf { it.matches(letteredTome) }
+        ?.replace(digitRun) { it.value.trimStart('0').ifEmpty { "0" } }
 }
 
 internal data class ComicKey(val series: String, val tome: String)
@@ -160,12 +175,12 @@ internal class ComicOwnershipIndex private constructor(
         private fun omnibusTome(book: RecentFileItem, fallback: FilenameComic?): String {
             val number = listOfNotNull(book.title, book.displayName, fallback?.title).firstNotNullOfOrNull {
                 omnibusNumber.find(it)?.groupValues?.get(1)
-            } ?: fallback?.tome?.let { Regex("^INT\\s*([0-9]+)$", RegexOption.IGNORE_CASE).matchEntire(it)?.groupValues?.get(1) }
+            } ?: fallback?.tome?.let { omnibusCode.matchEntire(it)?.groupValues?.get(1) }
             return "INT" + number.orEmpty()
         }
 
         private fun bareName(book: RecentFileItem): String =
-            book.displayName.replace(Regex("\\.(cbz|cbr|cb7|cbt)$", RegexOption.IGNORE_CASE), "")
+            book.displayName.replace(comicExtension, "")
 
         internal fun filename(book: RecentFileItem): FilenameComic? {
             if (book.type !in comicTypes) return null
@@ -186,7 +201,7 @@ internal class ComicOwnershipIndex private constructor(
             return FilenameComic(folder, short.groupValues[1], cleanTitle(short.groupValues[2]))
         }
 
-        private fun cleanTitle(value: String): String = value.replace(Regex("(\\s+\\([^()]*\\))+$"), "").trim()
+        private fun cleanTitle(value: String): String = value.replace(trailingParentheses, "").trim()
 
         /**
          * The series and title(s) a comic without a number goes by: "Series - Title (…)", also
@@ -267,7 +282,6 @@ internal class ComicOwnershipIndex private constructor(
  * volumes, so its books are not.
  */
 internal fun isOmnibus(book: RecentFileItem, series: String): Boolean {
-    val omnibus = Regex("\\bint[ée]grale?s?\\b|\\bINT\\s*T?\\d", RegexOption.IGNORE_CASE)
-    if (omnibus.containsMatchIn(series)) return false
-    return listOfNotNull(book.title, book.displayName).any { omnibus.containsMatchIn(it) }
+    if (omnibusName.containsMatchIn(series)) return false
+    return listOfNotNull(book.title, book.displayName).any { omnibusName.containsMatchIn(it) }
 }

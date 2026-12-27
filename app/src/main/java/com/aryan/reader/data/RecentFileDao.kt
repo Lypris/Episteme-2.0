@@ -133,6 +133,14 @@ interface RecentFileDao {
     @Query("SELECT coverImagePath FROM recent_files WHERE coverImagePath IN (:candidates)")
     suspend fun getReferencedCoverPaths(candidates: List<String>): List<String>
 
+    // shiroikuma fork: covers drawn again from the books of the linked folders.
+    @Query("SELECT * FROM recent_files WHERE isDeleted = 0 AND sourceFolderUri IS NOT NULL AND coverImagePath IN (:paths)")
+    suspend fun getFolderBooksByCoverPaths(paths: List<String>): List<RecentFileEntity>
+
+    /** Nothing else of the row changes, and a cover replaced meanwhile is left alone. */
+    @Query("UPDATE recent_files SET coverImagePath = :newPath, folderCoverMetadataParsed = 1 WHERE bookId = :bookId AND coverImagePath = :oldPath")
+    suspend fun replaceCoverPath(bookId: String, oldPath: String, newPath: String): Int
+
     @Query("SELECT COUNT(*) FROM recent_files")
     suspend fun count(): Int
 

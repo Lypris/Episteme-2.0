@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Density
@@ -220,6 +222,9 @@ private fun sharedWinterSmoothFade(y: Float, inEnd: Float, outStart: Float): Flo
 
 private const val SharedWinterTwoPi = 6.2831855f
 private const val SharedWinterFlakeCount = 38
+
+/** Slow snow gains nothing above some 60 frames a second: 120 and 144 Hz screens skip every other frame, 90 Hz ones none. */
+private const val SharedWinterMinTickNanos = 10_000_000L
 private const val SharedWinterSlideParticleCount = 14
 
 private fun sharedWinterWrapUnit(value: Float): Float {
@@ -307,8 +312,11 @@ internal fun SharedWinterHomeContainer(
             return@LaunchedEffect
         }
         val startNanos = withFrameNanos { it }
+        var lastTickNanos = startNanos
         while (true) {
             val nowNanos = withFrameNanos { it }
+            if (nowNanos - lastTickNanos < SharedWinterMinTickNanos) continue
+            lastTickNanos = nowNanos
             clock.longValue = (nowNanos - startNanos) / 1_000_000L
         }
     }
@@ -379,14 +387,16 @@ internal fun SharedWinterFrosted(
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Box(modifier) {
         content()
+        // The frost never moves, so it is rasterised once into its own offscreen layer. Drawn
+        // together with the ridge below, its hundred-odd needles were re-recorded and re-rasterised
+        // for every card on every frame of the shared clock.
         Box(
             Modifier
                 .matchParentSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithCache {
                     val palette = if (dark) DarkWinterPalette else LightWinterPalette
-                    val outline = shape.createOutline(size, layoutDirection, this)
-                    val clipOutlinePath = outline.toPath()
-                    val cornerRadiusPx = resolveTopCornerRadiusPx(shape, size, this)
+                    val clipOutlinePath = shape.createOutline(size, layoutDirection, this).toPath()
                     val frost = buildCornerFrostDecoration(
                         size = size,
                         amount = baseIntensity.coerceIn(0f, 1f),
@@ -395,24 +405,38 @@ internal fun SharedWinterFrosted(
                         palette = palette,
                         forceHeroCorners = forceHeroCorners,
                     )
+                    onDrawBehind {
+                        if (size.width <= 0f || size.height <= 0f) return@onDrawBehind
+                        drawSharedWinterCornerFrost(
+                            outlinePath = clipOutlinePath,
+                            frost = frost,
+                            palette = palette,
+                            dark = dark,
+                        )
+                    }
+                },
+        )
+        // Only this layer reads the clock. It has its own (unclipped) layer, so a frame re-records
+        // the ridge alone and not the card under it.
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer()
+                .drawWithCache {
+                    val palette = if (dark) DarkWinterPalette else LightWinterPalette
+                    val cornerRadiusPx = resolveTopCornerRadiusPx(shape, size, this)
                     // Reusable Path objects keep the per-frame ridge animation allocation-free.
                     val ridgeCrestPath = Path()
                     val ridgeFillPath = Path()
                     val phase1 = sharedWinterHash(seed, 31) * SharedWinterTwoPi
                     val phase2 = sharedWinterHash(seed, 37) * SharedWinterTwoPi
 
-                    onDrawWithContent {
-                        if (size.width <= 0f || size.height <= 0f) return@onDrawWithContent
+                    onDrawBehind {
+                        if (size.width <= 0f || size.height <= 0f) return@onDrawBehind
                         val cycle = sharedWinterSnowCycleState(
                             seed = seed,
                             elapsedMillis = runtime.clockMillis.value,
                             staticMode = runtime.staticMode,
-                        )
-                        drawSharedWinterCornerFrost(
-                            outlinePath = clipOutlinePath,
-                            frost = frost,
-                            palette = palette,
-                            dark = dark,
                         )
                         drawSharedWinterCyclingRidge(
                             cycle = cycle,

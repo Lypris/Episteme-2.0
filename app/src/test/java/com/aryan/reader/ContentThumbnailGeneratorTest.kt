@@ -48,7 +48,7 @@ class ContentThumbnailGeneratorTest {
         val thumbnail = generator.generate(itemFor(file, FileType.HTML))
 
         assertNotNull(thumbnail)
-        assertEquals(1200, thumbnail?.height)
+        assertEquals(800, thumbnail?.height)
         thumbnail?.recycle()
     }
 

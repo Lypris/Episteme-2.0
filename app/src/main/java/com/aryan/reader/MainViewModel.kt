@@ -2398,6 +2398,8 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
         // Cache sweep does a full-table scan + cacheDir walk; pending-removal
         // cleanup touches Room + files. Both wait for first paint.
         launchPostLibraryReady { sweepOrphanedCache() }
+        // shiroikuma fork: PNG covers cost three times a JPEG to decode while scrolling.
+        launchPostLibraryReady { com.aryan.reader.whitebear.CoverCacheCompactor.run(appContext, recentFilesRepository) }
         cleanupPendingExternalFileRemovals()
         // Last-book auto-restore does a full book parse (EPUB) and navigates
         // to the reader. Still honored, but after the library is ready so

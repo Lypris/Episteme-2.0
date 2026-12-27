@@ -98,6 +98,18 @@ internal fun canStoreEmbeddedCoverDirectly(byteCount: Int, width: Int, height: I
         width in 1..EMBEDDED_COVER_ORIGINAL_MAX_DIMENSION &&
         height in 1..EMBEDDED_COVER_ORIGINAL_MAX_DIMENSION
 
+internal fun isJpeg(bytes: ByteArray): Boolean =
+    bytes.size > 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+
+/** A copy without transparency, which JPEG would turn black. */
+internal fun Bitmap.onWhite(): Bitmap =
+    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { copy ->
+        android.graphics.Canvas(copy).apply {
+            drawColor(android.graphics.Color.WHITE)
+            drawBitmap(this@onWhite, 0f, 0f, null)
+        }
+    }
+
 /** A just-written cover is briefly unreferenced: the file lands before its row is updated. */
 private const val COVER_CACHE_ORPHAN_GRACE_MILLIS = 60L * 60L * 1000L
 
@@ -1436,7 +1448,8 @@ class RecentFilesRepository(
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
 
         val safeExtension = extension.lowercase().takeIf { it in EMBEDDED_COVER_EXTENSIONS } ?: "png"
-        if (canStoreEmbeddedCoverDirectly(bytes.size, bounds.outWidth, bounds.outHeight)) {
+        // shiroikuma fork: every cover ends up a JPEG, the quickest to decode while scrolling.
+        if (isJpeg(bytes) && canStoreEmbeddedCoverDirectly(bytes.size, bounds.outWidth, bounds.outHeight)) {
             return@withContext saveEmbeddedCoverBytesToCache(bytes, uri, safeExtension, previousPath)
         }
 
@@ -1460,12 +1473,17 @@ class RecentFilesRepository(
         ) ?: return@withContext null
 
         try {
-            return@withContext saveCoverBitmapToCache(
-                bitmap = decoded,
-                uri = uri,
-                previousPath = previousPath,
-                maxDimension = EMBEDDED_COVER_REENCODE_MAX_DIMENSION,
-            )
+            val opaque = decoded.onWhite()
+            try {
+                return@withContext saveCoverBitmapToCache(
+                    bitmap = opaque,
+                    uri = uri,
+                    previousPath = previousPath,
+                    maxDimension = EMBEDDED_COVER_REENCODE_MAX_DIMENSION,
+                )
+            } finally {
+                opaque.recycle()
+            }
         } finally {
             decoded.recycle()
         }
@@ -1538,6 +1556,28 @@ class RecentFilesRepository(
         }
         if (deleted > 0) Timber.i("Pruned $deleted orphaned cover files")
         deleted
+    }
+
+    /** shiroikuma fork: the books of the linked folders that show one of [files]. */
+    suspend fun folderBooksShowing(files: List<File>): List<RecentFileItem> = withContext(Dispatchers.IO) {
+        files.chunked(COVER_CACHE_PATH_QUERY_BATCH).flatMap { batch ->
+            recentFileDao.getFolderBooksByCoverPaths(batch.map { it.absolutePath }).map { it.toRecentFileItem() }
+        }
+    }
+
+    /**
+     * shiroikuma fork: the books take their new covers together, so the library is read again once,
+     * and only then do the old files go: whatever happens, every book has a cover.
+     */
+    suspend fun replaceCovers(newPaths: Map<RecentFileItem, String>): Int = withContext(Dispatchers.IO) {
+        if (newPaths.isEmpty()) return@withContext 0
+        val replaced = database.withTransaction {
+            newPaths.filter { (item, path) ->
+                recentFileDao.replaceCoverPath(item.bookId, item.coverImagePath.orEmpty(), path) > 0
+            }
+        }
+        newPaths.forEach { (item, path) -> deleteCoverCacheEntry(if (item in replaced) item.coverImagePath else path) }
+        replaced.size
     }
 
     private fun deleteCachedCover(filePath: String): Boolean {

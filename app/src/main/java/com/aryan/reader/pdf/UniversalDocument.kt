@@ -156,13 +156,15 @@ object DocumentFactory {
             }
             PptxDocumentWrapper(cacheFile, deleteOnClose = true)
         } else if (type in COMIC_ARCHIVE_FILE_TYPES) {
-            val cacheFile = File(context.cacheDir, "temp_comic_${System.currentTimeMillis()}.${type.name.lowercase()}")
-            withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    cacheFile.outputStream().use { output -> input.copyTo(output) }
+            withContext(Dispatchers.IO) { ArchiveDocumentWrapper.openInPlace(context, uri) } ?: run {
+                val cacheFile = File(context.cacheDir, "temp_comic_${System.currentTimeMillis()}.${type.name.lowercase()}")
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        cacheFile.outputStream().use { output -> input.copyTo(output) }
+                    }
                 }
+                ArchiveDocumentWrapper(cacheFile)
             }
-            ArchiveDocumentWrapper(cacheFile)
         } else {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw Exception("Failed to open PDF")
             try {
@@ -652,33 +654,30 @@ class DummyTextPage : ReaderTextPage {
     override fun close() {}
 }
 
-class ArchiveDocumentWrapper(private val file: File) : ReaderDocument {
+class ArchiveDocumentWrapper private constructor(
+    /** The private copy to read, deleted on [close]; null when the user's own file is read in place. */
+    private val file: File?,
+    private var zipFile: ZipFile?,
+) : ReaderDocument {
+    constructor(file: File) : this(file, null)
+
     private val imageEntries = mutableListOf<String>()
-    private var zipFile: ZipFile? = null
     private var extractedDir: File? = null
 
     init {
         // Try reading as ZIP first for instant O(1) random access (Handles .cbz efficiently)
-        try {
-            val zf = ZipFile(file)
-            val entries = zf.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                if (!entry.isDirectory && entry.name.matches(Regex(".*\\.(jpg|jpeg|png|webp|bmp|jxl)$", RegexOption.IGNORE_CASE))) {
-                    imageEntries.add(entry.name)
-                }
+        zipFile?.let { imageEntries.addAll(pageNames(it)) }
+        if (zipFile == null && file != null) {
+            try {
+                val zf = ZipFile(file)
+                imageEntries.addAll(pageNames(zf))
+                if (imageEntries.isNotEmpty()) zipFile = zf else zf.close()
+            } catch (_: Exception) {
+                zipFile = null
             }
-            if (imageEntries.isNotEmpty()) {
-                zipFile = zf
-                imageEntries.sortWith(::compareNatural)
-            } else {
-                zf.close()
-            }
-        } catch (_: Exception) {
-            zipFile = null
         }
 
-        if (zipFile == null) {
+        if (zipFile == null && file != null) {
             imageEntries.clear()
             extractedDir = File(file.parentFile, "extracted_${file.name}_${System.currentTimeMillis()}")
             extractedDir?.mkdirs()
@@ -702,7 +701,7 @@ class ArchiveDocumentWrapper(private val file: File) : ReaderDocument {
                     if (entry == 0L) break
 
                     val path = ArchiveEntry.pathnameUtf8(entry)
-                    if (path != null && path.matches(Regex(".*\\.(jpg|jpeg|png|webp|bmp|jxl)$", RegexOption.IGNORE_CASE))) {
+                    if (path != null && path.matches(PAGE_NAME)) {
                         val extractedFile = File(extractedDir, UUID.randomUUID().toString() + ".img")
                         tempEntries.add(Pair(path, extractedFile))
 
@@ -771,12 +770,55 @@ class ArchiveDocumentWrapper(private val file: File) : ReaderDocument {
         if (imageBytes != null && imageBytes!!.isNotEmpty()) com.aryan.reader.whitebear.comicPageFor(imageBytes!!) else null
     }
 
+    /** Reads the image header alone: the first opening measures every page of the album. */
+    override suspend fun getPageAspectRatio(pageIndex: Int): Float? {
+        val name = imageEntries.getOrNull(pageIndex) ?: return null
+        val size = withContext(Dispatchers.IO) {
+            runCatching {
+                val zip = zipFile
+                val input = if (zip != null) zip.getInputStream(zip.getEntry(name)) else File(name).inputStream()
+                input.use(com.aryan.reader.whitebear.ComicResolutions::decodeBounds)
+            }.getOrNull()
+        } ?: return super.getPageAspectRatio(pageIndex)
+        return size.first.toFloat() / size.second
+    }
+
     override suspend fun getTableOfContents() = emptyList<Bookmark>()
 
     override fun close() {
         try { zipFile?.close() } catch (_: Exception) {}
         try { extractedDir?.deleteRecursively() } catch (_: Exception) {}
-        try { file.delete() } catch (_: Exception) {}
+        try { file?.delete() } catch (_: Exception) {}
+    }
+
+    companion object {
+        private val PAGE_NAME = Regex(".*\\.(jpg|jpeg|png|webp|bmp|jxl)$", RegexOption.IGNORE_CASE)
+
+        private fun pageNames(zip: ZipFile): List<String> =
+            zip.entries().asSequence().filter { !it.isDirectory && it.name.matches(PAGE_NAME) }
+                .map { it.name }.toList().sortedWith(::compareNatural)
+
+        /**
+         * Opens a ZIP comic where it is stored, through its descriptor, without copying it first: an
+         * album weighs hundreds of megabytes. Null when that can't be done (another archive format, a
+         * provider that only streams), and the caller then works on a copy.
+         */
+        internal fun openInPlace(context: Context, uri: Uri): ArchiveDocumentWrapper? = try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                // ZipFile opens the path itself, so it outlives the descriptor.
+                readInPlace("/proc/self/fd/${descriptor.fd}")
+            }
+        } catch (e: Exception) {
+            Timber.d(e, "Comic not readable in place, copying it")
+            null
+        }
+
+        /** Null for a ZIP without pages; throws when [path] isn't a ZIP. */
+        internal fun readInPlace(path: String): ArchiveDocumentWrapper? {
+            val zip = ZipFile(path)
+            return ArchiveDocumentWrapper(null, zip).takeIf { it.imageEntries.isNotEmpty() }
+                ?: null.also { zip.close() }
+        }
     }
 }
 
@@ -818,6 +860,15 @@ internal object ArchiveSupport {
 }
 
 class ArchivePageWrapper(imageBytes: ByteArray) : ReaderPage {
+    // JPEG decodes a small region cheaply. WebP and PNG decode most of the page for any region, so
+    // the tiles of a zoomed page, a dozen of them, are cut from one decoded page instead.
+    private val hasCheapRegions = imageBytes.size > 2 &&
+        imageBytes[0] == 0xFF.toByte() && imageBytes[1] == 0xD8.toByte()
+    private val wholePageLock = Any()
+    private var wholePage: Bitmap? = null
+    private var wholePageSampleSize = 0
+    private var closed = false
+
     private val decoder = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             BitmapRegionDecoder.newInstance(imageBytes, 0, imageBytes.size)
@@ -877,6 +928,9 @@ class ArchivePageWrapper(imageBytes: ByteArray) : ReaderPage {
             inSampleSize = sampleSize
         }
 
+        val isTile = rect.width().toLong() * rect.height() * TILE_SHARE < originalWidth.toLong() * originalHeight
+        if (isTile && !hasCheapRegions && drawFromWholePage(bitmap, startX, startY, drawSizeX, drawSizeY, options)) return
+
         val region = try {
             decoder.decodeRegion(rect, options)
         } catch (_: Exception) {
@@ -893,11 +947,47 @@ class ArchivePageWrapper(imageBytes: ByteArray) : ReaderPage {
 
             val destRect = RectF(destLeft, destTop, destRight, destBottom)
 
-            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+            // No DITHER_FLAG: between two 8-bit bitmaps it has nothing to dither, and it takes Skia off
+            // its fast scaler, which made a page four times slower to draw.
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
             canvas.drawBitmap(region, null, destRect, paint)
             region.recycle()
         }
+    }
+
+    /** Draws a tile from the page decoded whole, which is kept until [close]. False when it can't be held. */
+    private fun drawFromWholePage(
+        tile: Bitmap,
+        startX: Int,
+        startY: Int,
+        drawSizeX: Int,
+        drawSizeY: Int,
+        options: BitmapFactory.Options,
+    ): Boolean = synchronized(wholePageLock) {
+        if (closed || decoder == null) return false
+        val sampleSize = options.inSampleSize
+        if (originalWidth.toLong() * originalHeight / (sampleSize * sampleSize) > MAX_WHOLE_PAGE_PIXELS) return false
+        val page = wholePage?.takeIf { wholePageSampleSize <= sampleSize } ?: try {
+            decoder.decodeRegion(Rect(0, 0, originalWidth, originalHeight), options)
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        } ?: return false
+        if (page !== wholePage) {
+            wholePage?.recycle()
+            wholePage = page
+            wholePageSampleSize = sampleSize
+        }
+        val dest = RectF(
+            startX.toFloat(),
+            startY.toFloat(),
+            (startX + drawSizeX).toFloat(),
+            (startY + drawSizeY).toFloat(),
+        )
+        Canvas(tile).drawBitmap(page, null, dest, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        return true
     }
 
     override suspend fun mapRectToDevice(startX: Int, startY: Int, sizeX: Int, sizeY: Int, rotate: Int, coords: RectF): Rect {
@@ -922,7 +1012,20 @@ class ArchivePageWrapper(imageBytes: ByteArray) : ReaderPage {
     override fun getNativePointer() = 0L
 
     override fun close() {
+        synchronized(wholePageLock) {
+            closed = true
+            wholePage?.recycle()
+            wholePage = null
+        }
         decoder?.recycle()
+    }
+
+    private companion object {
+        /** A region under a sixth of the page is a tile, one of many; a larger one (a comic panel) comes alone. */
+        const val TILE_SHARE = 6
+
+        /** 24 megapixels, 96 MB: a larger scan keeps decoding tile by tile. */
+        const val MAX_WHOLE_PAGE_PIXELS = 24_000_000L
     }
 }
 

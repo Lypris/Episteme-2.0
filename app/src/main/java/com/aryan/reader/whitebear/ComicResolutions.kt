@@ -277,7 +277,7 @@ object ComicResolutions {
     }
 
     /** Reads only the image header (the whole page for JPEG XL, which BitmapFactory can't read). */
-    private fun decodeBounds(input: InputStream): Pair<Int, Int>? {
+    internal fun decodeBounds(input: InputStream): Pair<Int, Int>? {
         val buffered = input.buffered(64 * 1024)
         buffered.mark(JxlImages.SIGNATURE_LENGTH)
         val head = ByteArray(JxlImages.SIGNATURE_LENGTH)
