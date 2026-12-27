@@ -19,7 +19,10 @@
  */
 package com.aryan.reader.comics.journal
 
-import androidx.compose.foundation.BorderStroke
+import com.aryan.reader.shared.ui.ink.inkFrame
+import com.aryan.reader.shared.ui.ink.InkCaption
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,7 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.LinearProgressIndicator
+import com.aryan.reader.shared.ui.ink.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,12 +59,13 @@ internal fun ReadingJournalCard(onOpen: () -> Unit, modifier: Modifier = Modifie
         onClick = onOpen,
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        // The border keeps the card visible where the theme's surfaces are all black.
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = inkFrame(),
         modifier = modifier.fillMaxWidth().testTag("ReadingJournalCard"),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.comics_journal_title), style = MaterialTheme.typography.titleMedium)
+            // The caption hangs from the panel's corner.
+            InkCaption(stringResource(R.string.comics_journal_title), Modifier.offset((-16).dp, (-16).dp),
+                shape = MaterialTheme.shapes.large.copy(topEnd = CornerSize(0.dp), bottomStart = CornerSize(0.dp)))
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text(durationText(summary.weekMs), style = MaterialTheme.typography.headlineSmall)

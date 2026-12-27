@@ -1,8 +1,11 @@
+<!-- Drawn by scripts/ink-icons/generate.py -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path android:fillColor="@android:color/black"
-        android:pathData="M4,21V19H20v2H4Zm8-4L7,12l1.4-1.4L11,13.2V3h2V13.2l2.6-2.6L17,12l-5,5Z"/>
+    android:viewportWidth="960"
+    android:viewportHeight="960"
+    android:tint="?attr/colorControlNormal">
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M458 85l15-7 8-1 9 1 14 7 11 13 3 8 0 77 9 73 9 126-3 71-11 51 125-93 52-32 7-2 8 2 8 8 2 7-4 11-52 53-74 95-80 87-17 14-21 5-22-5-17-14-84-97-51-64-36-38-33-30-5-8-3-17 3-17 5-7 14-11 17-4 17 4 36 26 47 41 60 54 35 39-36-255 0-19 5-47 20-92zM255 763l51-1 48 2 80 11 69 6 114 3 129 9 82-1 8 2 6 5 4 11-4 12-6 5-84 24-40 7-78 7-94 2-108 7-56 0-52-4-75-11-34-3-50-1-12-2-31 2-8-1-15-7-10-13-4-16 4-16 4-7 6-6 15-7 44-8z"/>
 </vector>

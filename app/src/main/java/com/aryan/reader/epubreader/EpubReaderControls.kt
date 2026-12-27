@@ -894,25 +894,25 @@ fun CustomizeToolsSheet(
 private fun ToolPreviewIcon(tool: ReaderTool, isSliderActive: Boolean = false) {
     val title = stringResource(tool.titleRes)
     when (tool) {
-        ReaderTool.DICTIONARY -> Icon(painterResource(id = R.drawable.apps), contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.THEME -> Icon(painterResource(id = R.drawable.palette), contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.BRIGHTNESS -> Icon(painterResource(id = R.drawable.contrast), contentDescription = title, modifier = Modifier.size(20.dp))
+        ReaderTool.DICTIONARY -> Icon(com.aryan.reader.shared.ui.InkIcons.OpenOutside, contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.THEME -> Icon(painterResource(id = R.drawable.palette), contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.BRIGHTNESS -> Icon(painterResource(id = R.drawable.contrast), contentDescription = title, modifier = Modifier.size(24.dp))
         ReaderTool.SLIDER -> Icon(
             painterResource(id = R.drawable.slider),
             contentDescription = title,
             modifier = Modifier.size(20.dp),
             tint = if (isSliderActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
         )
-        ReaderTool.TOC -> Icon(Icons.Default.Menu, contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.FORMAT -> Icon(painterResource(id = R.drawable.format_size), contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.SEARCH -> Icon(Icons.Default.Search, contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.AI_FEATURES -> Icon(painterResource(id = R.drawable.ai), contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.TTS_CONTROLS -> Icon(painterResource(id = R.drawable.text_to_speech), contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.BOOK_REPLACEMENTS -> Icon(painterResource(id = R.drawable.text_fields), contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.FILE_INFO -> Icon(Icons.Default.Info, contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.SCREEN_ORIENTATION -> Icon(Icons.Default.ScreenRotation, contentDescription = title, modifier = Modifier.size(20.dp))
-        ReaderTool.PERCEPTION_LINES -> Icon(SharedReaderIcons.PerceptionLines, contentDescription = title, modifier = Modifier.size(20.dp))
-        else -> Icon(Icons.Default.MoreVert, contentDescription = title, modifier = Modifier.size(20.dp))
+        ReaderTool.TOC -> Icon(com.aryan.reader.shared.ui.InkIcons.Sidebar, contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.FORMAT -> Icon(painterResource(id = R.drawable.format_size), contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.SEARCH -> Icon(Icons.Default.Search, contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.AI_FEATURES -> Icon(painterResource(id = R.drawable.ai), contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.TTS_CONTROLS -> Icon(painterResource(id = R.drawable.text_to_speech), contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.BOOK_REPLACEMENTS -> Icon(painterResource(id = R.drawable.text_fields), contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.FILE_INFO -> Icon(com.aryan.reader.shared.ui.InkIcons.PageInfo, contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.SCREEN_ORIENTATION -> Icon(Icons.Default.ScreenRotation, contentDescription = title, modifier = Modifier.size(24.dp))
+        ReaderTool.PERCEPTION_LINES -> Icon(SharedReaderIcons.PerceptionLines, contentDescription = title, modifier = Modifier.size(24.dp))
+        else -> Icon(Icons.Default.MoreVert, contentDescription = title, modifier = Modifier.size(24.dp))
     }
 }
 

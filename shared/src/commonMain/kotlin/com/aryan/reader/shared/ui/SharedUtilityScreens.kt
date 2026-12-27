@@ -46,7 +46,7 @@ import androidx.compose.material.icons.filled.TextFields
 import com.aryan.reader.shared.ui.whitebear.AlertDialog
 import com.aryan.reader.shared.ui.whitebear.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
+import com.aryan.reader.shared.ui.ink.Card
 import androidx.compose.material3.CardDefaults
 import com.aryan.reader.shared.ui.whitebear.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,7 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
-import androidx.compose.material3.OutlinedCard
+import com.aryan.reader.shared.ui.ink.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Scaffold

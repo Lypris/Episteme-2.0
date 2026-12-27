@@ -1,3 +1,4 @@
+<!-- Drawn by scripts/ink-icons/generate.py -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -6,5 +7,5 @@
     android:tint="?attr/colorControlNormal">
   <path
       android:fillColor="@android:color/white"
-      android:pathData="M200,520L200,440L760,440L760,520L200,520Z"/>
+      android:pathData="M310 430l46 2 85 9 176 6 84 6 128 1 7 2 6 5 4 11-4 11-10 7-123 31-76 9-112 0-163 10-31-2-119-17-95-5-15-7-10-13-3-8 0-16 7-15 6-6 15-7 101-12z"/>
 </vector>

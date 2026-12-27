@@ -1418,11 +1418,11 @@ private fun FontChoices(
     onSelect: (AppFontPreference) -> Unit
 ) {
     val resources = LocalContext.current.resources
-    val systemLabel = stringResource(R.string.wb_lang_system)
+    val systemLabel = stringResource(R.string.app_font_system)
     fun labelOf(id: Int) = resources.getString(id)
     val choices = remember(customFonts, systemLabel) {
         buildList {
-            add(FontChoice(labelOf(R.string.wb_lang_system), AppFontPreference.System, null))
+            add(FontChoice(systemLabel, AppFontPreference.System, null))
             add(FontChoice(labelOf(R.string.wb_ui_059), AppFontPreference.Serif, FontFamily.Serif))
             add(FontChoice(labelOf(R.string.wb_ui_060), AppFontPreference.SansSerif, FontFamily.SansSerif))
             add(FontChoice(labelOf(R.string.wb_ui_061), AppFontPreference.Monospace, FontFamily.Monospace))

@@ -19,7 +19,13 @@
  */
 package com.aryan.reader
 
-import androidx.compose.foundation.BorderStroke
+import com.aryan.reader.shared.ui.ink.LinearProgressIndicator
+import com.aryan.reader.shared.ui.whitebear.OutlinedButton
+import com.aryan.reader.shared.ui.whitebear.Button
+import com.aryan.reader.shared.ui.ink.inkPicture
+import com.aryan.reader.shared.ui.ink.inkFrame
+import com.aryan.reader.shared.ui.ink.InkLineWidth
+import com.aryan.reader.shared.ui.ink.InkCaption
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -40,7 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -51,7 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
-import androidx.compose.foundation.shape.CornerSize
 import com.aryan.reader.data.RecentFileItem
 import com.aryan.reader.shared.ui.whitebear.WhiteBearWinterFrost
 import com.aryan.reader.shared.ui.whitebear.WhiteBearWinterScene
@@ -177,7 +181,7 @@ private fun Shortcut(label: Int, icon: ImageVector? = null, enabled: Boolean = t
 
 @Composable
 private fun SectionTitle(title: Int) {
-    Text(stringResource(title), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
+    InkCaption(stringResource(title), Modifier.padding(horizontal = 16.dp))
 }
 
 /** The last book read, large: one tap goes back to it. */
@@ -189,12 +193,12 @@ private fun ResumeCard(book: RecentFileItem, onOpen: () -> Unit) {
         onClick = onOpen,
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        // The border keeps the card visible where the theme's surfaces are all black.
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        // The big panel of the page.
+        border = inkFrame(),
         modifier = Modifier.fillMaxWidth().testTag("DashboardResumeCard"),
     ) {
         Row(Modifier.padding(16.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            ThemedBookCover(book, Modifier.width(TILE_WIDTH).aspectRatio(COVER_RATIO).clip(MaterialTheme.shapes.small))
+            ThemedBookCover(book, Modifier.width(TILE_WIDTH).aspectRatio(COVER_RATIO).inkPicture())
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(caption.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (caption.subtitle.isNotEmpty()) {
@@ -233,7 +237,7 @@ private fun CoverRow(books: List<RecentFileItem>, progress: Boolean, onOpen: (Re
     }
 }
 
-/** A rounded cover with its caption, and the progress drawn over the foot of the cover. */
+/** A framed cover with its caption, and the progress drawn over the foot of the cover. */
 @Composable
 private fun CoverTile(book: RecentFileItem, progress: Boolean, onOpen: () -> Unit) {
     val caption = remember(book) { dashboardCaption(book) }
@@ -242,18 +246,19 @@ private fun CoverTile(book: RecentFileItem, progress: Boolean, onOpen: () -> Uni
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(COVER_RATIO)) {
             WhiteBearWinterFrost(book.bookId.hashCode(), Modifier.fillMaxSize(), MaterialTheme.shapes.small) {
-                ThemedBookCover(book, Modifier.fillMaxSize().clip(MaterialTheme.shapes.small))
+                ThemedBookCover(book, Modifier.fillMaxSize().inkPicture())
             }
             if (progress) {
                 val percent = (book.progressPercentage ?: 0f).coerceIn(0f, 100f)
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                    Surface(Modifier.align(Alignment.End).padding(4.dp), shape = MaterialTheme.shapes.extraSmall,
-                        color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White) {
+                // Inside the cover's own corners.
+                Column(Modifier.matchParentSize().clip(MaterialTheme.shapes.small), verticalArrangement = Arrangement.Bottom) {
+                    Surface(Modifier.align(Alignment.End).padding(end = 5.dp, bottom = 5.dp), color = MaterialTheme.colorScheme.background,
+                        contentColor = MaterialTheme.colorScheme.onBackground, border = inkFrame(InkLineWidth),
+                        shape = MaterialTheme.shapes.extraSmall) {
                         Text(stringResource(R.string.dashboard_progress, percent.roundToInt()),
                             Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
                     }
-                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth()
-                        .clip(MaterialTheme.shapes.small.copy(topStart = CornerSize(0.dp), topEnd = CornerSize(0.dp))))
+                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
                 }
             }
         }

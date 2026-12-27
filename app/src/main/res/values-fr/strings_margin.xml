@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comics_margin_page">Planche %1$d</string>
+    <string name="comics_margin_left">encore %1$d</string>
+    <string name="comics_margin_left_time">encore %1$d, %2$s</string>
+    <plurals name="comics_margin_time_minutes">
+        <item quantity="one">environ une minute</item>
+        <item quantity="many">environ %1$d minutes</item>
+        <item quantity="other">environ %1$d minutes</item>
+    </plurals>
+    <string name="comics_margin_time_10">une dizaine de minutes</string>
+    <string name="comics_margin_time_15">un quart d\'heure</string>
+    <string name="comics_margin_time_20">une vingtaine de minutes</string>
+    <string name="comics_margin_time_30">une demi-heure</string>
+    <string name="comics_margin_time_40">une quarantaine de minutes</string>
+    <string name="comics_margin_time_50">une cinquantaine de minutes</string>
+    <string name="comics_margin_time_60">environ une heure</string>
+    <plurals name="comics_margin_time_hours">
+        <item quantity="one">environ une heure</item>
+        <item quantity="many">environ %1$d heures</item>
+        <item quantity="other">environ %1$d heures</item>
+    </plurals>
+    <string name="comics_margin_time_hours_minutes">environ %1$d h %2$02d</string>
+    <string name="comics_margin_panels">Cases</string>
+    <string name="comics_margin_image">Image</string>
+    <string name="comics_margin_keep">Garder</string>
+    <string name="comics_margin_kept">Gardée</string>
+    <string name="comics_margin_tools">Outils</string>
+    <string name="comics_margin_rail">Pages de l\'album</string>
+    <string name="comics_margin_back_to">Revenir à la planche %1$d</string>
+</resources>

@@ -116,8 +116,8 @@ internal fun whiteBearThemeColor(slot: WhiteBearSlot, scheme: ColorScheme): Colo
     WhiteBearSlot.SELECTION_TEXT -> scheme.onSecondaryContainer
     WhiteBearSlot.TEXT, WhiteBearSlot.MENU_LABEL -> scheme.onSurface
     WhiteBearSlot.TEXT_SECONDARY, WhiteBearSlot.NOTE -> scheme.onSurfaceVariant
-    WhiteBearSlot.BORDER, WhiteBearSlot.DIALOG_FRAME, WhiteBearSlot.SHEET_FRAME, WhiteBearSlot.MENU_FRAME,
-    WhiteBearSlot.SWITCH_OFF, WhiteBearSlot.FILTER_OFF -> scheme.outline
+    WhiteBearSlot.DIALOG_FRAME, WhiteBearSlot.SHEET_FRAME, WhiteBearSlot.MENU_FRAME -> scheme.onSurface
+    WhiteBearSlot.BORDER, WhiteBearSlot.SWITCH_OFF, WhiteBearSlot.FILTER_OFF -> scheme.outline
     WhiteBearSlot.DIVIDER -> scheme.outlineVariant
     WhiteBearSlot.MENU_DELETE, WhiteBearSlot.WARNING, WhiteBearSlot.SECTION_WARNING -> scheme.error
     WhiteBearSlot.FILTER_UNREAD, WhiteBearSlot.FILTER_TYPE, WhiteBearSlot.FILTER_TAG,

@@ -90,6 +90,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -133,6 +134,7 @@ import com.aryan.reader.shared.pdf.finitePdfZoomValue
 import com.aryan.reader.shared.pdf.PDF_MAX_ZOOM_SCALE
 import com.aryan.reader.shared.pdf.pdfVerticalDoubleTapTargetScale
 import com.aryan.reader.shared.pdf.pdfVerticalPageGapDp
+import com.aryan.reader.comics.paper.LocalComicPaper
 import com.aryan.reader.shared.pdf.sharedPdfInkSamplesForChange
 import com.aryan.reader.shared.pdf.sharedPdfInkEventTimeOrigin
 import com.aryan.reader.shared.pdf.sharedPdfIsEraserOverride
@@ -1960,7 +1962,10 @@ internal fun PdfVerticalReader(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (showPageGap) Color.Transparent else verticalPageBackgroundColor)
+                .background(
+                    LocalComicPaper.current?.background(state.currentPage)
+                        ?: if (showPageGap) Color.Transparent else verticalPageBackgroundColor
+                )
                 // Touchpads send scroll events rather than press-and-drag changes.
                 // The custom PDF camera handles the latter itself, so explicitly
                 // translate wheel/trackpad deltas into bounded vertical panning.
@@ -3294,7 +3299,8 @@ internal fun PdfVerticalReader(
                                             )
                                         )
                                         .background(
-                                            MaterialTheme.colorScheme.surfaceVariant
+                                            LocalComicPaper.current?.gap(page.index)
+                                                ?: SolidColor(MaterialTheme.colorScheme.surfaceVariant)
                                         ))
                             }
                         }

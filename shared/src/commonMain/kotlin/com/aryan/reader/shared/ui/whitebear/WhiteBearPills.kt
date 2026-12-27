@@ -11,7 +11,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.triStateToggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.aryan.reader.shared.ui.ink.InkFrameWidth
+import com.aryan.reader.shared.ui.ink.inkColor
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonElevation
@@ -38,12 +39,13 @@ import androidx.compose.ui.unit.dp
  * The black-yellow pill and switch of every 白い熊 app (black-yellow-theme skill; numbers copied
  * from 自由作業盤 `Pills.kt` and 音楽 `SkSwitch.kt`).
  *
- * **Never filled.** The MAIN action of a block is a thick 3 dp frame with bold text ([Button]);
+ * **Never filled** in that theme. Under any other the pills are ink caption boxes, see `ink`. The MAIN action of a block is a thick 3 dp frame with bold text ([Button]);
  * every other action — what Material calls an outlined or a text button — is a thin 1.25 dp
  * frame with normal text. All three are drop-in replacements: a file in this package gets them
  * by importing these instead of Material's — in the app and in the shared screens alike. A caller's `colors` lends its colour to frame and text.
  */
-private val PILL_SHAPE = RoundedCornerShape(percent = 50)
+/** The switch is a pill, and so are the buttons of the black-yellow theme. */
+private val PILL_SHAPE = androidx.compose.foundation.shape.CircleShape
 private val PILL_STROKE_MAIN = 3.dp
 private val PILL_STROKE = 1.25.dp
 private const val DISABLED_ALPHA = 0.38f
@@ -54,7 +56,7 @@ fun Button(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    @Suppress("UNUSED_PARAMETER") shape: Shape = PILL_SHAPE,
+    @Suppress("UNUSED_PARAMETER") shape: Shape? = null,
     colors: ButtonColors? = null,
     @Suppress("UNUSED_PARAMETER") elevation: ButtonElevation? = null,
     @Suppress("UNUSED_PARAMETER") border: BorderStroke? = null,
@@ -69,7 +71,7 @@ fun OutlinedButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    @Suppress("UNUSED_PARAMETER") shape: Shape = PILL_SHAPE,
+    @Suppress("UNUSED_PARAMETER") shape: Shape? = null,
     colors: ButtonColors? = null,
     @Suppress("UNUSED_PARAMETER") elevation: ButtonElevation? = null,
     @Suppress("UNUSED_PARAMETER") border: BorderStroke? = null,
@@ -84,7 +86,7 @@ fun TextButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    @Suppress("UNUSED_PARAMETER") shape: Shape = PILL_SHAPE,
+    @Suppress("UNUSED_PARAMETER") shape: Shape? = null,
     colors: ButtonColors? = null,
     @Suppress("UNUSED_PARAMETER") elevation: ButtonElevation? = null,
     @Suppress("UNUSED_PARAMETER") border: BorderStroke? = null,
@@ -99,7 +101,7 @@ fun FilledTonalButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    @Suppress("UNUSED_PARAMETER") shape: Shape = PILL_SHAPE,
+    @Suppress("UNUSED_PARAMETER") shape: Shape? = null,
     colors: ButtonColors? = null,
     @Suppress("UNUSED_PARAMETER") elevation: ButtonElevation? = null,
     @Suppress("UNUSED_PARAMETER") border: BorderStroke? = null,
@@ -135,21 +137,27 @@ private fun Pill(
     val items = LocalWhiteBearItemColors.current
     // A caller's own colour (a destructive red) goes to frame and label alike; otherwise each
     // takes its own role.
-    val frame = accent ?: items.buttonFrame.orElse(MaterialTheme.colorScheme.primary)
-    val label = accent ?: items.buttonText.orElse(MaterialTheme.colorScheme.primary)
+    // Without the black-yellow theme a button is a caption box: ink on paper, and the main one is
+    // filled with the theme's accent container.
+    val scheme = MaterialTheme.colorScheme
+    val inked = items.buttonFrame == Color.Unspecified
+    val filled = inked && main && (accent == null || accent == scheme.primary)
+    val lent = accent?.takeUnless { inked && it == scheme.primary }
+    val frame = lent ?: items.buttonFrame.orElse(inkColor)
+    val label = lent ?: items.buttonText.orElse(if (filled) scheme.onPrimaryContainer else inkColor)
     val ink = if (enabled) frame else frame.copy(alpha = DISABLED_ALPHA)
     androidx.compose.material3.OutlinedButton(
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
-        shape = PILL_SHAPE,
+        shape = if (inked) MaterialTheme.shapes.small else PILL_SHAPE,
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = Color.Transparent,
+            containerColor = if (filled) scheme.primaryContainer else Color.Transparent,
             contentColor = label,
             disabledContainerColor = Color.Transparent,
             disabledContentColor = label.copy(alpha = DISABLED_ALPHA),
         ),
-        border = BorderStroke(if (main) PILL_STROKE_MAIN else PILL_STROKE, ink),
+        border = BorderStroke(if (!main) PILL_STROKE else if (inked) InkFrameWidth else PILL_STROKE_MAIN, ink),
         contentPadding = contentPadding,
     ) {
         if (main) {
@@ -331,7 +339,7 @@ private fun Modifier.whiteBearTriStateToggleable(
     state: androidx.compose.ui.state.ToggleableState,
     enabled: Boolean,
     onClick: () -> Unit,
-): Modifier = clip(RoundedCornerShape(percent = 50)).then(
+): Modifier = clip(PILL_SHAPE).then(
     Modifier.triStateToggleable(state = state, enabled = enabled, role = Role.Checkbox, onClick = onClick)
 )
 

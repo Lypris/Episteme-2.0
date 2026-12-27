@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,9 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -77,15 +75,6 @@ import com.aryan.reader.shared.ui.whitebear.ModalBottomSheet
 import com.aryan.reader.shared.ui.whitebear.OutlinedButton
 
 private const val COVER_RATIO = 0.74f
-
-/** Material's "star border", absent from the icons the app carries. */
-private val EmptyStar: ImageVector by lazy {
-    ImageVector.Builder("EmptyStar", 24.dp, 24.dp, 24f, 24f).addPath(
-        addPathNodes("M22,9.24l-7.19,-0.62L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21 12,17.27 18.18,21l-1.63,-7.03L22,9.24z" +
-            "M12,15.4l-3.76,2.27 1,-4.28 -3.32,-2.88 4.38,-0.38L12,6.1l1.71,4.04 4.38,0.38 -3.32,2.88 1,4.28L12,15.4z"),
-        fill = SolidColor(Color.Black),
-    ).build()
-}
 
 /**
  * Shown when the reader reaches the end of [book]: the time it took, a rating, and what to do next.
@@ -193,7 +182,7 @@ private fun Rating(bookId: String) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        if (star <= stars) com.aryan.reader.comics.favorites.StarFilledIcon else EmptyStar,
+                        if (star <= stars) Icons.Default.Star else com.aryan.reader.shared.ui.InkIcons.StarBorder,
                         contentDescription = pluralStringResource(R.plurals.comics_finish_stars, star, star),
                         modifier = Modifier.size(32.dp),
                         tint = if (star <= stars) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

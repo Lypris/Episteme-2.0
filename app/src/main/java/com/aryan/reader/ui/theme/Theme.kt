@@ -224,6 +224,7 @@ fun AppTheme(
         CompositionLocalProvider(LocalEInkPanelActions provides panelActions) {
             MaterialTheme(
                 typography = appFontFamily?.let { AppTypography.withAppFontFamily(it) } ?: AppTypography,
+                shapes = com.aryan.reader.shared.ui.ink.InkShapes,
                 content = content
             )
         }

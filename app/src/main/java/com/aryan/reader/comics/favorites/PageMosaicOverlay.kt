@@ -127,7 +127,7 @@ internal fun PageMosaicOverlay(
                         selected = onlyFavorites,
                         onClick = { onlyFavorites = !onlyFavorites },
                         label = { Text(stringResource(R.string.comics_favorites_filter, starred.size)) },
-                        leadingIcon = { FavoriteStar(onlyFavorites, animate = false, contentDescription = null, Modifier.size(18.dp)) },
+                        leadingIcon = { FavoriteRibbon(onlyFavorites, animate = false, contentDescription = null, Modifier.size(18.dp)) },
                         modifier = Modifier.padding(end = 12.dp),
                     )
                 },
@@ -263,7 +263,7 @@ private fun MosaicPage(
                     Modifier.size(30.dp).background(Color.Black.copy(alpha = if (isFavorite) 0.7f else 0.45f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FavoriteStar(
+                    FavoriteRibbon(
                         isFavorite = isFavorite,
                         animate = animate,
                         contentDescription = stringResource(

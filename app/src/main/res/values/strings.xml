@@ -3393,8 +3393,8 @@
     <string name="reader_fonts">Reader fonts</string>
     <string name="app_font_title">App text font</string>
     <string name="app_font_desc">Applies to app navigation, settings, lists, dialogs, and reader chrome.</string>
-    <string name="app_font_system">System</string>
-    <string name="app_font_system_desc">Use the platform default</string>
+    <string name="app_font_system">Libre Franklin</string>
+    <string name="app_font_system_desc">The app\'s own font</string>
     <string name="app_font_serif">Serif</string>
     <string name="app_font_serif_desc">Classic reading-style letterforms</string>
     <string name="app_font_sans">Sans</string>

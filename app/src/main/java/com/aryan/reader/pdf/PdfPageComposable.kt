@@ -4,6 +4,7 @@
 )
 package com.aryan.reader.pdf
 
+import com.aryan.reader.comics.paper.LocalComicPaper
 import com.aryan.reader.shared.ReaderTheme
 import com.aryan.reader.shared.pdf.PDF_MAX_ZOOM_SCALE
 import com.aryan.reader.shared.pdf.pdfDoubleTapTargetScale
@@ -716,7 +717,8 @@ internal fun PdfPageComposable(
         }
     }
 
-    val backgroundColor = remember(activeTheme, isVerticalScroll) {
+    val comicPaperColor = LocalComicPaper.current?.background(pageIndex)
+    val backgroundColor = comicPaperColor ?: remember(activeTheme, isVerticalScroll) {
         if (isVerticalScroll) {
             resolvePdfVerticalPageBackgroundColor(activeTheme)
         } else {

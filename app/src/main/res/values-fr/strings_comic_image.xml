@@ -18,4 +18,6 @@
     <string name="comics_image_scope_all">Toutes les BD</string>
     <string name="comics_image_scope_album_desc">Les autres albums ne changent pas.</string>
     <string name="comics_image_scope_all_desc">Les albums qui ont leurs propres réglages les gardent.</string>
+    <string name="comics_paper_background">Fond de la couleur des planches</string>
+    <string name="comics_paper_background_desc">Efface la ligne entre deux planches. Pour toutes les BD.</string>
 </resources>
