@@ -48,6 +48,10 @@ val forkVersionCode = (project.findProperty("FORK_VERSION_CODE") as String?)?.tr
 // middle of the list. The versionCode keeps the plain integer; padding is presentation only.
 val forkBuildNumberPadded = forkBuildNumber.toString().padStart(3, '0')
 
+// --- Episteme 2.0: our own releases on top of the fork's build N are "<upstream>+NNN.1", ".2"… ---
+val episteme2Revision = (project.findProperty("EPISTEME2_REVISION") as String?)?.trim()?.toIntOrNull()
+    ?: throw GradleException("EPISTEME2_REVISION missing from gradle.properties")
+
 // --- shiroikuma fork: release signing from a gitignored keystore.properties ---
 // Maps our standard keystore.properties keys onto the upstream MYAPP_RELEASE_* entries
 // (which upstream reads from local.properties), so the upstream signing blocks stay untouched.
@@ -106,8 +110,8 @@ android {
         versionName = "1.0.62"
 
         // shiroikuma fork: keep upstream's literals above untouched (rebase-friendly);
-        // our real version: "<upstream>+NNN" and the plain FORK_VERSION_CODE.
-        versionName = "$versionName+$forkBuildNumberPadded"
+        // our real version: "<upstream>+NNN.<EPISTEME2_REVISION>" and the plain FORK_VERSION_CODE.
+        versionName = "$versionName+$forkBuildNumberPadded.$episteme2Revision"
         versionCode = forkVersionCode
 
         // shiroikuma fork: single-ABI build (matches the shiroikuma-shosekietsuran_*_arm64-v8a.apk name).

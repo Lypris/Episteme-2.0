@@ -2,6 +2,19 @@
 
 Everything built on top of stock Episteme, per release, newest on top. From the next release on, a section has two parts: “白い熊 書籍閲覧” with our changes, and “Upstream Episteme” with what upstream brings that the release newly contains. The sections below keep the shape they were published in.
 
+## 1.0.62+001.1 — 2026-12-27
+
+First release built and signed on GitHub. The app is the one of 1.0.62+004 below, with a new numbering.
+
+- **Version numbers now say what is inside**: `1.0.62+001.1` is Episteme 1.0.62, with ShiroiKuma0's changes up to 1.0.62+001, and the first release of Episteme 2.0 on top of them. The next one is `1.0.62+001.2`; once ShiroiKuma0's 1.0.62+013 is merged, it will be `1.0.62+013.1`.
+- Our `1.0.62+003` and `1.0.62+004` below are older than this release, and are not ShiroiKuma0's releases of the same number.
+
+### New since ShiroiKuma0's 1.0.62+001
+
+- **Comics**: panel by panel reading, favourite pages, page mosaic, image adjustment, reading journal, end-of-album sheet with the next volume.
+- **A new look, drawn in ink**, which follows the chosen theme, and a comic reader that leaves only the page on the screen.
+- **Much faster**: smooth library, comics that open without being copied, quick zoom, every cover in JPEG.
+
 ## 1.0.62+004 — 2026-12-27
 
 ### A new look, drawn in ink
