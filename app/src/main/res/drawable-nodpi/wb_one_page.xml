@@ -1,0 +1,11 @@
+<!-- Drawn by scripts/ink-icons/generate.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960"
+    android:tint="?attr/colorControlNormal">
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M363 291l46-3 23 4 98 2 66 8 7 4 2 7-2 7-4 3-64 15-66 8-39 2-27-9-40-5-9-4-6-8-2-9 2-10 6-8zM539 426l69 17 5 5 1 8-2 4-7 4-71 9-106 7-24 5-44-9-9-4-6-8-2-14 5-8 7-6 9-2 34-1 20-8 70-2zM216 174l-11-13-3-17 3-17 11-14 8-5 8-3 22-2 17-8 336 0 44-3 72-12 22 5 17 13 10 20 1 11-3 91 10 155 6 277-8 84-17 99-8 18-7 7-18 9-10 1-36-5-56-2-115 9-62 2-198-4-18-4-14-11-4-8-4-17 1-68-7-157 7-146-1-145 2-37 14-97zM590 772l36-1 54 4 5-71-4-163 2-127-4-67-11-109-1-54-152-4-123 3-98-6-12 5-15 1-5 94 0 74 10 216 17 157 4 66 159-6z"/>
+</vector>

@@ -2191,6 +2191,7 @@ open class MainViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
         }
+        viewModelScope.launch(Dispatchers.IO) { WhiteBearAuthorBackfill.run(appContext, recentFilesRepository) }
 
         // Content index reconcile: books added while "search inside files"
         // was off, or before the feature existed, have no payload and would

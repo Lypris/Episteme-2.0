@@ -64,6 +64,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -242,8 +243,15 @@ internal data class PdfPageLayout(
     val heightPx: Int,
     val widthPx: Int,
     val widthDp: Dp,
-    val heightDp: Dp
+    val heightDp: Dp,
+    // shiroikuma fork: two pages side by side (WhiteBearPageRows.kt) - where the page starts in
+    // its row, and whether it is the last page of that row.
+    val xPx: Int = 0,
+    val endsRow: Boolean = true,
 ) {
+    val x: Float
+        get() = xPx.toFloat()
+
     val y: Float
         get() = yPx.toFloat()
 
@@ -354,7 +362,25 @@ private data class DividerLayout(val yPx: Int, val widthPx: Int, val heightPx: I
 }
 
 /** Page-sized transparent overlay for ink selection (drawn in doc px). */
-internal data class PdfSelectionOverlayLayout(val widthPx: Int, val heightPx: Int, val yPx: Int)
+internal data class PdfSelectionOverlayLayout(val widthPx: Int, val heightPx: Int, val yPx: Int, val xPx: Int = 0)
+
+/**
+ * Episteme 2.0: puts the camera somewhere else at once. The limits of the old zoom are lifted in the
+ * same step as the move: lifted earlier, another effect of that frame sets them again from the old
+ * zoom, and the page or row that should stand in the middle is held at the left edge.
+ */
+private suspend fun snapPdfCamera(
+    zoom: Animatable<Float, *>,
+    panX: Animatable<Float, *>,
+    panY: Animatable<Float, *>,
+    toZoom: Float,
+    toPanX: Float,
+    toPanY: Float,
+) = coroutineScope {
+    launch { zoom.snapTo(toZoom) }
+    launch { panX.updateBounds(null, null); panX.snapTo(toPanX) }
+    launch { panY.updateBounds(null, null); panY.snapTo(toPanY) }
+}
 
 @Suppress("UnusedVariable")
 @SuppressLint("UnusedBoxWithConstraintsScope", "BinaryOperationInTimber")
@@ -584,8 +610,33 @@ internal fun PdfVerticalReader(
             }
         }
 
-        val layoutState = remember(ratios, constraints.maxWidth, constraints.maxHeight, density, showPageGap, dividerHeightPxInt) {
+        // shiroikuma fork: null while the book shows one page a row.
+        val whiteBearViewportWidthPx = constraints.maxWidth
+        val whiteBearRows = rememberWhiteBearRowsSpec(pdfDocument.item, documentKey, virtualPages, ratios.size)
+        // The rows are told to the header, which names both pages of a row ("48–49/193").
+        WhiteBearRowsShown(documentKey, whiteBearRows, ratios.size)
+        val whiteBearRowLayout = remember(ratios, constraints.maxWidth, constraints.maxHeight, dividerHeightPxInt, whiteBearRows) {
+            whiteBearRows?.let { rows ->
+                whiteBearRowLayoutPx(
+                    pageAspectRatios = ratios,
+                    spec = rows,
+                    viewportWidthPx = constraints.maxWidth,
+                    viewportHeightPx = constraints.maxHeight,
+                    rowGapPx = dividerHeightPxInt,
+                    maxPageHeightPx = MAX_PAGE_ITEM_HEIGHT_PX,
+                )
+            }
+        }
+
+        val layoutState = remember(ratios, constraints.maxWidth, constraints.maxHeight, density, showPageGap, dividerHeightPxInt, whiteBearRowLayout) {
             data class LayoutResult(val pages: List<PdfPageLayout>, val totalHeight: Float)
+
+            if (whiteBearRowLayout != null) {
+                return@remember LayoutResult(
+                    whiteBearPageLayouts(whiteBearRowLayout, density),
+                    whiteBearRowLayout.totalHeightPx.toFloat(),
+                )
+            }
 
             val verticalLayout = calculatePdfVerticalPageLayoutPx(
                 pageAspectRatios = ratios,
@@ -621,8 +672,11 @@ internal fun PdfVerticalReader(
         //
         // Fork (白い熊 書籍閲覧): always fit to width — pages fill the screen width
         // and scroll vertically in every orientation, instead of zooming out in
-        // landscape to letterbox the page into a small portrait strip.
-        val fitZoom by rememberUpdatedState(1f)
+        // landscape to letterbox the page into a small portrait strip. Rows of two
+        // pages keep ShiroiKuma0's fit, which shows the whole row.
+        val fitZoom by rememberUpdatedState(
+            whiteBearRowLayout?.let { whiteBearRowFitZoom(it.usualRowHeightPx, screenHeight) } ?: 1f
+        )
 
         LaunchedEffect(layoutInfo, totalDocHeight, screenWidth, screenHeight, fitZoom, headerHeightPx, footerHeightPx) {
             PdfVerticalPerfLog.i(
@@ -646,6 +700,20 @@ internal fun PdfVerticalReader(
             )
         }
         var cameraPanY by remember { mutableFloatStateOf(0f) }
+        // shiroikuma fork: the view is noted in the composition that sees the switch between one
+        // page and two, before the reader counts its page anew (WhiteBearViewSwitch). Read
+        // without observation, or every scrolled frame would recompose the reader.
+        val whiteBearViewSwitch = remember { WhiteBearViewSwitch() }
+        androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+            whiteBearViewSwitch.observe(
+                spec = whiteBearRows,
+                pages = layoutState.pages,
+                totalHeight = layoutState.totalHeight,
+                fitZoom = fitZoom,
+                currentPage = state.currentPage,
+                camera = WhiteBearCamera(cameraZoom, cameraPanX, cameraPanY),
+            )
+        }
         LaunchedEffect(fitZoom, screenWidth, screenHeight, layoutInfo) {
             pdfSplitZoomDiag(
                 "vert.fitZoom viewport=(${screenWidth.diagF()}x${screenHeight.diagF()}) " +
@@ -853,6 +921,33 @@ internal fun PdfVerticalReader(
             // layout changes; re-fitting on every idle transition destroyed the
             // zoom a scroll-locked pane had just made with a pinch.
             if (!isInitialLayout && anchoredCameraLayout == currentAnchor) {
+                whiteBearViewSwitch.nothingMoved()
+                return@LaunchedEffect
+            }
+            // shiroikuma fork: the book was switched between one page and two side by side. The
+            // camera follows the page that was in front, locked or not.
+            val whiteBearBefore = whiteBearViewSwitch.waiting()
+            if (!isInitialLayout && whiteBearBefore != null) {
+                val camera = whiteBearViewSwitch.cameraAfter(
+                    before = whiteBearBefore,
+                    pages = layoutState.pages,
+                    totalHeight = layoutState.totalHeight,
+                    fitZoom = fitZoom,
+                    screenWidth = screenWidth,
+                    screenHeight = screenHeight,
+                    headerPx = headerHeightPx,
+                    footerPx = footerHeightPx,
+                )
+                if (camera != null) {
+                    snapPdfCamera(zoomAnimatable, panXAnimatable, panYAnimatable, camera.zoom, camera.panX, camera.panY)
+                    commitRenderedCamera(camera.zoom, camera.panX, camera.panY)
+                    state.updateAuthoritativeCurrentPage(whiteBearBefore.page)
+                    onZoomChange(camera.zoom)
+                    onZoomAndPanChanged?.invoke(camera.zoom, Offset(camera.panX, camera.panY))
+                }
+                whiteBearViewSwitch.followed(whiteBearBefore, screenWidth, screenHeight)
+                previousPageLayout = layoutState.pages
+                anchoredCameraLayout = currentAnchor
                 return@LaunchedEffect
             }
             if (!isInitialLayout && isScrollLocked) {
@@ -905,14 +1000,7 @@ internal fun PdfVerticalReader(
                             "-> ${resetCamera.zoom.diagF()} pan=(${cameraPanX.diagF()},${cameraPanY.diagF()})"
                     )
 
-                    panXAnimatable.updateBounds(null, null)
-                    panYAnimatable.updateBounds(null, null)
-
-                    coroutineScope {
-                        launch { zoomAnimatable.snapTo(resetCamera.zoom) }
-                        launch { panXAnimatable.snapTo(resetCamera.panX) }
-                        launch { panYAnimatable.snapTo(resetCamera.panY) }
-                    }
+                    snapPdfCamera(zoomAnimatable, panXAnimatable, panYAnimatable, resetCamera.zoom, resetCamera.panX, resetCamera.panY)
 
                     commitRenderedCamera(resetCamera.zoom, resetCamera.panX, resetCamera.panY)
                     state.updateAuthoritativeCurrentPage(targetPageIdx)
@@ -996,14 +1084,7 @@ internal fun PdfVerticalReader(
                         )
                     }
 
-                    panXAnimatable.updateBounds(null, null)
-                    panYAnimatable.updateBounds(null, null)
-
-                    coroutineScope {
-                        launch { zoomAnimatable.snapTo(targetZoom) }
-                        launch { panXAnimatable.snapTo(targetPanX) }
-                        launch { panYAnimatable.snapTo(finalPanY) }
-                    }
+                    snapPdfCamera(zoomAnimatable, panXAnimatable, panYAnimatable, targetZoom, targetPanX, finalPanY)
                     commitRenderedCamera(targetZoom, targetPanX, finalPanY)
                     pdfSplitZoomDiag(
                         "vert.resizeReanchor.applied zoom=${cameraZoom.diagF()} " +
@@ -1024,6 +1105,9 @@ internal fun PdfVerticalReader(
                 targetPageDuringResize.intValue = -1
             }
             previousPageLayout = layoutState.pages
+            // shiroikuma fork: a change of the rows noted before the first layout was anchored
+            // is answered by that anchoring.
+            whiteBearViewSwitch.nothingMoved()
             isInitialLayout = false
             anchoredCameraLayout = currentAnchor
         }
@@ -1032,8 +1116,9 @@ internal fun PdfVerticalReader(
             targetZoom: Float, targetPanX: Float, targetPanY: Float
         ): Triple<Float, Float, Float> {
             val safeFitZoom = finitePdfZoomValue(fitZoom, 1f).coerceIn(0.1f, PDF_MAX_ZOOM_SCALE)
+            // shiroikuma fork: zooming out goes on below the whole page (whiteBearMinZoom).
             val constrainedZoom = finitePdfZoomValue(targetZoom, safeFitZoom)
-                .coerceIn(safeFitZoom, PDF_MAX_ZOOM_SCALE)
+                .coerceIn(whiteBearMinZoom(safeFitZoom), PDF_MAX_ZOOM_SCALE)
             val safeScreenWidth = finitePdfZoomValue(screenWidth).coerceAtLeast(0f)
             val safeScreenHeight = finitePdfZoomValue(screenHeight).coerceAtLeast(0f)
             val safeDocumentHeight = finitePdfZoomValue(totalDocHeight).coerceAtLeast(0f)
@@ -1099,7 +1184,8 @@ internal fun PdfVerticalReader(
         }
 
         LaunchedEffect(resetZoomTrigger) {
-            if (resetZoomTrigger != 0L && cameraZoom > fitZoom && !isScrollLocked) {
+            // shiroikuma fork: "!=", since the zoom can now also be below the fit zoom.
+            if (resetZoomTrigger != 0L && cameraZoom != fitZoom && !isScrollLocked) {
                 pdfSplitZoomDiag(
                     "vert.resetZoomTrigger zoom=${cameraZoom.diagF()} -> fit=${fitZoom.diagF()} " +
                         "trigger=$resetZoomTrigger"
@@ -1705,7 +1791,7 @@ internal fun PdfVerticalReader(
                     startScale = oneHandZoomStartZoom,
                     totalDragY = screenDragY,
                     dragDistanceForDoublePx = oneHandZoomDistancePx,
-                    minScale = fitZoom,
+                    minScale = whiteBearMinZoom(fitZoom),
                     maxScale = PDF_MAX_ZOOM_SCALE
                 )
                 val rawPan = topLeftPdfPanForScaleChange(
@@ -1861,13 +1947,11 @@ internal fun PdfVerticalReader(
                     val docX = (screenOffset.x - panX) / zoom
                     val docY = (screenOffset.y - panY) / zoom
 
-                    val pageLayout = layoutInfo.firstOrNull { page ->
-                        docY >= page.y && docY <= (page.y + page.height)
-                    } ?: return null
+                    val pageLayout = whiteBearPageAt(layoutInfo, docX, docY) ?: return null
 
                     val localY = docY - pageLayout.y
 
-                    val normX = (docX / pageLayout.width).coerceIn(0f, 1f)
+                    val normX = ((docX - pageLayout.x) / pageLayout.width).coerceIn(0f, 1f)
                     val normY = (localY / pageLayout.height).coerceIn(0f, 1f)
 
                     return pageLayout.index to PdfPoint(normX, normY, eventTimeMillis)
@@ -1964,7 +2048,7 @@ internal fun PdfVerticalReader(
                 .fillMaxSize()
                 .background(
                     LocalComicPaper.current?.background(state.currentPage)
-                        ?: if (showPageGap) Color.Transparent else verticalPageBackgroundColor
+                        ?: if (showPageGap && !isWhiteBearPdfNight(activeTheme)) Color.Transparent else verticalPageBackgroundColor
                 )
                 // Touchpads send scroll events rather than press-and-drag changes.
                 // The custom PDF camera handles the latter itself, so explicitly
@@ -2036,8 +2120,8 @@ internal fun PdfVerticalReader(
                         val docX = (screenOffset.x - cameraPanX) / zoom
                         val docY = (screenOffset.y - cameraPanY) / zoom
                         return layoutInfo.any { page ->
-                            docX >= 0f &&
-                                docX <= page.width &&
+                            docX >= page.x &&
+                                docX <= page.x + page.width &&
                                 docY >= page.y &&
                                 docY <= page.y + page.height
                         }
@@ -2388,7 +2472,7 @@ internal fun PdfVerticalReader(
 
                                         val oldZoom = accumulatedZoom
                                         val rawTargetZoom = oldZoom * effectiveZoomChange
-                                        val constrainedZoom = rawTargetZoom.coerceIn(fitZoom, PDF_MAX_ZOOM_SCALE)
+                                        val constrainedZoom = rawTargetZoom.coerceIn(whiteBearMinZoom(fitZoom), PDF_MAX_ZOOM_SCALE)
 
                                         val prevCentroid = centroid - appliedPanChange
                                         val contentPivotX = (prevCentroid.x - accumulatedPanX) / oldZoom
@@ -2550,7 +2634,7 @@ internal fun PdfVerticalReader(
                             val flingX = if (childConsumedGesture) 0f else resolvedFling.x
                             val flingY = if (childConsumedGesture) 0f else resolvedFling.y
                             val shouldRunFling = flingX != 0f || flingY != 0f ||
-                                accumulatedZoom !in fitZoom..PDF_MAX_ZOOM_SCALE
+                                accumulatedZoom !in whiteBearMinZoom(fitZoom)..PDF_MAX_ZOOM_SCALE
                             PdfScrollTrace.d(
                                 "g=$traceGestureId UP duration=${gestureDurationMs}ms events=$gestureEventCount " +
                                     "path=${PdfVerticalPerfLog.f(totalPanDistance)} net=${PdfVerticalPerfLog.xy(netGesturePan.x, netGesturePan.y)} " +
@@ -2597,7 +2681,7 @@ internal fun PdfVerticalReader(
                                         zoomAnimatable.snapTo(finalZoom)
                                         panXAnimatable.snapTo(finalX)
                                         panYAnimatable.snapTo(finalY)
-                                        if (accumulatedZoom !in fitZoom..PDF_MAX_ZOOM_SCALE) {
+                                        if (accumulatedZoom !in whiteBearMinZoom(fitZoom)..PDF_MAX_ZOOM_SCALE) {
                                             zoomAnimatable.animateTo(
                                                 finalZoom, animationSpec = tween(300)
                                             )
@@ -2788,6 +2872,7 @@ internal fun PdfVerticalReader(
                         val newPage = finalPages[it]
                         cachedPage.index == newPage.index &&
                             cachedPage.yPx == newPage.yPx &&
+                            cachedPage.xPx == newPage.xPx &&
                             cachedPage.heightPx == newPage.heightPx &&
                             cachedPage.widthPx == newPage.widthPx
                     }
@@ -2865,8 +2950,8 @@ internal fun PdfVerticalReader(
                                     val viewportRight = (-panX + screenWidth) / zoom
                                     val viewportBottom = (-panY + screenHeight) / zoom
 
-                                    val pageLeft = 0f
-                                    val pageRight = page.width
+                                    val pageLeft = page.x
+                                    val pageRight = page.x + page.width
                                     val pageTop = page.y
                                     val pageBottom = page.y + page.height
 
@@ -3094,6 +3179,11 @@ internal fun PdfVerticalReader(
                             Box(modifier = Modifier
                                 .layoutId(page)
                             ) {
+                                // shiroikuma fork: the page-number label of a page on the left of its row
+                                // goes to the outer corner, away from the spine.
+                                CompositionLocalProvider(
+                                    LocalWhiteBearPageNumberAtStart provides whiteBearPageIsOnLeft(page, whiteBearViewportWidthPx)
+                                ) {
                                 PdfPageComposable(
                                     pdfDocument = pdfDocument,
                                     documentKey = documentKey,
@@ -3189,7 +3279,7 @@ internal fun PdfVerticalReader(
                                         val panY = cameraPanY
                                         val pageScreenY = page.y * currentZoom + panY
 
-                                        val boxScreenX = panX + (localTopLeft.x * currentZoom)
+                                        val boxScreenX = panX + ((page.x + localTopLeft.x) * currentZoom)
                                         val boxScreenY = pageScreenY + (localTopLeft.y * currentZoom)
 
                                         draggingBoxSize = Size(
@@ -3216,13 +3306,15 @@ internal fun PdfVerticalReader(
                                             val panY = cameraPanY
                                             val docY = (boxCenterY - panY) / currentZoom
 
-                                            val targetPage = layoutInfo.minByOrNull {
-                                                val pageCenter = it.y + (it.height / 2f)
-                                                abs(docY - pageCenter)
-                                            }
+                                            val targetPage = whiteBearNearestPage(
+                                                layoutInfo,
+                                                (draggingBoxOffset.x + draggingBoxSize.width * currentZoom / 2f - cameraPanX) / currentZoom,
+                                                docY,
+                                            )
 
                                             if (targetPage != null && draggingBoxId != null) {
-                                                val panX = cameraPanX
+                                                // shiroikuma fork: the page's own left edge, for two pages side by side.
+                                                val panX = cameraPanX + targetPage.x * currentZoom
                                                 val pageScreenY = targetPage.y * currentZoom + panY
 
                                                 val paddingPx = with(density) { 12.dp.toPx() }
@@ -3285,22 +3377,23 @@ internal fun PdfVerticalReader(
                                     isBubbleZoomModeActive = isBubbleZoomModeActive,
                                     onDetectBubbles = onDetectBubbles
                                 )
+                                }
                             }
 
-                            if (page.index < totalPages - 1 && dividerHeightPxInt > 0) {
+                            if (page.index < totalPages - 1 && dividerHeightPxInt > 0 && page.endsRow) {
                                 val dividerYPx = page.yPx + page.heightPx
                                 Box(
                                     modifier = Modifier
                                         .layoutId(
                                             DividerLayout(
                                                 yPx = dividerYPx,
-                                                widthPx = page.widthPx,
+                                                widthPx = if (whiteBearRowLayout == null) page.widthPx else whiteBearViewportWidthPx,
                                                 heightPx = dividerHeightPxInt
                                             )
                                         )
                                         .background(
                                             LocalComicPaper.current?.gap(page.index)
-                                                ?: SolidColor(MaterialTheme.colorScheme.surfaceVariant)
+                                                ?: SolidColor(whiteBearNightGap(activeTheme) ?: MaterialTheme.colorScheme.surfaceVariant)
                                         ))
                             }
                         }
@@ -3314,9 +3407,7 @@ internal fun PdfVerticalReader(
                         if (isEditMode && selectedTool == InkType.SELECT) {
                             val selectionPageIndex = inkSelection.pageIndex
                             val lassoPageIndex = selectLassoDocPoints?.firstOrNull()?.let { docPoint ->
-                                layoutInfo.firstOrNull { page ->
-                                    docPoint.y >= page.y && docPoint.y <= (page.y + page.height)
-                                }?.index
+                                whiteBearPageAt(layoutInfo, docPoint.x, docPoint.y)?.index
                             }
                             val overlayPageIndex = selectionPageIndex ?: lassoPageIndex
                             val overlayPage =
@@ -3329,6 +3420,7 @@ internal fun PdfVerticalReader(
                                                 widthPx = overlayPage.widthPx,
                                                 heightPx = overlayPage.heightPx,
                                                 yPx = overlayPage.yPx,
+                                                xPx = overlayPage.xPx,
                                             )
                                         )
                                     ) {
@@ -3344,6 +3436,7 @@ internal fun PdfVerticalReader(
                                             selectionPage = PdfSelectionPageLayout(
                                                 index = overlayPage.index,
                                                 topDoc = overlayPage.y,
+                                                leftDoc = overlayPage.x,
                                                 widthDoc = overlayPage.width,
                                                 heightDoc = overlayPage.height,
                                             ),
@@ -3393,7 +3486,7 @@ internal fun PdfVerticalReader(
                                         id.widthPx, id.heightPx
                                     )
                                 )
-                                placeable.place(0, id.yPx)
+                                placeable.place(id.xPx, id.yPx)
                             }
 
                             is DividerLayout -> {
@@ -3414,7 +3507,7 @@ internal fun PdfVerticalReader(
                                         id.heightPx.coerceAtLeast(1)
                                     )
                                 )
-                                placeable.place(0, id.yPx)
+                                placeable.place(id.xPx, id.yPx)
                             }
                         }
                     }
@@ -3686,7 +3779,13 @@ internal fun PdfVerticalReader(
                     eraserToolThickness
                 )
                 val radiusPx = if (eraserStrokeWidth > 0f) {
-                    eraserStrokeWidth * screenWidth * cameraZoom
+                    // shiroikuma fork: the width of the page under the eraser, which is no longer
+                    // the screen's with two pages side by side.
+                    eraserStrokeWidth * cameraZoom * (whiteBearPageAt(
+                        layoutInfo,
+                        (eraserPosition.x - cameraPanX) / cameraZoom,
+                        (eraserPosition.y - cameraPanY) / cameraZoom,
+                    )?.width ?: screenWidth)
                 } else {
                     8.dp.toPx()
                 }
@@ -3769,8 +3868,8 @@ internal fun PdfVerticalReader(
             }
             if (editPage != null && editBounds != null) {
                 val zoom = cameraZoom
-                val screenLeft = editBounds.left * editPage.width * zoom + cameraPanX
-                val screenRight = editBounds.right * editPage.width * zoom + cameraPanX
+                val screenLeft = (editPage.x + editBounds.left * editPage.width) * zoom + cameraPanX
+                val screenRight = (editPage.x + editBounds.right * editPage.width) * zoom + cameraPanX
                 val screenTop =
                     (editPage.y + editBounds.top * editPage.height) * zoom + cameraPanY
                 val screenBottom =

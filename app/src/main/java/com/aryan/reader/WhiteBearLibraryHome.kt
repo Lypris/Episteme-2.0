@@ -447,7 +447,8 @@ private fun WhiteBearLibraryGridItem(
 ) {
     // Only a real author name can be filtered on; "No author listed" stays inert and lets
     // the tap through to the cell, so those covers still open on a single tap.
-    val filterableAuthor = item.filterAuthor()?.takeIf { onAuthorClick != null }
+    val filterableAuthors = remember(item.author) { item.filterAuthors() }
+    val authorTap = rememberAuthorLineTap()
     Column(
         modifier = Modifier
             .clip(MaterialTheme.shapes.medium)
@@ -525,19 +526,17 @@ private fun WhiteBearLibraryGridItem(
             item.cardAuthor(),
             fontSize = authorFontSp.sp,
             lineHeight = (authorFontSp * 1.15f).sp,
-            color = if (filterableAuthor != null && isAuthorFilterActive) {
+            color = if (onAuthorClick != null && filterableAuthors.isNotEmpty() && isAuthorFilterActive) {
                 MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = if (filterableAuthor != null && onAuthorClick != null) {
-                // Long press keeps selecting the book, so the author line does not
-                // become a hole in the grid's selection gesture.
-                Modifier.combinedClickable(
-                    onClick = { onAuthorClick(filterableAuthor) },
-                    onLongClick = onItemLongClick
+            onTextLayout = { authorTap.layout = it },
+            modifier = if (filterableAuthors.isNotEmpty() && onAuthorClick != null) {
+                Modifier.authorLineClickable(
+                    authorTap, item.cardAuthor(), filterableAuthors, onAuthorClick, onItemLongClick
                 )
             } else {
                 Modifier
@@ -703,12 +702,12 @@ internal fun WhiteBearLibraryHome(
     val authors = remember(authorSource, tagFilterId) {
         authorSource
             .filter { item -> tagFilterId == null || item.tags.any { it.id == tagFilterId } }
-            .mapNotNull { it.filterAuthor() }.distinct().sortedBy { it.lowercase() }
+            .distinctAuthors()
     }
     val menuTags = remember(authorSource, allTags, authorFilter, tagFilterId) {
         val carried = HashSet<String>()
         authorSource.forEach { item ->
-            if (authorFilter == null || item.filterAuthor() == authorFilter) {
+            if (item.matchesAuthor(authorFilter)) {
                 item.tags.forEach { carried.add(it.id) }
             }
         }
@@ -733,7 +732,7 @@ internal fun WhiteBearLibraryHome(
     val visible = remember(books, authorFilter, tagFilterId, facets) {
         books.filter { item ->
             matchesCollectionFacets(item, facets) &&
-            (authorFilter == null || item.filterAuthor() == authorFilter) &&
+            item.matchesAuthor(authorFilter) &&
                 (tagFilterId == null || item.tags.any { it.id == tagFilterId })
         }
     }
@@ -755,7 +754,7 @@ internal fun WhiteBearLibraryHome(
             query,
         ).filter { item ->
             matchesCollectionFacets(item, facets) &&
-            (authorFilter == null || item.filterAuthor() == authorFilter) &&
+            item.matchesAuthor(authorFilter) &&
                 (tagFilterId == null || item.tags.any { it.id == tagFilterId })
         }
     }

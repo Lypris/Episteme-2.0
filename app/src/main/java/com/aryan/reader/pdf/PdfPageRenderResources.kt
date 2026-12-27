@@ -31,7 +31,14 @@ import java.util.IdentityHashMap
 import kotlin.math.sqrt
 import android.graphics.Color as AndroidColor
 
-data class PdfTile(val bitmap: Bitmap, val renderRect: Rect, val tileId: Int, val renderScale: Float = 1f)
+data class PdfTile(
+    val bitmap: Bitmap,
+    val renderRect: Rect,
+    val tileId: Int,
+    val renderScale: Float = 1f,
+    /** The width of the page the tile was cut from: a page laid out at another size needs others. */
+    val pageWidthPx: Int = 0,
+)
 
 /**
  * High-res tile reconciliation policy.

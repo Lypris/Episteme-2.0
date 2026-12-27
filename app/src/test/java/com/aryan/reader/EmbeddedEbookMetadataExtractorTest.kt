@@ -3,6 +3,7 @@ package com.aryan.reader
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -31,6 +32,7 @@ class EmbeddedEbookMetadataExtractorTest {
                     <metadata>
                         <dc:title>Folder EPUB</dc:title>
                         <dc:creator>Octavia Butler</dc:creator>
+                        <dc:creator>Jane Doe</dc:creator>
                         <dc:description>&lt;p&gt;Folder summary&lt;/p&gt;</dc:description>
                         <meta content="Baldur's Gate" name="calibre:series"/>
                         <meta content="3" name="calibre:series_index"/>
@@ -51,7 +53,8 @@ class EmbeddedEbookMetadataExtractorTest {
         )
 
         assertEquals("Folder EPUB", metadata.title)
-        assertEquals("Octavia Butler", metadata.author)
+        assertEquals("Octavia Butler & Jane Doe", metadata.author)
+        assertEquals(listOf("Octavia Butler"), metadata.earlierAuthors)
         assertEquals("<p>Folder summary</p>", metadata.description)
         assertEquals("Baldur's Gate", metadata.seriesName)
         assertEquals(3.0, metadata.seriesIndex)
@@ -251,6 +254,109 @@ class EmbeddedEbookMetadataExtractorTest {
 
         assertEquals("The Broken Earth", metadata.seriesName)
         assertEquals(2.0, metadata.seriesIndex)
+    }
+
+    @Test
+    fun `fb2 lists the authors of the book only`() {
+        val fb2 = """
+            <FictionBook><description>
+              <title-info><book-title>T</book-title>
+                <author><first-name>John</first-name><last-name>Doe</last-name><nickname>jd</nickname></author>
+                <author><nickname>Jane</nickname></author>
+                <translator><first-name>Tom</first-name></translator>
+              </title-info>
+              <src-title-info><author><first-name>Original</first-name></author></src-title-info>
+              <document-info><author><nickname>Scanner</nickname></author></document-info>
+            </description><body><section><author><first-name>Body</first-name></author></section></body></FictionBook>
+        """.trimIndent()
+        val metadata = EmbeddedEbookMetadataExtractor.extract(
+            FileType.FB2, "a.fb2", { ByteArrayInputStream(fb2.toByteArray()) }
+        )
+        assertEquals("John Doe & Jane", metadata.author)
+        assertEquals(
+            listOf("John Doe jd, Jane, Original, Scanner", "John Doe Tom Original Body"),
+            metadata.earlierAuthors
+        )
+        val opened = kotlinx.coroutines.runBlocking {
+            com.aryan.reader.epub.Fb2Parser(org.robolectric.RuntimeEnvironment.getApplication())
+                .createFb2Book(ByteArrayInputStream(fb2.toByteArray()), "fb2-authors", "a.fb2")
+        }
+        assertEquals("John Doe & Jane", opened.author)
+    }
+
+    @Test
+    fun `mobi reads every author record`() {
+        val bytes = minimalMobiBytes(
+            title = "T", author = "John Doe", coverBytes = onePixelPngBytes(),
+            extraRecords = listOf(exthStringRecord(100, "Jane O&#39;Doe"))
+        )
+        val metadata = EmbeddedEbookMetadataExtractor.extract(
+            FileType.MOBI, "a.mobi", { ByteArrayInputStream(bytes) }
+        )
+        assertEquals("John Doe & Jane O'Doe", metadata.author)
+        assertEquals("John Doe", metadata.earlierAuthors.first())
+    }
+
+    private val lateOpfEntries = arrayOf(
+        "META-INF/container.xml" to
+            """<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"""
+                .toByteArray(),
+        "OEBPS/chapter.xhtml" to ByteArray(200_000) { (it * 31 % 251).toByte() },
+        "OEBPS/content.opf" to """
+            <package><metadata><dc:title>Late</dc:title><dc:creator>Jane Doe</dc:creator>
+            <meta name="cover" content="c"/></metadata>
+            <manifest><item id="c" href="cover.png" media-type="image/png"/></manifest></package>
+        """.trimIndent().toByteArray(),
+        "OEBPS/cover.png" to onePixelPngBytes()
+    )
+
+    private fun extractFromFile(bytes: ByteArray): EmbeddedEbookMetadata {
+        val file = java.io.File.createTempFile("book", ".epub").apply { writeBytes(bytes) }
+        return try {
+            EmbeddedEbookMetadataExtractor.extract(FileType.EPUB, "book.epub", { file.inputStream() })
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun assertLateBook(metadata: EmbeddedEbookMetadata) {
+        assertEquals("Late", metadata.title)
+        assertEquals("Jane Doe", metadata.author)
+        assertArrayEquals(onePixelPngBytes(), metadata.cover!!.bytes)
+    }
+
+    @Test
+    fun `epub file is read without unpacking the entries before the wanted ones`() {
+        val bytes = zipBytes(*lateOpfEntries)
+        // Broken chapter data: only a reader that unpacks the chapter can stumble over it.
+        val name = "OEBPS/chapter.xhtml".toByteArray()
+        val dataStart = String(bytes, Charsets.ISO_8859_1).indexOf(String(name, Charsets.ISO_8859_1)) + name.size
+        for (at in dataStart until dataStart + 200) bytes[at] = 0xFF.toByte()
+
+        assertLateBook(extractFromFile(bytes))
+        assertThrows(java.util.zip.ZipException::class.java) {
+            EmbeddedEbookMetadataExtractor.extract(FileType.EPUB, "book.epub", { ByteArrayInputStream(bytes) })
+        }
+    }
+
+    @Test
+    fun `epub file with a zip comment is read`() {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.setComment("A comment")
+            lateOpfEntries.forEach { (name, data) ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(data)
+                zip.closeEntry()
+            }
+        }
+        assertLateBook(extractFromFile(out.toByteArray()))
+    }
+
+    @Test
+    fun `epub file without a usable zip directory is read from the start`() {
+        val bytes = zipBytes(*lateOpfEntries)
+        assertLateBook(extractFromFile(bytes.copyOf(bytes.size - 10)))
     }
 
     private fun zipBytes(vararg entries: Pair<String, ByteArray>): ByteArray {

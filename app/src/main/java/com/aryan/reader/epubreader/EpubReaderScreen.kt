@@ -7304,28 +7304,7 @@ fun EpubReaderHost(
 
                 // 白い熊 UI: live font-size / brightness readout while side-swiping —
                 // translucent text in the theme's accent, outlined in its background.
-                wb.overlayLabel?.let { overlayText ->
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        val overlayStyle = MaterialTheme.typography.headlineLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 44.sp
-                        )
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                overlayText,
-                                style = overlayStyle.copy(
-                                    drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(width = 12f)
-                                ),
-                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f)
-                            )
-                            Text(
-                                overlayText,
-                                style = overlayStyle,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                }
+                wb.overlayLabel?.let { com.aryan.reader.whitebear.WhiteBearSwipeReadout(it) }
             }
         }
 
