@@ -12,7 +12,7 @@ ShiroiKuma0's changes up to 1.0.62+017 join ours. The base is still Episteme 1.0
 - **Two pages side by side in a PDF**, in vertical scrolling too, remembered for each book.
 - **A highlight can run on to the next page** of a PDF, and its borders can be moved. Selecting shows a larger magnifier and the letters taken.
 - **Brightness by a swipe** on the left third of the page, in PDFs too.
-- **Books with several authors** count under each of them in the filters.
+- **Books with several authors** joined by “&” count under each of them in the filters.
 - **New books keep their author and cover** when a second scan follows right behind the first.
 - **Editing a PDF's metadata** updates both places where the file keeps it.
 - **A search field** on the interface settings page.
@@ -23,6 +23,9 @@ The details are in ShiroiKuma0's own sections below.
 
 - Night mode follows the theme: its text is yellow only with the black-yellow theme, or when that colour is chosen in the settings.
 - Comics are left alone: no night mode on their drawings, no brightness swipe over their gestures.
+- The gaps and sides around the pages are dark too in night mode.
+- Two pages stand in the middle of a wide screen; they could stick to one side.
+- Turning the screen no longer leaves enlarged pieces of a page over it.
 - The new buttons are drawn in ink, and their texts are in French.
 
 ## ShiroiKuma0 1.0.62+017 — 2026-12-27

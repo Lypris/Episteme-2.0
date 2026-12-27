@@ -242,7 +242,7 @@ internal fun WhiteBearSearchField(query: String, onChange: (String) -> Unit, onF
     ) {
         Icon(Icons.Default.Search, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) Text(hint, color = whiteBearNoteColor(), style = style, maxLines = 1)
             BasicTextField(
                 value = query,

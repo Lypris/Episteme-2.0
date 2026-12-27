@@ -1109,7 +1109,7 @@ private fun SearchHits(
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(section.icon, contentDescription = null, tint = Color(state.color(section.color)), modifier = Modifier.size(iconSize))
+                    Icon(section.icon, contentDescription = null, tint = wbFilterRole(section.color), modifier = Modifier.size(iconSize))
                     Spacer(Modifier.width(10.dp))
                     Text(if (item == null) title else "$title \u203A $item", style = style, color = ink, modifier = Modifier.weight(1f))
                     Text("\u203A", fontSize = 20.sp, color = ink, modifier = Modifier.padding(start = 8.dp))

@@ -1377,6 +1377,14 @@ internal fun PdfPageComposable(
             return@LaunchedEffect
         }
 
+        // Episteme 2.0: a turned screen lays the page out at another size. Tiles are known by their
+        // number only, so those of the old size would stay and show the page enlarged.
+        val outgrownTiles = tiles.filter { it.pageWidthPx != actualBitmapWidthPx }
+        if (outgrownTiles.isNotEmpty()) {
+            tiles = tiles - outgrownTiles.toSet()
+            withContext(Dispatchers.IO) { outgrownTiles.forEach { PdfBitmapPool.recycle(it.bitmap) } }
+        }
+
         var page: ReaderPage? = null
 
         if (!isPdfPage) {
@@ -1708,7 +1716,7 @@ internal fun PdfPageComposable(
                                     )
                                 }
 
-                                newTiles += PdfTile(tileBitmap, tileRect, tileId, renderScale)
+                                newTiles += PdfTile(tileBitmap, tileRect, tileId, renderScale, actualBitmapWidthPx)
                             }
                             newTiles
                         }

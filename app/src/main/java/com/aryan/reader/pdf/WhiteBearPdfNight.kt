@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +67,12 @@ internal fun whiteBearPdfTheme(chosen: ReaderTheme, isComic: Boolean): ReaderThe
 internal fun whiteBearNightText(chosen: Int, blackYellow: Boolean, themeTexts: List<Color>): Int =
     if (blackYellow || chosen != WhiteBearSlot.PDF_NIGHT_TEXT.defaultArgb) chosen
     else themeTexts.maxBy { it.luminance() }.toArgb()
+
+internal fun isWhiteBearPdfNight(theme: ReaderTheme): Boolean = theme.id == WHITE_BEAR_PDF_NIGHT_THEME_ID
+
+/** The line between two pages at night, a little lighter than the page; null by day. */
+internal fun whiteBearNightGap(theme: ReaderTheme): Color? =
+    if (isWhiteBearPdfNight(theme)) lerp(theme.backgroundColor, theme.textColor, 0.2f) else null
 
 /**
  * The images that keep their own colours. A scanned page is one image (or a few strips) from

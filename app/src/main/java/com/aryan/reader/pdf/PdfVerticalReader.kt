@@ -364,6 +364,24 @@ private data class DividerLayout(val yPx: Int, val widthPx: Int, val heightPx: I
 /** Page-sized transparent overlay for ink selection (drawn in doc px). */
 internal data class PdfSelectionOverlayLayout(val widthPx: Int, val heightPx: Int, val yPx: Int, val xPx: Int = 0)
 
+/**
+ * Episteme 2.0: puts the camera somewhere else at once. The limits of the old zoom are lifted in the
+ * same step as the move: lifted earlier, another effect of that frame sets them again from the old
+ * zoom, and the page or row that should stand in the middle is held at the left edge.
+ */
+private suspend fun snapPdfCamera(
+    zoom: Animatable<Float, *>,
+    panX: Animatable<Float, *>,
+    panY: Animatable<Float, *>,
+    toZoom: Float,
+    toPanX: Float,
+    toPanY: Float,
+) = coroutineScope {
+    launch { zoom.snapTo(toZoom) }
+    launch { panX.updateBounds(null, null); panX.snapTo(toPanX) }
+    launch { panY.updateBounds(null, null); panY.snapTo(toPanY) }
+}
+
 @Suppress("UnusedVariable")
 @SuppressLint("UnusedBoxWithConstraintsScope", "BinaryOperationInTimber")
 @OptIn(FlowPreview::class)
@@ -921,13 +939,7 @@ internal fun PdfVerticalReader(
                     footerPx = footerHeightPx,
                 )
                 if (camera != null) {
-                    panXAnimatable.updateBounds(null, null)
-                    panYAnimatable.updateBounds(null, null)
-                    coroutineScope {
-                        launch { zoomAnimatable.snapTo(camera.zoom) }
-                        launch { panXAnimatable.snapTo(camera.panX) }
-                        launch { panYAnimatable.snapTo(camera.panY) }
-                    }
+                    snapPdfCamera(zoomAnimatable, panXAnimatable, panYAnimatable, camera.zoom, camera.panX, camera.panY)
                     commitRenderedCamera(camera.zoom, camera.panX, camera.panY)
                     state.updateAuthoritativeCurrentPage(whiteBearBefore.page)
                     onZoomChange(camera.zoom)
@@ -988,14 +1000,7 @@ internal fun PdfVerticalReader(
                             "-> ${resetCamera.zoom.diagF()} pan=(${cameraPanX.diagF()},${cameraPanY.diagF()})"
                     )
 
-                    panXAnimatable.updateBounds(null, null)
-                    panYAnimatable.updateBounds(null, null)
-
-                    coroutineScope {
-                        launch { zoomAnimatable.snapTo(resetCamera.zoom) }
-                        launch { panXAnimatable.snapTo(resetCamera.panX) }
-                        launch { panYAnimatable.snapTo(resetCamera.panY) }
-                    }
+                    snapPdfCamera(zoomAnimatable, panXAnimatable, panYAnimatable, resetCamera.zoom, resetCamera.panX, resetCamera.panY)
 
                     commitRenderedCamera(resetCamera.zoom, resetCamera.panX, resetCamera.panY)
                     state.updateAuthoritativeCurrentPage(targetPageIdx)
@@ -1079,14 +1084,7 @@ internal fun PdfVerticalReader(
                         )
                     }
 
-                    panXAnimatable.updateBounds(null, null)
-                    panYAnimatable.updateBounds(null, null)
-
-                    coroutineScope {
-                        launch { zoomAnimatable.snapTo(targetZoom) }
-                        launch { panXAnimatable.snapTo(targetPanX) }
-                        launch { panYAnimatable.snapTo(finalPanY) }
-                    }
+                    snapPdfCamera(zoomAnimatable, panXAnimatable, panYAnimatable, targetZoom, targetPanX, finalPanY)
                     commitRenderedCamera(targetZoom, targetPanX, finalPanY)
                     pdfSplitZoomDiag(
                         "vert.resizeReanchor.applied zoom=${cameraZoom.diagF()} " +
@@ -2050,7 +2048,7 @@ internal fun PdfVerticalReader(
                 .fillMaxSize()
                 .background(
                     LocalComicPaper.current?.background(state.currentPage)
-                        ?: if (showPageGap) Color.Transparent else verticalPageBackgroundColor
+                        ?: if (showPageGap && !isWhiteBearPdfNight(activeTheme)) Color.Transparent else verticalPageBackgroundColor
                 )
                 // Touchpads send scroll events rather than press-and-drag changes.
                 // The custom PDF camera handles the latter itself, so explicitly
@@ -3395,7 +3393,7 @@ internal fun PdfVerticalReader(
                                         )
                                         .background(
                                             LocalComicPaper.current?.gap(page.index)
-                                                ?: SolidColor(MaterialTheme.colorScheme.surfaceVariant)
+                                                ?: SolidColor(whiteBearNightGap(activeTheme) ?: MaterialTheme.colorScheme.surfaceVariant)
                                         ))
                             }
                         }
