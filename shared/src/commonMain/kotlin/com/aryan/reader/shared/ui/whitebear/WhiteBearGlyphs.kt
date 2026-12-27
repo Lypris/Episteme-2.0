@@ -28,7 +28,7 @@ internal object WbGlyphs {
     val AutoAwesome: ImageVector by lazy { glyph("AutoAwesome", "M19 9l1.25 -2.75L23 5l-2.75 -1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9ZM11.5 9.5L9 4L6.5 9.5L1 12l5.5 2.5L9 20l2.5 -5.5L17 12l-5.5 -2.5ZM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25 -2.75L23 19l-2.75 -1.25L19 15Z") }
 
     private fun glyph(name: String, vararg paths: String): ImageVector =
-        ImageVector.Builder(
+        com.aryan.reader.shared.ui.inkIcon(name) ?: ImageVector.Builder(
             name = "WbGlyphs.$name",
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,

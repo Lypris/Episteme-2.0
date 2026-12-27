@@ -19,6 +19,9 @@
  */
 package com.aryan.reader.discovery
 
+import com.aryan.reader.shared.ui.whitebear.TextButton
+import com.aryan.reader.shared.ui.ink.InkLineWidth
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -135,7 +138,10 @@ internal fun GapCard(gap: SeriesGap, series: String? = null, onClick: () -> Unit
         Box {
             // Dimmed: not on the device. The label says so too, for those who can't see the dimming.
             com.aryan.reader.shared.ui.whitebear.WhiteBearWinterFrost(album.title.hashCode(), shape = MaterialTheme.shapes.small) {
-                AsyncImage(album.coverUrl, null, Modifier.size(112.dp, 156.dp).clip(MaterialTheme.shapes.small).alpha(0.55f),
+                AsyncImage(album.coverUrl, null, Modifier.size(112.dp, 156.dp)
+                    // A panel still in blue pencil: its line is the accent's, not the ink's.
+                    .clip(MaterialTheme.shapes.small).border(InkLineWidth, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.small)
+                    .alpha(0.55f),
                     contentScale = ContentScale.Crop)
             }
             GapLabel(gap.kind, Modifier.padding(6.dp))

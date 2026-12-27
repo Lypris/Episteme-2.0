@@ -73,7 +73,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
 import com.aryan.reader.shared.ui.whitebear.DropdownMenu
 import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
+import com.aryan.reader.shared.ui.ink.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.aryan.reader.shared.ui.whitebear.ExtendedFloatingActionButton
 import com.aryan.reader.shared.ui.whitebear.FloatingActionButton
@@ -511,25 +511,12 @@ fun UnifiedLibraryScreen(
     }
     val advancedFilterCount = uiState.libraryFilters.activeFilterCount()
     val selectedItems = uiState.contextualActionItems
-    // shiroikuma fork: the 白い熊 library view — cover menu, parallel reading, rescan.
+    // shiroikuma fork: the 白い熊 library view — parallel reading, rescan.
     val wbLibraryHost = rememberWhiteBearLibraryHost(
-        onInfo = { item ->
-            selectedBookForInfo = item
-            showSelectedBookInfo = true
-        },
-        onTags = { item -> viewModel.openTagSelection(setOf(item.bookId)) },
-        onShare = { item -> shareOriginal(item) },
-        onSaveCopy = { item ->
-            pendingSaveOriginalItem = item
-            launchDocumentPicker(
-                onUnavailable = { pendingSaveOriginalItem = null }
-            ) { saveOriginalLauncher.launch(item.suggestedOriginalFileName()) }
-        },
         onRescan = { viewModel.rescanLibraryForNewBooks() },
         onAnnotationLibrary = { navController.navigateIfReady(AppDestinations.ANNOTATION_LIBRARY_SCREEN_ROUTE) },
         onUiPage = { navController.navigateIfReady(AppDestinations.WHITE_BEAR_UI_SCREEN_ROUTE) },
         onBanner = { viewModel.showBanner(it) },
-        onDeletePermanently = { viewModel.deleteBookPermanently(it) },
         onOpenBook = { viewModel.onRecentFileClicked(it) },
         onClearSelection = { viewModel.clearContextualAction() },
     )
@@ -873,6 +860,9 @@ fun UnifiedLibraryScreen(
                                 }
                             }
                         } else null,
+                        singleBookItems = selectedItems.singleOrNull()?.let { item ->
+                            { onDismiss -> WhiteBearParallelMenuItems(wbLibraryHost, item.bookId, onDismiss) }
+                        },
                     )
                 }
             },

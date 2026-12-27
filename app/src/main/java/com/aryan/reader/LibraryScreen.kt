@@ -16,11 +16,9 @@
 
 package com.aryan.reader
 
-import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.aryan.reader.shared.ui.whitebear.MenuRole
 import android.annotation.SuppressLint
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -77,15 +75,12 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CollectionsBookmark
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -97,13 +92,10 @@ import com.aryan.reader.shared.ui.whitebear.Button
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import com.aryan.reader.shared.ui.whitebear.DropdownMenu
-import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.aryan.reader.shared.ui.whitebear.ExtendedFloatingActionButton
 import com.aryan.reader.shared.ui.whitebear.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -180,104 +172,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// shiroikuma fork: restored from the 1.0.57 line — upstream 1.0.58 deleted the legacy library screen
-// these lived in; the list item below still offers the cover menu.
-/** 白い熊 UI: per-book actions offered by the cover hamburger menu. */
-data class WhiteBearBookMenuActions(
-    val onInfo: (RecentFileItem) -> Unit,
-    val onTags: (RecentFileItem) -> Unit,
-    val onShare: (RecentFileItem) -> Unit,
-    val onSaveCopy: (RecentFileItem) -> Unit,
-    val onAddParallel: (RecentFileItem) -> Unit,
-    val onStartParallel: (RecentFileItem) -> Unit,
-    val onDelete: (RecentFileItem) -> Unit
-)
-
-/** Yellow hamburger in the cover's bottom-left corner with the per-book action menu. */
-@Composable
-internal fun WhiteBearBookCoverMenu(
-    item: RecentFileItem,
-    actions: WhiteBearBookMenuActions,
-    modifier: Modifier = Modifier
-) {
-    var open by remember { mutableStateOf(false) }
-    val wbContext = LocalContext.current
-    val wbFrame = remember { com.aryan.reader.whitebear.WhiteBearUiState.get(wbContext) }
-    Box(modifier = modifier) {
-        // Bare three yellow dots — no pill behind them. A black outline (offset copies
-        // of the glyph drawn underneath) keeps them visible on yellow and white covers.
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .clickable { open = true },
-            contentAlignment = Alignment.Center
-        ) {
-            val wbOutline = 1.2.dp
-            listOf(
-                -wbOutline to -wbOutline, wbOutline to -wbOutline,
-                -wbOutline to wbOutline, wbOutline to wbOutline,
-                0.dp to -wbOutline, 0.dp to wbOutline,
-                -wbOutline to 0.dp, wbOutline to 0.dp
-            ).forEach { (dx, dy) ->
-                Icon(
-                    Icons.Default.MoreVert,
-                    contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.offset(x = dx, y = dy)
-                )
-            }
-            Icon(
-                Icons.Default.MoreVert,
-                contentDescription = stringResource(R.string.wb_lib_book_actions),
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
-        DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false },
-            modifier = Modifier.border(
-                wbFrame.borderWidth.coerceAtLeast(1f).dp,
-                MaterialTheme.colorScheme.outline,
-                MaterialTheme.shapes.extraSmall
-            )
-        ) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.wb_lib_menu_start_parallel)) },
-                leadingIcon = { Icon(painterResource(id = R.drawable.wb_parallel), contentDescription = null) },
-                onClick = { open = false; actions.onStartParallel(item) }
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.wb_lib_menu_add_parallel)) },
-                leadingIcon = { Icon(painterResource(id = R.drawable.wb_parallel), contentDescription = null) },
-                onClick = { open = false; actions.onAddParallel(item) }
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.wb_lib_menu_info)) },
-                leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-                // Tags are set inside File info, so the menu has no row of its own for them.
-                onClick = { open = false; actions.onInfo(item) }, role = MenuRole.Mark, opens = true)
-            if (item.canExportOriginalFile()) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.wb_lib_menu_share)) },
-                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
-                    onClick = { open = false; actions.onShare(item) }, role = MenuRole.Share)
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.wb_lib_menu_save_copy)) },
-                    leadingIcon = { Icon(painterResource(id = R.drawable.wb_save_alt), contentDescription = null) },
-                    onClick = { open = false; actions.onSaveCopy(item) }, role = MenuRole.Share, opens = true)
-            }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
-                leadingIcon = {
-                    Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                },
-                onClick = { open = false; actions.onDelete(item) }, role = MenuRole.Delete)
-        }
-    }
-}
-
 @Composable
 internal fun LibraryListItem(
     item: RecentFileItem,
@@ -287,7 +181,6 @@ internal fun LibraryListItem(
     onItemLongClick: () -> Unit,
     isDownloading: Boolean,
     usePdfFileNameAsDisplayName: Boolean = false,
-    menuActions: WhiteBearBookMenuActions? = null,
     onAuthorClick: ((String) -> Unit)? = null,
     isAuthorFilterActive: Boolean = false,
 ) {
@@ -322,15 +215,6 @@ internal fun LibraryListItem(
                             .background(MaterialTheme.colorScheme.primary, CircleShape)
                             .padding(6.dp),
                         tint = MaterialTheme.colorScheme.onPrimary,
-                    )
-                }
-                if (menuActions != null && !isSelected) {
-                    WhiteBearBookCoverMenu(
-                        item = item,
-                        actions = menuActions,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(3.dp)
                     )
                 }
             }

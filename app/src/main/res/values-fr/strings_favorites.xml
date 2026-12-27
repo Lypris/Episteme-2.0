@@ -19,9 +19,9 @@
     <string name="comics_favorites_mosaic">Toutes les pages</string>
     <string name="comics_favorites_mosaic_desc">Affiche toutes les pages de l\'album, pour aller à l\'une d\'elles ou la mettre en favorite.</string>
     <string name="comics_favorites_filter">Favorites (%1$d)</string>
-    <string name="comics_favorites_mosaic_empty">Aucune planche favorite dans cet album. Touchez l\'étoile d\'une page pour l\'ajouter.</string>
+    <string name="comics_favorites_mosaic_empty">Aucune planche favorite dans cet album. Touchez le ruban d\'une page pour l\'ajouter.</string>
     <string name="comics_favorites_empty_title">Aucune planche favorite pour le moment</string>
-    <string name="comics_favorites_empty_text">Pendant la lecture, touchez l\'étoile pour garder la page affichée, ou ouvrez la mosaïque des pages pour en choisir plusieurs. Elles se retrouvent toutes ici, même si l\'album quitte la bibliothèque.</string>
+    <string name="comics_favorites_empty_text">Pendant la lecture, touchez le ruban pour garder la page affichée, ou ouvrez la mosaïque des pages pour en choisir plusieurs. Elles se retrouvent toutes ici, même si l\'album quitte la bibliothèque.</string>
     <string name="comics_favorites_open">Ouvrir dans l\'album</string>
     <string name="comics_favorites_album_gone">Cet album n\'est plus dans la bibliothèque.</string>
     <string name="comics_favorites_share">Partager l\'image</string>

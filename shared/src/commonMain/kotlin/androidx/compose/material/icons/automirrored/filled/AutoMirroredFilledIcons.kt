@@ -242,6 +242,7 @@ private fun materialIcon(
     autoMirror: Boolean,
     paths: List<String>
 ): ImageVector {
+    com.aryan.reader.shared.ui.inkIcon(name, autoMirror)?.let { return it }
     return ImageVector.Builder(
         name = name,
         defaultWidth = defaultWidth.dp,

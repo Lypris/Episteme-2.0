@@ -71,7 +71,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CollectionsBookmark
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
@@ -178,7 +177,6 @@ import com.aryan.reader.shared.ui.whitebear.DropdownMenuItem
 import com.aryan.reader.shared.ui.whitebear.ExtendedFloatingActionButton
 import com.aryan.reader.shared.ui.whitebear.FilledTonalButton
 import com.aryan.reader.shared.ui.whitebear.HorizontalDivider
-import com.aryan.reader.shared.ui.whitebear.MenuRole
 import com.aryan.reader.shared.ui.whitebear.TextButton
 import com.aryan.reader.shared.ui.whitebear.WhiteBearWinterFrost
 import com.aryan.reader.shared.ui.whitebear.WhiteBearWinterScene
@@ -443,7 +441,6 @@ private fun WhiteBearLibraryGridItem(
     onItemClick: () -> Unit,
     onItemLongClick: () -> Unit,
     usePdfFileNameAsDisplayName: Boolean,
-    menuActions: WhiteBearBookMenuActions? = null,
     onAuthorClick: ((String) -> Unit)? = null,
     isAuthorFilterActive: Boolean = false,
     winterThemeEnabled: Boolean = false
@@ -514,15 +511,6 @@ private fun WhiteBearLibraryGridItem(
                     )
                 }
             }
-            if (menuActions != null) {
-                WhiteBearBookCoverMenu(
-                    item = item,
-                    actions = menuActions,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(4.dp)
-                )
-            }
         }
         Text(
             item.cardTitle(usePdfFileNameAsDisplayName),
@@ -568,79 +556,75 @@ private fun WhiteBearLibraryGridItem(
  * upstream's signatures grow by a single parameter.
  */
 internal class WhiteBearLibraryHost(
-    val menuActions: WhiteBearBookMenuActions,
     val onRescan: () -> Unit,
     val onAnnotationLibrary: () -> Unit,
     val onUiPage: () -> Unit,
     val onBanner: (String) -> Unit,
-    val onDeletePermanently: (String) -> Unit,
     val onOpenBook: (RecentFileItem) -> Unit,
     val onClearSelection: () -> Unit,
 ) {
-    var deleteCandidate by mutableStateOf<RecentFileItem?>(null)
     var showParallelOrder by mutableStateOf(false)
+}
+
+/** The parallel-reading commands for the one selected book, in the menu a long press opens. */
+@Composable
+internal fun WhiteBearParallelMenuItems(host: WhiteBearLibraryHost, bookId: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val parallel = remember { com.aryan.reader.whitebear.WhiteBearParallelState.get(context) }
+    val icon: @Composable () -> Unit = { Icon(painterResource(R.drawable.wb_parallel), contentDescription = null) }
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.wb_lib_menu_start_parallel)) },
+        leadingIcon = icon,
+        onClick = {
+            onDismiss()
+            parallel.startNewSet(bookId)
+            host.onBanner(context.getString(R.string.wb_lib_parallel_new))
+            host.onClearSelection()
+        },
+    )
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.wb_lib_menu_add_parallel)) },
+        leadingIcon = icon,
+        onClick = {
+            onDismiss()
+            val ids = (parallel.bookIds + bookId).distinct().take(3)
+            parallel.updateSet(ids)
+            host.onBanner(context.getString(R.string.wb_lib_parallel_added, ids.size))
+            host.onClearSelection()
+        },
+    )
 }
 
 @Composable
 internal fun rememberWhiteBearLibraryHost(
-    onInfo: (RecentFileItem) -> Unit,
-    onTags: (RecentFileItem) -> Unit,
-    onShare: (RecentFileItem) -> Unit,
-    onSaveCopy: (RecentFileItem) -> Unit,
     onRescan: () -> Unit,
     onAnnotationLibrary: () -> Unit,
     onUiPage: () -> Unit,
     onBanner: (String) -> Unit,
-    onDeletePermanently: (String) -> Unit,
     onOpenBook: (RecentFileItem) -> Unit,
     onClearSelection: () -> Unit,
 ): WhiteBearLibraryHost {
     val context = LocalContext.current
     // The callbacks close over state of the screen; always call the latest ones.
-    val info by rememberUpdatedState(onInfo)
-    val tags by rememberUpdatedState(onTags)
-    val share by rememberUpdatedState(onShare)
-    val saveCopy by rememberUpdatedState(onSaveCopy)
     val rescan by rememberUpdatedState(onRescan)
     val annotations by rememberUpdatedState(onAnnotationLibrary)
     val uiPage by rememberUpdatedState(onUiPage)
     val banner by rememberUpdatedState(onBanner)
-    val delete by rememberUpdatedState(onDeletePermanently)
     val open by rememberUpdatedState(onOpenBook)
     val clear by rememberUpdatedState(onClearSelection)
-    return remember(context) {
-        lateinit var host: WhiteBearLibraryHost
-        host = WhiteBearLibraryHost(
-            menuActions = WhiteBearBookMenuActions(
-                onInfo = { info(it) },
-                onTags = { tags(it) },
-                onShare = { share(it) },
-                onSaveCopy = { saveCopy(it) },
-                onAddParallel = { item ->
-                    val parallel = com.aryan.reader.whitebear.WhiteBearParallelState.get(context)
-                    val ids = (parallel.bookIds + item.bookId).distinct().take(3)
-                    parallel.updateSet(ids)
-                    banner(context.getString(R.string.wb_lib_parallel_added, ids.size))
-                },
-                onStartParallel = { item ->
-                    com.aryan.reader.whitebear.WhiteBearParallelState.get(context).startNewSet(item.bookId)
-                    banner(context.getString(R.string.wb_lib_parallel_new))
-                },
-                onDelete = { item -> host.deleteCandidate = item },
-            ),
+    return remember {
+        WhiteBearLibraryHost(
             onRescan = { rescan() },
             onAnnotationLibrary = { annotations() },
             onUiPage = { uiPage() },
             onBanner = { banner(it) },
-            onDeletePermanently = { delete(it) },
             onOpenBook = { open(it) },
             onClearSelection = { clear() },
         )
-        host
     }
 }
 
-/** The two dialogs of the 白い熊 library: delete one book, and order a parallel-reading set. */
+/** The dialog of the 白い熊 library that orders a parallel-reading set. */
 @Composable
 internal fun WhiteBearLibraryDialogs(
     host: WhiteBearLibraryHost,
@@ -648,34 +632,6 @@ internal fun WhiteBearLibraryDialogs(
     usePdfFileNameAsDisplayName: Boolean,
 ) {
     val context = LocalContext.current
-    host.deleteCandidate?.let { candidate ->
-        val wbFrame = remember { com.aryan.reader.whitebear.WhiteBearUiState.get(context) }
-        val deleteColor = MenuRole.Delete.color()
-        AlertDialog(
-            destructive = true,
-            onDismissRequest = { host.deleteCandidate = null },
-            icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = deleteColor) },
-            title = { Text(stringResource(R.string.wb_lib_delete_title)) },
-            text = {
-                Text(stringResource(R.string.wb_lib_delete_text, candidate.cardTitle(usePdfFileNameAsDisplayName)))
-            },
-            confirmButton = {
-                // Destructive: the red goes to frame and label, the pill stays unfilled.
-                Button(
-                    onClick = {
-                        host.deleteCandidate = null
-                        host.onDeletePermanently(candidate.bookId)
-                    },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = deleteColor),
-                ) { Text(stringResource(R.string.action_delete)) }
-            },
-            dismissButton = {
-                com.aryan.reader.shared.ui.whitebear.OutlinedButton(onClick = { host.deleteCandidate = null }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
     if (host.showParallelOrder) {
         val items = selectedItems.toList()
         WhiteBearParallelOrderDialog(
@@ -1006,7 +962,6 @@ internal fun WhiteBearLibraryHome(
                                     onItemClick = { openBook(item) },
                                     onItemLongClick = { onBookLongClick(item) },
                                     usePdfFileNameAsDisplayName = usePdfFileNameAsDisplayName,
-                                    menuActions = host.menuActions,
                                     onAuthorClick = onAuthorTap,
                                     isAuthorFilterActive = authorFilter != null,
                                     winterThemeEnabled = winterThemeEnabled,
@@ -1045,7 +1000,6 @@ internal fun WhiteBearLibraryHome(
                                 onItemLongClick = { onBookLongClick(item) },
                                 isDownloading = item.bookId in downloadingBookIds,
                                 usePdfFileNameAsDisplayName = usePdfFileNameAsDisplayName,
-                                menuActions = host.menuActions,
                                 onAuthorClick = onAuthorTap,
                                 isAuthorFilterActive = authorFilter != null,
                             )

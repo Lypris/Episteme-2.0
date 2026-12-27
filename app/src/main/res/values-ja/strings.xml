@@ -2664,8 +2664,8 @@
     <string name="reader_fonts">閲覧用の字体</string>
     <string name="app_font_title">アプリの字体</string>
     <string name="app_font_desc">アプリの移動、設定、一覧、ダイアログ、閲覧画面の操作部に使います。</string>
-    <string name="app_font_system">システム</string>
-    <string name="app_font_system_desc">端末の既定を使います</string>
+    <string name="app_font_system">Libre Franklin</string>
+    <string name="app_font_system_desc">アプリ独自のフォント</string>
     <string name="app_font_serif">セリフ</string>
     <string name="app_font_serif_desc">昔ながらの読み物向きの字形</string>
     <string name="app_font_sans">サンセリフ</string>

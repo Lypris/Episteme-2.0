@@ -19,6 +19,8 @@
  */
 package com.aryan.reader
 
+import com.aryan.reader.shared.ui.ink.OutlinedCard
+import com.aryan.reader.shared.ui.ink.Card
 import android.app.Activity
 import timber.log.Timber
 import android.widget.Toast

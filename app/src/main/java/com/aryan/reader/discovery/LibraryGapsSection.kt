@@ -19,6 +19,7 @@
  */
 package com.aryan.reader.discovery
 
+import com.aryan.reader.shared.ui.ink.InkCaption
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -43,8 +44,7 @@ fun LibraryGapsSection(model: DiscoveryViewModel, modifier: Modifier = Modifier)
     val state by model.libraryGaps.collectAsStateWithLifecycle()
     if (state.total == 0) return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.dashboard_missing), Modifier.padding(horizontal = 16.dp),
-            style = MaterialTheme.typography.titleLarge)
+        InkCaption(stringResource(R.string.dashboard_missing), Modifier.padding(horizontal = 16.dp))
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (state.seriesWithGaps > 0) {
                 val albums = pluralStringResource(R.plurals.dashboard_missing_albums, state.count, state.count)

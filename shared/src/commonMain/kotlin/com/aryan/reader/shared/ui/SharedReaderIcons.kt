@@ -116,7 +116,7 @@ object SharedReaderIcons {
         autoMirror: Boolean = false,
         /** 24 for the older Material Icons grid (`apps`, `handyman`), 960 for Symbols. */
         viewport: Float = 960f,
-    ) = ImageVector.Builder(
+    ) = inkIcon(name.removePrefix("Reader"), autoMirror) ?: ImageVector.Builder(
             name = name,
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,

@@ -1,5 +1,11 @@
 package com.aryan.reader.shared.ui
 
+import com.aryan.reader.shared.ui.ink.inkRing
+import com.aryan.reader.shared.ui.ink.inkColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
@@ -62,12 +68,18 @@ fun SharedMobileMainScaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                 destinations.forEach { destination ->
                     NavigationBarItem(
                         selected = selectedDestination == destination,
                         onClick = { onDestinationSelected(destination) },
-                        icon = { destinationIcon(destination) },
+                        // Fork: circled in ink instead of Material's filled pill.
+                        icon = { Box(Modifier.inkRing(selectedDestination == destination)) { destinationIcon(destination) } },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = Color.Transparent,
+                            selectedIconColor = inkColor,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                         label = { destinationLabel(destination) },
                         modifier = Modifier.testTag(
                             when (destination) {

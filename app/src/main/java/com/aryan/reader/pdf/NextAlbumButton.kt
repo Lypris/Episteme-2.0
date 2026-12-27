@@ -22,41 +22,35 @@ package com.aryan.reader.pdf
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.aryan.reader.R
+import com.aryan.reader.shared.ui.ink.InkLineWidth
+import com.aryan.reader.shared.ui.ink.inkFrame
 
 /** The comic reader's way to the end-of-album sheet: time spent, rating, following album. */
 @Composable
 internal fun AlbumFinishedButton(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
-        ExtendedFloatingActionButton(
-            onClick = onClick,
-            containerColor = Color.Black.copy(alpha = 0.75f),
-            contentColor = Color.White,
-            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-            modifier = Modifier.testTag("AlbumFinishedButton")
-                .border(1.dp, Color.White.copy(alpha = 0.6f), FloatingActionButtonDefaults.extendedFabShape),
-        ) {
-            Text(stringResource(R.string.comics_finish_open))
-            Spacer(Modifier.width(8.dp))
-            Icon(Icons.Default.Star, contentDescription = null)
-        }
+        AlbumButton(stringResource(R.string.comics_finish_open), Icons.Default.Star, onClick, Modifier.testTag("AlbumFinishedButton"))
     }
 }
 
@@ -64,19 +58,7 @@ internal fun AlbumFinishedButton(visible: Boolean, onClick: () -> Unit, modifier
 @Composable
 internal fun NextAlbumButton(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
-        ExtendedFloatingActionButton(
-            onClick = onClick,
-            containerColor = Color.Black.copy(alpha = 0.75f),
-            contentColor = Color.White,
-            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-            // The border keeps the button visible over the black margins around a page.
-            modifier = Modifier.testTag("NextAlbumButton")
-                .border(1.dp, Color.White.copy(alpha = 0.6f), FloatingActionButtonDefaults.extendedFabShape),
-        ) {
-            Text(stringResource(R.string.reader_next_album))
-            Spacer(Modifier.width(8.dp))
-            Icon(Icons.Default.SkipNext, contentDescription = null)
-        }
+        AlbumButton(stringResource(R.string.reader_next_album), Icons.Default.SkipNext, onClick, Modifier.testTag("NextAlbumButton"))
     }
 }
 
@@ -87,17 +69,28 @@ internal fun NextAlbumButton(visible: Boolean, onClick: () -> Unit, modifier: Mo
 @Composable
 internal fun MarkAsReadButton(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
-        ExtendedFloatingActionButton(
-            onClick = onClick,
-            containerColor = Color.Black.copy(alpha = 0.75f),
-            contentColor = Color.White,
-            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-            modifier = Modifier.testTag("MarkAsReadButton")
-                .border(1.dp, Color.White.copy(alpha = 0.6f), FloatingActionButtonDefaults.extendedFabShape),
+        AlbumButton(stringResource(R.string.reader_mark_as_read), Icons.Default.Check, onClick, Modifier.testTag("MarkAsReadButton"))
+    }
+}
+
+/** A caption box: paper framed in ink, readable over any page. */
+@Composable
+private fun AlbumButton(text: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        border = inkFrame(InkLineWidth),
+    ) {
+        Row(
+            Modifier.heightIn(min = 40.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(stringResource(R.string.reader_mark_as_read))
-            Spacer(Modifier.width(8.dp))
-            Icon(Icons.Default.Check, contentDescription = null)
+            Text(text, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
         }
     }
 }

@@ -19,8 +19,10 @@
  */
 package com.aryan.reader.comics.favorites
 
+import com.aryan.reader.shared.ui.ink.inkPicture
+import com.aryan.reader.shared.ui.ink.InkCaption
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -64,7 +66,7 @@ internal fun FavoritePagesSection(
     val owned = remember(books) { ownedBookIds(books) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.comics_favorites_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Box(Modifier.weight(1f)) { InkCaption(stringResource(R.string.comics_favorites_title)) }
             TextButton(onClick = onOpenAll) { Text(stringResource(R.string.comics_favorites_see_all)) }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -87,7 +89,7 @@ private fun FavoriteTile(store: FavoritePagesStore, page: FavoritePage, onOpen: 
             FavoritePageImage(
                 store, page, contentDescription = null,
                 modifier = Modifier.fillMaxSize().clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+                    .inkPicture(),
                 contentScale = ContentScale.Crop,
             )
         }

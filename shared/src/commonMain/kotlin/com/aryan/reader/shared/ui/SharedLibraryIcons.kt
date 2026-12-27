@@ -22,7 +22,7 @@ object SharedLibraryIcons {
      * so switching between the two never shifts the icon's optical weight.
      */
     val ListBulleted: ImageVector by lazy {
-        ImageVector.Builder(
+        inkIcon("List") ?: ImageVector.Builder(
             name = "ListBulleted",
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
@@ -70,7 +70,7 @@ object SharedLibraryIcons {
      * corners), so the two view-mode glyphs sit at the same optical weight.
      */
     val GridView: ImageVector by lazy {
-        ImageVector.Builder(
+        inkIcon("Grid") ?: ImageVector.Builder(
             name = "GridView",
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
