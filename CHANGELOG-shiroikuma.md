@@ -2,7 +2,7 @@
 
 Everything built on top of stock Episteme, per release, newest on top. From the next release on, a section has two parts: “白い熊 書籍閲覧” with our changes, and “Upstream Episteme” with what upstream brings that the release newly contains. The sections below keep the shape they were published in.
 
-## Next release
+## 1.0.62+004 — 2026-12-27
 
 ### A new look, drawn in ink
 
@@ -16,6 +16,15 @@ Everything built on top of stock Episteme, per release, newest on top. From the 
 - **One touch**: at rest there is only the page. A touch moves it back and the commands appear in its margin, never on the drawing: title, Panels, Image, Keep, Tools. Every other command is behind Tools. Searching, editing, reading aloud, automatic scrolling and the split view keep the former bars.
 - **The album at a glance**: under the page, a miniature of every page with its real panels, inked once read. Tap or slide along it to move, and go back to the page left with one tap. Next to it, the pages left and the time they should take.
 - **Background in the colour of the pages** (Image, on by default): the line between two pages disappears. The colour is measured on the edges of each page and follows the reader's theme.
+
+### Faster
+
+Measured on a Xiaomi Pad 6 with a library of 1,164 books.
+
+- **The library scrolls smoothly**: the frost of the Winter theme is drawn once instead of at every frame. Late frames went from 77 % to 2 %, and the app at rest uses about a third of the processor time.
+- **Zooming in a comic** is sharp after 0.2 s instead of 1.8 s, and turning pages costs less.
+- **Comics open without being copied first** (CBZ): the first page shows after 0.4 s instead of 0.9 s.
+- **Every cover is a JPEG**. After the update, the PNG covers of the linked folders are drawn again from the books, sharper than before, in the background while the app is open; each old file is deleted once its new cover is in place.
 
 ## 1.0.62+003 — 2026-12-24
 
