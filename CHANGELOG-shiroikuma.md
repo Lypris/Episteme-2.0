@@ -2,6 +2,99 @@
 
 Everything built on top of stock Episteme, per release, newest on top. From the next release on, a section has two parts: “白い熊 書籍閲覧” with our changes, and “Upstream Episteme” with what upstream brings that the release newly contains. The sections below keep the shape they were published in.
 
+## 1.0.62+017.1 — 2026-12-27
+
+ShiroiKuma0's changes up to 1.0.62+017 join ours. The base is still Episteme 1.0.62.
+
+### From ShiroiKuma0
+
+- **PDF night mode**, one tap in the bar: dark pages with light text, scans included.
+- **Two pages side by side in a PDF**, in vertical scrolling too, remembered for each book.
+- **A highlight can run on to the next page** of a PDF, and its borders can be moved. Selecting shows a larger magnifier and the letters taken.
+- **Brightness by a swipe** on the left third of the page, in PDFs too.
+- **Books with several authors** count under each of them in the filters.
+- **New books keep their author and cover** when a second scan follows right behind the first.
+- **Editing a PDF's metadata** updates both places where the file keeps it.
+- **A search field** on the interface settings page.
+
+The details are in ShiroiKuma0's own sections below.
+
+### Fitted to Episteme 2.0
+
+- Night mode follows the theme: its text is yellow only with the black-yellow theme, or when that colour is chosen in the settings.
+- Comics are left alone: no night mode on their drawings, no brightness swipe over their gestures.
+- The new buttons are drawn in ink, and their texts are in French.
+
+## ShiroiKuma0 1.0.62+017 — 2026-12-27
+
+### 白い熊 書籍閲覧
+
+- **Two pages side by side in a PDF, in vertical scrolling too.** A new button in the bar, beside the moon, switches the book in front between one page and two. Two pages stand in one row at one height, fill the width together and meet at the spine; the rows scroll up one after the other. Before, a spread existed in page-turning mode only, as one setting for all books.
+- **The choice is remembered for each book**, and it holds in both reading modes: in page-turning mode the same button switches the spread. A book never switched follows the general “PDF page spread” setting, which is whatever was chosen last.
+- **The pairs come from the file where it says so.** 白い熊 走査 marks every page of its exports as a left page, a right page or a page that stands alone, and writes the reading direction. A left page directly followed by a right page is one row — a right page then a left one in a book read from the right. A left or right page without its mate keeps its half; a page that stands alone is centred at the height of a usual row, so a cover comes out at about half the width and a double page taken as one picture at about the whole of it. A mark that does not fit the page count is ignored whole.
+- **A file without the mark pairs by position**, and **“First page alone” is remembered for each book** as well: it decides whether the pairs are 1–2, 3–4 or 2–3, 4–5.
+- **The page spread is offered in Visual Options in vertical scrolling too.** It used to vanish there without a word.
+- **The page stays over the switch.** Switching to two pages shows the row of the page that was in front, whole and in the middle where it fits; switching back returns to exactly the view that was left, as long as the book is still on that row. A page read enlarged keeps its zoom and the part that was in the middle of the screen.
+- **Zooming out goes further**: to half of the zoom that shows a page whole, so two pages — or two rows of two — fit the screen under each other. The reader used to stop at the whole page. The zoom reset brings a zoomed-out page back.
+- **The header names both pages of a row**, “48–49/193”, and so does the label shown while the slider is dragged. The spread label of page-turning mode has the same dash.
+- **The small page-number label of a left page stands at its outer corner**, clear of the text at the spine.
+- Drawing, the ink selection with its lasso and edit bar, text boxes and the eraser ring take the page’s place in its row into account.
+- **Editing a PDF’s metadata now updates its XMP block as well.** A PDF says its title, author and tags in two places, and programs differ in which they believe; an edit made here was not seen by those that read the XMP block first, 白い熊 走査 among them. Title, author (several writers joined with “ & ” become one entry each), tags and description are brought in line; everything else in the block stays byte for byte. No block is created where there is none, and a block that cannot be read is left alone without failing the edit.
+- The page marks and the reading direction of a 白い熊 走査 export survive a metadata edit; a unit test guards it.
+- `shiroikuma-shosekietsuran_1.0.62+017_arm64-v8a.apk`, signed; version code 660047. (`1.0.62+014` to `1.0.62+016` were built but not released.)
+
+### Upstream Episteme
+
+Nothing new: the base is v1.0.62, as in 1.0.62+001.
+
+## ShiroiKuma0 1.0.62+013 — 2026-12-25
+
+### 白い熊 書籍閲覧
+
+- **Night mode for PDFs, one tap in the bar.** A moon beside the palette turns every PDF page black with yellow text; the sun that takes its place brings the pages back as they were. The theme chosen under the palette is not touched, and picking a theme there ends night mode. The state is remembered and holds for every PDF, in both reading modes and in the page thumbnails; the page number in the corner of a page takes the night text colour. Scanned pages turn too, also when images are set to keep their colours; pictures inside a page then still keep theirs. The button can be moved, put in the bottom bar or hidden under Customize Toolbar.
+- **A highlight in a PDF can run on to the next page.** Drag a handle over the end of the page onto the other; the magnifier and the strip of text follow. It is one highlight: one entry in the list, one sheet with the whole text, one colour, note and deletion. A word divided at the end of the page is put together in the text. In the file it is kept as one ordinary highlight per page, so syncing and saving into the PDF work as before; other versions of the app show its parts singly. It needs pages that carry their own text.
+- **Running heads, page numbers and running feet between the pages are left out** of such a highlight, where they are recognised: a page number alone, a line the pages around have too, or a number beside capitals. **Header and footer** in its sheet lists the lines at each page end it runs over, each with a switch, to leave out or take in what was not recognised rightly. The choice stays when the borders are moved.
+- **The borders of a saved highlight can be moved**, over pages too. A long press on it, or “Move borders” in the sheet a tap opens, puts the handles at its ends. Each time a handle is let go the highlight takes the new range and keeps its colour, style, note and comments; a tap on the page ends it. A long press on a highlight therefore no longer starts a new selection there.
+- **Selecting text in a PDF: the letters taken are shown as text**, in a strip over the magnifier. In a scan the letters of the text layer stand a little beside the printed ones, so the coloured ground on the page could leave out a word's first letters unseen. The end being dragged stands in the middle of the strip as an upright line; the taken text is bold on the colour of the selection, the text left out dim beside it.
+- **A much larger magnifier, clear of the finger**, in PDFs and in the app's own text readers, paged and scrolling. It is up to 600 × 160 dp, as wide as the window allows, shows the lines above and below the selected one, and is 1.6 times as large as the text on the screen at any zoom of the page. It stands well above the finger; near the top of the screen it becomes lower, then moves beside the finger.
+- **The brightness swipe works in PDFs too.** Swiping up or down on the left third of the page slides the brightness in single percents, as in the books, with the same readout and the same switch on the 白い熊 UI page. Pages are scrolled from the middle or the right. While text is selected, while drawing, with two fingers and in the one-hand zoom the swipe stays out of the way.
+- **UI page: a search field** above the chip index finds any item of the page — headings, labels, descriptions and options — in every language of the app at once. A tap on a hit unfolds the section, scrolls to the item and flashes it.
+- **UI page:** a new section “PDF pages” with the night-mode switch and the two night colours, page and text.
+- The text of a highlight no longer shows a box where a word is divided at the end of a line.
+- `shiroikuma-shosekietsuran_1.0.62+013_arm64-v8a.apk`, signed; version code 660043. (`1.0.62+007` to `1.0.62+012` were built but not released.)
+
+### Upstream Episteme
+
+Nothing new: the base is v1.0.62, as in 1.0.62+001.
+
+## ShiroiKuma0 1.0.62+006 — 2026-12-25
+
+### 白い熊 書籍閲覧
+
+- **New books keep their author and cover.** When a second rescan followed right behind the one that found a new book, it cancelled the reading of that book's author and cover, and nothing started it again until another book arrived or a full sync ran. A rescan now starts it whenever books are still waiting for it.
+- **An interrupted reading keeps its results.** Books already read when a rescan interrupts are saved; the one being read at that moment is read again next time, not recorded as having no author and no cover. With several synced directories, one no longer cancels the reading of another.
+- **EPUB metadata is read directly from its place in the file.** Title, author, tags, series and cover are looked up in the zip's own table of contents; before, everything stored ahead of them was unpacked first, more than once per book. This spares processor time when many books are added. A file whose table of contents is damaged is read the old way.
+- `shiroikuma-shosekietsuran_1.0.62+006_arm64-v8a.apk`, signed; version code 660036. (`1.0.62+005` was built but not released.)
+
+### Upstream Episteme
+
+Nothing new: the base is v1.0.62, as in 1.0.62+001.
+
+## ShiroiKuma0 1.0.62+004 — 2026-12-23
+
+### 白い熊 書籍閲覧
+
+- **Books with several authors.** An author tag such as “John Doe & Jane Doe” is read as two authors. The author filter of the library lists each of them once, searching it for “Doe” finds both, and choosing one shows every book they wrote, alone or with others; the tag filter then offers the tags of those books too. A tap on a name in the author line under a book filters by that name. The author field of the metadata editor suggests single names and completes the one after the last “&”.
+- **EPUBs with several author tags.** An EPUB that lists its authors in separate tags is shown with all of them, joined as “John Doe & Jane Doe”; before, only the first was read. A person marked in the file only as an illustrator, translator or the like is not counted as an author, unless nobody is marked as one. Cached books are parsed again once.
+- **Kindle and FB2 files with several authors.** All authors of a MOBI file are read, not only the first, and those of an FB2 file are joined by “&” instead of commas, so the author filter lists each of them. In an FB2 file only the authors of the book count, no longer the maker of the file or the authors of the original of a translation; opening such a book no longer runs all names together.
+- **Books already in the library** are read once more in the background on the first start and their authors corrected; an author edited by hand stays.
+- **Metadata editor.** Saving other changes to an EPUB with several author tags no longer drops the further ones.
+- `shiroikuma-shosekietsuran_1.0.62+004_arm64-v8a.apk`, signed; version code 660034. (`1.0.62+002` and `1.0.62+003` were built but not released.)
+
+### Upstream Episteme
+
+Nothing new: the base is v1.0.62, as in 1.0.62+001.
+
 ## 1.0.62+001.1 — 2026-12-27
 
 First release built and signed on GitHub. The app is the one of 1.0.62+004 below, with a new numbering.

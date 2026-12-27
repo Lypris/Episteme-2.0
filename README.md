@@ -87,6 +87,9 @@ One tap writes a timestamped ZIP holding every settings category and the library
 ## 👆 Reading gestures
 Side-third taps turn pages in every render mode; a right-third vertical swipe changes font size and a left-third swipe changes brightness; page turns can click with one of five sounds. Every gesture has its own toggle. Links in the side zones always win over page-turn taps.
 
+## 🌙 PDFs
+Night mode turns every PDF page dark with light text in one tap, scans included. Two pages can stand side by side, in vertical scrolling too, remembered for each book. A highlight can run on to the next page, and its borders can be moved.
+
 ## 🗄️ Library tools
 The library offers a grid layout, adjustable cover and text sizes, author and tag filters, a fast scroller for large collections, and per-book actions for information, tags, sharing, parallel reading and deletion. Folder-synced files can be deleted with confirmation and the library updates immediately.
 

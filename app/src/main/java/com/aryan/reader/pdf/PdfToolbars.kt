@@ -252,6 +252,8 @@ internal fun PdfTopBar(
                                             ) {
                                                 Icon(painterResource(id = R.drawable.palette), contentDescription = stringResource(R.string.tooltip_theme_desc), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
+                                            PdfReaderTool.NIGHT_MODE -> WhiteBearPdfNightButton()
+                                            PdfReaderTool.TWO_PAGES -> WhiteBearTwoPagesButton()
                                             PdfReaderTool.BRIGHTNESS -> TooltipIconButton(
                                                 text = stringResource(R.string.reader_brightness_title),
                                                 description = stringResource(R.string.reader_brightness_system_desc),
@@ -734,9 +736,9 @@ internal fun PdfTopBar(
 /** The tool menu opened from the comic margin. */
 internal class ComicToolMenu(val onShowAllPages: () -> Unit, val onClosed: () -> Unit)
 
-/** The tools the bars would show; the margin's rail already does what the page slider does. */
+/** The tools the bars would show; the margin's rail already does what the page slider does, and comics have no night mode. */
 internal fun comicMenuShows(tool: PdfReaderTool, hiddenTools: Set<String>, canSplit: Boolean): Boolean =
-    isPdfToolbarPlacementTool(tool) && tool.name !in hiddenTools && tool != PdfReaderTool.SLIDER &&
+    isPdfToolbarPlacementTool(tool) && tool.name !in hiddenTools && tool != PdfReaderTool.SLIDER && tool != PdfReaderTool.NIGHT_MODE &&
         (tool != PdfReaderTool.SPLIT_VIEW || canSplit)
 
 @Composable
@@ -764,6 +766,11 @@ private fun HiddenPdfToolMenuItem(
     onToggleTts: () -> Unit,
     onShowScreenOrientation: () -> Unit
 ) {
+    val night = rememberWhiteBearUiState()
+    // shiroikuma fork: one page or two, for the book in front.
+    val twoPagesContext = androidx.compose.ui.platform.LocalContext.current
+    val twoPagesKey = WhiteBearTwoPages.activeKey
+    val twoPagesOn = twoPagesKey != null && WhiteBearTwoPages.isOn(twoPagesContext, twoPagesKey)
     val enabled = when (tool) {
         PdfReaderTool.SLIDER,
         PdfReaderTool.TOC,
@@ -778,6 +785,8 @@ private fun HiddenPdfToolMenuItem(
             closeMenu()
             when (tool) {
                 PdfReaderTool.THEME -> onShowThemePanel()
+                PdfReaderTool.NIGHT_MODE -> night.updatePdfNightMode(!night.pdfNightMode)
+                PdfReaderTool.TWO_PAGES -> twoPagesKey?.let { WhiteBearTwoPages.set(twoPagesContext, it, !twoPagesOn) }
                 PdfReaderTool.BRIGHTNESS -> onShowBrightnessControl()
                 PdfReaderTool.LOCK_PANNING -> onToggleScrollLock()
                 PdfReaderTool.DICTIONARY -> onShowDictionarySettings()
@@ -798,6 +807,8 @@ private fun HiddenPdfToolMenuItem(
                 PdfReaderTool.DICTIONARY -> Icon(com.aryan.reader.shared.ui.SharedReaderIcons.ExternalApps, contentDescription = null, modifier = Modifier.size(24.dp))
                 PdfReaderTool.SPLIT_VIEW -> Icon(painterResource(id = R.drawable.splitscreen_portrait), contentDescription = null, modifier = Modifier.size(24.dp))
                 PdfReaderTool.THEME -> Icon(painterResource(id = R.drawable.palette), contentDescription = null, modifier = Modifier.size(24.dp))
+                PdfReaderTool.NIGHT_MODE -> Icon(painterResource(id = whiteBearPdfNightIcon(night.pdfNightMode)), contentDescription = null, modifier = Modifier.size(24.dp))
+                PdfReaderTool.TWO_PAGES -> Icon(painterResource(id = whiteBearTwoPagesIcon(twoPagesOn)), contentDescription = null, modifier = Modifier.size(24.dp))
                 PdfReaderTool.BRIGHTNESS -> Icon(painterResource(id = R.drawable.contrast), contentDescription = null, modifier = Modifier.size(24.dp))
                 PdfReaderTool.LOCK_PANNING -> Icon(
                     imageVector = if (isScrollLocked) Icons.Default.Lock else Icons.Default.LockOpen,
@@ -948,6 +959,8 @@ fun PdfBottomBar(
                             ) {
                                 Icon(painterResource(id = R.drawable.palette), contentDescription = stringResource(R.string.tooltip_theme_desc), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            PdfReaderTool.NIGHT_MODE -> WhiteBearPdfNightButton()
+                            PdfReaderTool.TWO_PAGES -> WhiteBearTwoPagesButton()
                             PdfReaderTool.BRIGHTNESS -> TooltipIconButton(
                                 text = stringResource(R.string.reader_brightness_title),
                                 description = stringResource(R.string.reader_brightness_system_desc),

@@ -3321,4 +3321,26 @@
     <string name="wb_up_ai_remove_provider_desc">Retire le fournisseur et sa clé enregistrée. Les modèles déjà choisis pour une fonction sont effacés.</string>
     <string name="reader_mark_as_read">Marquer comme lu</string>
     <string name="banner_marked_as_read_single">Marqué comme lu</string>
+    <!-- PDF : mode nuit, deux pages, surlignage sur plusieurs pages ; recherche de la page d'interface -->
+    <string name="wb_sec_pdf">Pages des PDF</string>
+    <string name="wb_pdf_night_mode">Mode nuit</string>
+    <string name="wb_pdf_night_mode_desc">Pages sombres et texte clair, pour tous les PDF</string>
+    <string name="wb_pdf_night_mode_off">Quitter le mode nuit</string>
+    <string name="wb_pdf_night_mode_off_desc">Revenir aux couleurs de page d\'avant</string>
+    <string name="wb_pdf_two_pages">Deux pages</string>
+    <string name="wb_pdf_two_pages_desc">Deux pages côte à côte, pour ce livre</string>
+    <string name="wb_pdf_one_page">Une page</string>
+    <string name="wb_pdf_one_page_desc">Une page à la fois, pour ce livre</string>
+    <string name="wb_slot_pdf_night_ground">Mode nuit : page</string>
+    <string name="wb_slot_pdf_night_text">Mode nuit : texte</string>
+    <string name="wb_lbl_night_mode">Mode nuit</string>
+    <string name="wb_lbl_two_pages">Deux pages</string>
+    <string name="wb_search_hint">Rechercher dans cette page</string>
+    <string name="wb_search_none">Rien ne correspond dans cette page.</string>
+    <string name="wb_move_borders">Déplacer les limites</string>
+    <string name="wb_move_borders_none">Impossible de déplacer les limites : la page ne contient pas ce texte.</string>
+    <string name="wb_header_footer">En-tête et pied de page</string>
+    <string name="wb_header_footer_desc">Là où le surlignage continue sur la page suivante. Une ligne désactivée est retirée du texte, avec les lignes qui la séparent du bord de la page.</string>
+    <string name="wb_header_of_page">Haut de la page %1$d</string>
+    <string name="wb_footer_of_page">Bas de la page %1$d</string>
 </resources>
