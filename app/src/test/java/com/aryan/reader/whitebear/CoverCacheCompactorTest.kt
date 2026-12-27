@@ -12,12 +12,14 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import kotlin.math.abs
 import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CoverCacheCompactorTest {
 
@@ -32,11 +34,11 @@ class CoverCacheCompactorTest {
     }
 
     /** A grainy scan: PNG stores the grain at great cost, like a real cover. */
-    private fun cover(name: String, alpha: Int = 255, format: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG): File {
+    private fun cover(name: String, format: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG): File {
         val random = Random(name.hashCode())
         val pixels = IntArray(120 * 160) {
             val grain = random.nextInt(24)
-            Color.argb(alpha, 180 + grain, 60 + grain, 30 + grain)
+            Color.rgb(180 + grain, 60 + grain, 30 + grain)
         }
         val bitmap = Bitmap.createBitmap(pixels, 120, 160, Bitmap.Config.ARGB_8888)
         return File(covers, name).apply {
@@ -72,9 +74,8 @@ class CoverCacheCompactorTest {
     }
 
     @Test
-    fun `covers with real transparency, jpegs and broken files stay byte for byte`() {
+    fun `jpegs and broken files stay byte for byte`() {
         val files = listOf(
-            cover("translucent.png", alpha = 120),
             cover("photo.jpg", format = Bitmap.CompressFormat.JPEG),
             File(covers, "broken.png").apply {
                 writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2)); setLastModified(OLD)

@@ -35,7 +35,7 @@ internal class ContentThumbnailGenerator(context: Context) {
     private val appContext = context.applicationContext
 
     /**
-     * Renders a library thumbnail. [targetHeight] is 1200px so the largest 160dp cells stay
+     * Renders a library thumbnail. [targetHeight] is 800px here (1200px upstream) so the largest 160dp cells stay
      * sharp at 3x while the player hero and tablets have enough source for their layout.
      */
     suspend fun generate(item: RecentFileItem, targetHeight: Int = DEFAULT_COVER_HEIGHT): Bitmap? = withContext(Dispatchers.IO) {
@@ -413,7 +413,8 @@ internal class ContentThumbnailGenerator(context: Context) {
     companion object {
         /** Upper bound for the single archived image decoded for a comic cover. */
         private const val MAX_COMIC_COVER_BYTES = 24 * 1024 * 1024
-        private const val DEFAULT_COVER_HEIGHT = 1200
+        // shiroikuma fork: 1200 upstream, twice as slow to decode; a library cell is some 640 px high.
+        private const val DEFAULT_COVER_HEIGHT = 800
         private val COMIC_IMAGE_EXTENSIONS =
             listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif", ".jxl")
         private const val MAX_TEXT_SOURCE_BYTES = 256_000
