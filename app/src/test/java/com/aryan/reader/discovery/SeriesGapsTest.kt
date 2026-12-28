@@ -141,6 +141,20 @@ class SeriesGapsTest {
         assertNull(matchSeries("", blacksad))
     }
 
+    @Test fun theHomeRowRunsFromTheFurthestReleaseBackToTheOldest() {
+        fun gap(series: String, date: String, kind: GapKind) = LibraryGap(series, SeriesGap(album("1", date, series), kind))
+        val row = homeGapOrder(listOf(
+            gap("Undated", "", GapKind.MISSING),
+            gap("Old", "11/2000", GapKind.MISSING),
+            gap("New", "09/2026", GapKind.NEW),
+            gap("Next month", "11/2026", GapKind.UPCOMING),
+            gap("Less old", "03/2015", GapKind.MISSING),
+            gap("Next year", "01/2027", GapKind.UPCOMING),
+            gap("Also new", "09/2026", GapKind.NEW),
+        ))
+        assertEquals(listOf("Next year", "Next month", "Also new", "New", "Less old", "Old", "Undated"), row.map { it.series })
+    }
+
     @Test fun seriesAlbumListCarriesReleaseDates() {
         val html = requireNotNull(javaClass.getResource("/bedetheque/albums_asterix.html")).readText()
         val albums = BedethequeParser.albums(html, "https://www.bedetheque.com/albums-59-BD-Asterix.html")

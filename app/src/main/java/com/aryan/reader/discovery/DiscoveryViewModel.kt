@@ -261,9 +261,7 @@ class DiscoveryViewModel(application: Application) : AndroidViewModel(applicatio
             gaps?.gaps?.takeIf { it.isNotEmpty() }?.map { LibraryGap(name, it) }
         }
         // Two library spellings can resolve to one site series: list its volumes once.
-        val all = bySeries.flatten().distinctBy { it.gap.album.bedethequeUrl }
-            .sortedWith(compareBy<LibraryGap> { HOME_GAP_ORDER.indexOf(it.gap.kind) }
-                .thenByDescending { albumMonth(it.gap.album.date) }.thenBy { it.series })
+        val all = homeGapOrder(bySeries.flatten().distinctBy { it.gap.album.bedethequeUrl })
         LibraryGaps(all.take(MAX_HOME_GAPS), all.size, bySeries.size, checked, index.comicSeriesNames.size,
             if (checked == 0) 0 else oldest, offline = !isOnline, scanning = busy)
     }.flowOn(Dispatchers.Default).onStart { startLibraryScan() }
@@ -406,8 +404,6 @@ private const val MIN_ONLINE_QUERY = 3
 /** A series list younger than this is not fetched again (the client's page cache lasts as long). */
 private const val CATALOG_FRESH_MS = 7 * 24 * 60 * 60 * 1000L
 private const val MAX_HOME_GAPS = 60
-/** New releases first, then what is coming, then the older gaps. */
-private val HOME_GAP_ORDER = listOf(GapKind.NEW, GapKind.UPCOMING, GapKind.MISSING)
 
 private sealed interface Catalog {
     data object Loading : Catalog
@@ -434,6 +430,13 @@ internal sealed interface SeriesCompletion {
 
 /** A volume missing from a series of the library, named for a list that mixes series. */
 internal data class LibraryGap(val series: String, val gap: SeriesGap)
+
+/**
+ * The home row's order: by release date, the latest first. The volumes not out yet thus lead,
+ * followed by the new releases, then the older gaps; undated volumes close the row.
+ */
+internal fun homeGapOrder(gaps: List<LibraryGap>): List<LibraryGap> =
+    gaps.sortedWith(compareByDescending<LibraryGap> { albumMonth(it.gap.album.date) }.thenBy { it.series })
 
 /**
  * The volumes missing across the library's comic series, as far as they have been checked:

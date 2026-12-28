@@ -2,6 +2,10 @@
 
 Everything built on top of stock Episteme, per release, newest on top. From the next release on, a section has two parts: “白い熊 書籍閲覧” with our changes, and “Upstream Episteme” with what upstream brings that the release newly contains. The sections below keep the shape they were published in.
 
+## Next release
+
+- **Missing albums on the home page run by release date**, the latest first: the volumes not out yet now stand at the far left, before the new releases and the older gaps. They used to be mixed in after the new releases.
+
 ## 1.0.62+017.1 — 2026-12-27
 
 ShiroiKuma0's changes up to 1.0.62+017 join ours. The base is still Episteme 1.0.62.

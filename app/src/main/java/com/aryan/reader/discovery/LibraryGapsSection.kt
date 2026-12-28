@@ -36,8 +36,9 @@ import com.aryan.reader.R
 
 /**
  * The home page's "Missing albums": every volume missing from the comic series the library
- * collects, new releases first, each opening its album sheet. Nothing at all for a library
- * without comic series; while unchecked series are looked up, a line says how far it got.
+ * collects, by release date with the upcoming ones first, each opening its album sheet.
+ * Nothing at all for a library without comic series; while unchecked series are looked up, a
+ * line says how far it got.
  */
 @Composable
 fun LibraryGapsSection(model: DiscoveryViewModel, modifier: Modifier = Modifier) {
